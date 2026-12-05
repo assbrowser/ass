@@ -1,0 +1,64 @@
+services:
+  ass-sync:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: ass-sync
+    restart: unless-stopped
+    environment:
+      ASS_SYNC_TOKEN: ${ASS_SYNC_TOKEN:?Set ASS_SYNC_TOKEN (minimum 16 characters) in .env or the environment}
+    ports:
+      - "${ASS_SYNC_BIND_HOST:-127.0.0.1}:${ASS_SYNC_PORT:-8787}:8787"
+    volumes:
+      - ass-vault:/data
+    read_only: true
+    mem_limit: 128m
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/ass_sync_server", "--healthcheck", "--bind", "127.0.0.1:8787"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    # Pin CADDY_IMAGE to an immutable @sha256 digest in .env for production deploys.
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    container_name: ass-sync-caddy
+    profiles:
+      - caddy
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 128m
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+    depends_on:
+      ass-sync:
+        condition: service_healthy
+    environment:
+      ASS_SYNC_DOMAIN: ${ASS_SYNC_DOMAIN:?Set ASS_SYNC_DOMAIN (e.g. sync.example.com) when using the caddy profile}
+      ASS_SYNC_UPSTREAM: ass-sync:8787
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  ass-vault:
+  caddy-data:
+  caddy-config:
