@@ -1,0 +1,10 @@
+/target
+.DS_Store
+*.pyc
+__pycache__/
+# An install hold (scripts/install.sh): local to this copy, never committed.
+.install-hold
+*.provisionprofile
+.vscode/
+
+crates/*/target/
