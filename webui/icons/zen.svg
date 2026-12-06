@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="zen-plate" x1="24" y1="4" x2="24" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#222220"/>
+      <stop offset="1" stop-color="#141413"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="40" height="40" rx="10" fill="url(#zen-plate)"/>
+  <rect x="4.5" y="4.5" width="39" height="39" rx="9.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1"/>
+  <!-- Zen three concentric warm-ivory rings -->
+  <circle cx="24" cy="24" r="14.0" fill="none" stroke="#EAE7DE" stroke-width="3.2"/>
+  <circle cx="24" cy="24" r="9.0" fill="none" stroke="#EAE7DE" stroke-width="2.4"/>
+  <circle cx="24" cy="24" r="4.6" fill="none" stroke="#EAE7DE" stroke-width="1.8"/>
+</svg>

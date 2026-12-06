@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>About ass</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="about.css">
+    <script src="../apply.js"></script>
+    <script type="module" src="about.js"></script>
+  </head>
+  <body>
+    <main class="about">
+      <button class="modal-close" type="button" data-modal-close aria-label="Close About ass (Esc)" title="Close (Esc)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+      </button>
+
+      <header class="hero">
+        <canvas id="about-mark" aria-hidden="true"></canvas>
+        <h1>ass</h1>
+        <p class="sub">An open-source browser for macOS. Built on Chromium and Rust. Efficiency, optimization and speed for everyday users and AI agents.</p>
+      </header>
+
+      <dl class="about-specs">
+        <div class="spec"><dt>Version</dt><dd class="num" id="v-ass">—</dd></div>
+        <div class="spec"><dt>Chromium</dt><dd class="num" id="v-chromium">—</dd></div>
+        <div class="spec"><dt>Platform</dt><dd class="num" id="v-platform">—</dd></div>
+        <div class="spec"><dt>Security</dt><dd class="num" id="v-trust">Quantum-safe · Double-locked updates</dd></div>
+        <div class="spec"><dt>License</dt><dd id="v-license">BSD-3-Clause</dd></div>
+      </dl>
+
+      <div class="actions">
+        <span class="copy-status" id="copy-status" role="status" aria-live="polite"></span>
+        <button class="sh-btn" id="copy-diag" type="button">Copy Diagnostics</button>
+        <button class="sh-btn solid" id="open-settings" type="button">Open Settings</button>
+      </div>
+
+      <p class="foot">Chromium sandbox on</p>
+    </main>
+  </body>
+</html>

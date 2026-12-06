@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="chrome-blue" x1="24" y1="16.4" x2="24" y2="31.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4C8DF6"/>
+      <stop offset="1" stop-color="#1A73E8"/>
+    </linearGradient>
+    <linearGradient id="chrome-red" x1="7.2" y1="6" x2="41.8" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EB493B"/>
+      <stop offset="1" stop-color="#D93025"/>
+    </linearGradient>
+    <linearGradient id="chrome-yellow" x1="24" y1="14.8" x2="38" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FCC934"/>
+      <stop offset="1" stop-color="#F9AB00"/>
+    </linearGradient>
+    <linearGradient id="chrome-green" x1="6" y1="15" x2="25" y2="43" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34A853"/>
+      <stop offset="1" stop-color="#1E8E3E"/>
+    </linearGradient>
+  </defs>
+  <!-- Red top sector -->
+  <path fill="url(#chrome-red)" d="M7.154 13.221A20 20 0 0 1 41.758 14.8H24L16.033 28.6Z"/>
+  <!-- Yellow right-bottom sector -->
+  <path fill="url(#chrome-yellow)" d="M41.758 14.8A20 20 0 0 1 23.088 43.979L31.967 28.6L24 14.8Z"/>
+  <!-- Green left-bottom sector -->
+  <path fill="url(#chrome-green)" d="M23.088 43.979A20 20 0 0 1 7.154 13.221L16.033 28.6L31.967 28.6Z"/>
+  <!-- Crisp white separator ring -->
+  <circle cx="24" cy="24" r="9.3" fill="#FFFFFF"/>
+  <!-- Center Google blue pupil -->
+  <circle cx="24" cy="24" r="7.5" fill="url(#chrome-blue)"/>
+</svg>

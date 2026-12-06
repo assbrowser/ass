@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Theme</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../color-picker.css">
+    <link rel="stylesheet" href="theme.css">
+    <script src="../apply.js"></script>
+    <script src="../color-picker.js"></script>
+    <script type="module" src="theme.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="bar">
+        <div>
+          <div class="title-row">
+            <h1>Theme</h1>
+            <span class="scope">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"></rect><path d="M6.2 3v10"></path></svg>
+              <span id="theme-scope-label">Applying to the current Space</span>
+            </span>
+          </div>
+        </div>
+        <span class="sh-save-pill" id="status" role="status" aria-live="polite">Saved</span>
+        <button class="modal-close" type="button" data-modal-close aria-label="Close Theme (Esc)" title="Close (Esc)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+        </button>
+      </header>
+
+      <div class="studio">
+        <section class="preview" aria-label="Preview">
+          <div class="stage">
+            <canvas id="art" aria-hidden="true"></canvas>
+          </div>
+          <div class="sample">
+            <div class="sample-text">
+              <span class="sample-title">Ink on ground</span>
+              <span class="sh-dim num" id="muted-note">Muted text is mixed at 60%</span>
+            </div>
+            <span class="sample-solid" aria-hidden="true">Button</span>
+          </div>
+        </section>
+
+        <section class="sh-rows controls" aria-label="Theme settings">
+          <div id="color-studio-host"></div>
+
+          <div class="sh-row">
+            <span class="sh-lab" id="lab-pattern">Dot pattern</span>
+            <div class="patterns" role="group" aria-labelledby="lab-pattern">
+              <button class="pattern" type="button" data-pattern="honeycomb" aria-pressed="false"><canvas aria-hidden="true"></canvas><span>Honeycomb</span></button>
+              <button class="pattern" type="button" data-pattern="matrix" aria-pressed="false"><canvas aria-hidden="true"></canvas><span>Matrix</span></button>
+              <button class="pattern" type="button" data-pattern="spiral" aria-pressed="false"><canvas aria-hidden="true"></canvas><span>Spiral</span></button>
+            </div>
+          </div>
+
+          <div class="sh-row">
+            <span class="sh-lab" id="lab-shape">Dot shape</span>
+            <div class="sh-ctl">
+              <div class="sh-seg" role="group" aria-labelledby="lab-shape" id="shape">
+                <button type="button" data-value="round" aria-pressed="false">Round</button>
+                <button type="button" data-value="square" aria-pressed="false">Square</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sh-row">
+            <label class="sh-lab" for="density">Dot density</label>
+            <div class="range-field">
+              <input class="sh-range" id="density" type="range" min="5" max="28" step="1">
+              <output class="range-out num" id="density-out" for="density">12 across</output>
+            </div>
+          </div>
+
+          <div class="sh-row">
+            <label class="sh-lab" for="radius">Corner radius</label>
+            <div class="range-field">
+              <input class="sh-range" id="radius" type="range" min="0" max="16" step="1">
+              <output class="range-out num" id="radius-out" for="radius">10 px</output>
+            </div>
+          </div>
+
+          <div class="sh-row">
+            <span class="sh-lab">Default</span>
+            <div class="sh-ctl">
+              <span class="sh-dim">Black and white, following the system, honeycomb, 9 across, 10 px.</span>
+              <button class="sh-btn" id="reset" type="button">Reset to default</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="block" id="start-page" aria-labelledby="start-title">
+        <header class="block-head">
+          <h2 id="start-title">Start page</h2>
+          <p class="sub">The art on a new tab, drawn in your Space’s art color.</p>
+        </header>
+
+        <div class="studio">
+          <div class="preview">
+            <div class="stage start-stage" aria-hidden="true">
+              <img class="start-photo" id="start-photo" alt="" hidden>
+              <div class="start-scrim" id="start-scrim" hidden></div>
+              <canvas class="start-field" id="start-field" hidden></canvas>
+              <div class="mini">
+                <span class="mini-clock num" id="mini-clock" hidden></span>
+                <canvas class="mini-hero" id="start-hero" hidden></canvas>
+                <span class="mini-ask">Search, or type an address</span>
+                <span class="mini-links" id="mini-links"><span></span><span></span><span></span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sh-rows controls">
+            <div class="sh-row top">
+              <span class="sh-lab" id="lab-art">Artwork</span>
+              <div class="art-col">
+                <!-- One button per entry of ART_CATALOG plus Custom visual (+), built by theme.js. -->
+                <div class="arts" id="arts" role="group" aria-labelledby="lab-art"></div>
+                <input id="import-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden>
+                <div class="picture">
+                  <span class="sh-dim" id="import-image-note" role="status" aria-live="polite" hidden></span>
+                  <div class="picture-tools" id="picture-tools" hidden>
+                    <div class="picture-row">
+                      <span class="picture-lab">Image</span>
+                      <div class="art-import">
+                        <button type="button" class="sh-btn" id="replace-custom-art">Replace…</button>
+                        <button type="button" class="sh-btn" id="clear-custom-art">Remove</button>
+                      </div>
+                    </div>
+                    <div class="picture-row">
+                      <span class="picture-lab" id="lab-picture-mode">Show as</span>
+                      <div class="sh-seg" role="group" aria-labelledby="lab-picture-mode" id="picture-mode">
+                        <button type="button" data-value="custom-image" aria-pressed="false">Dot style</button>
+                        <button type="button" data-value="custom-photo" aria-pressed="false">As is</button>
+                      </div>
+                    </div>
+                    <div class="picture-dots" id="picture-dots">
+                      <div class="picture-dots-in">
+                        <div class="picture-row">
+                          <span class="picture-lab" id="lab-picture-look">Look</span>
+                          <div class="sh-seg" role="group" aria-labelledby="lab-picture-look" id="picture-look">
+                            <button type="button" data-value="halftone" aria-pressed="false">Halftone</button>
+                            <button type="button" data-value="stipple" aria-pressed="false">Stipple</button>
+                            <button type="button" data-value="grid" aria-pressed="false">Grid</button>
+                          </div>
+                        </div>
+                        <div class="picture-row">
+                          <span class="picture-lab" id="lab-picture-density">Density</span>
+                          <div class="sh-seg" role="group" aria-labelledby="lab-picture-density" id="picture-density">
+                            <button type="button" data-value="airy" aria-pressed="false">Airy</button>
+                            <button type="button" data-value="balanced" aria-pressed="false">Balanced</button>
+                            <button type="button" data-value="fine" aria-pressed="false">Fine</button>
+                            <button type="button" data-value="ultra" aria-pressed="false">Ultra</button>
+                            <button type="button" data-value="micro" aria-pressed="false">Micro</button>
+                          </div>
+                        </div>
+                        <div class="picture-row">
+                          <label class="picture-lab" for="picture-contrast">Contrast</label>
+                          <div class="range-field">
+                            <input class="sh-range" id="picture-contrast" type="range" min="0" max="100" step="5" value="50">
+                            <output class="range-out num" id="picture-contrast-out" for="picture-contrast">0</output>
+                          </div>
+                        </div>
+                        <div class="picture-row">
+                          <span class="picture-lab" id="lab-picture-invert">Invert</span>
+                          <button class="switch" id="picture-invert" type="button" role="switch" aria-checked="false" aria-labelledby="lab-picture-invert"><span class="switch-thumb"></span></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="sh-row">
+              <span class="sh-lab" id="lab-motion">Art motion</span>
+              <div class="sh-ctl">
+                <div class="sh-seg" role="group" aria-labelledby="lab-motion" id="art-motion">
+                  <button type="button" data-value="gentle" aria-pressed="false">Gentle</button>
+                  <button type="button" data-value="still" aria-pressed="false">Still</button>
+                </div>
+                <span class="sh-dim">Still when the Mac asks for reduced motion.</span>
+              </div>
+            </div>
+
+            <div class="sh-row">
+              <span class="sh-lab" id="lab-clock">Show clock</span>
+              <div class="sh-ctl">
+                <span class="sh-dim">The time and date above the field.</span>
+                <button class="switch" id="show-clock" type="button" role="switch" aria-checked="false" aria-labelledby="lab-clock"><span class="switch-thumb"></span></button>
+              </div>
+            </div>
+
+            <div class="sh-row">
+              <span class="sh-lab" id="lab-links">Show quick links</span>
+              <div class="sh-ctl">
+                <span class="sh-dim">Theme, Settings and AI Agents under the field.</span>
+                <button class="switch" id="show-shortcuts" type="button" role="switch" aria-checked="false" aria-labelledby="lab-links"><span class="switch-thumb"></span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

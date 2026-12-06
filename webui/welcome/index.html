@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Welcome to ass</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="welcome.css">
+    <script src="../apply.js"></script>
+    <script type="module" src="welcome.js"></script>
+  </head>
+  <body>
+    <div class="welcome">
+      <header class="top">
+        <div class="progress" id="progress" role="progressbar" aria-label="Setup" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" aria-valuetext="Step 1 of 4">
+          <span class="bar-seg" data-on="true"></span><span class="bar-seg"></span><span class="bar-seg"></span><span class="bar-seg"></span>
+        </div>
+        <div class="top-row">
+          <span class="count num" id="count">01 / 04</span>
+          <span class="top-end">
+            <button class="link-btn" id="skip" type="button">Skip</button>
+            <button class="modal-close" type="button" data-modal-close aria-label="Close Welcome (Esc)" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg></button>
+          </span>
+        </div>
+      </header>
+
+      <main class="body">
+        <div class="steps" data-dir="forward">
+          <!-- 1. Welcome -->
+          <section class="step" id="step-1" aria-labelledby="h-1" data-active="true" data-pos="active">
+            <h1 id="h-1">Welcome to ass</h1>
+            <p class="lede">A fast, quiet browser with your colors, your layout, and AI agents only when you ask for them. Pick a look to start. Everything here can be changed later in Settings.</p>
+            <div class="group">
+              <span class="group-lab" id="lab-theme">Theme</span>
+              <div class="pills" role="group" aria-labelledby="lab-theme" id="themes">
+                <button class="pill" type="button" data-theme="system" aria-pressed="false"><span class="sw auto" aria-hidden="true"></span>System</button>
+                <button class="pill" type="button" data-theme="dark" data-ink="#ffffff" data-ground="#000000" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Dark</button>
+                <button class="pill" type="button" data-theme="light" data-ink="#000000" data-ground="#ffffff" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Light</button>
+                <button class="pill" type="button" data-theme="blueprint" data-ink="#eef4ff" data-ground="#0a1628" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Blueprint</button>
+              </div>
+            </div>
+            <div class="group">
+              <span class="group-lab" id="lab-layout">Tabs</span>
+              <div class="choices two" role="group" aria-labelledby="lab-layout" id="layouts">
+                <button class="choice" type="button" data-layout="sidebar" aria-pressed="false">
+                  <svg class="schematic" viewBox="0 0 64 40" aria-hidden="true"><rect x="1" y="1" width="62" height="38" rx="5"></rect><path d="M18 1v38"></path><path d="M6 9h8M6 15h8M6 21h8"></path></svg>
+                  <span class="choice-title">Vertical sidebar</span>
+                  <span class="sh-dim">Tabs in a list on the left.</span>
+                </button>
+                <button class="choice" type="button" data-layout="top" aria-pressed="false">
+                  <svg class="schematic" viewBox="0 0 64 40" aria-hidden="true"><rect x="1" y="1" width="62" height="38" rx="5"></rect><path d="M1 11h62"></path><path d="M7 6h10M21 6h10M35 6h10"></path></svg>
+                  <span class="choice-title">Tabs on top</span>
+                  <span class="sh-dim">A horizontal tab strip across the top.</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. Bring your data -->
+          <section class="step" id="step-2" aria-labelledby="h-2" data-pos="after" inert>
+            <h1 id="h-2">Bring your data</h1>
+            <p class="lede">Choose a browser installed on this Mac to import from. No browser's data is read until you press Import.</p>
+            <div class="tiles" role="group" aria-label="Import from">
+              <button class="tile" type="button" data-source="chrome" aria-pressed="false" disabled><img src="../icons/chrome.svg" alt="" width="24" height="24"><span class="tile-name">Chrome</span><span class="badge" data-badge>Checking…</span></button>
+              <button class="tile" type="button" data-source="safari" aria-pressed="false" disabled><img src="../icons/safari.svg" alt="" width="24" height="24"><span class="tile-name">Safari</span><span class="badge" data-badge>Checking…</span></button>
+              <button class="tile" type="button" data-source="dia" aria-pressed="false" disabled><img src="../icons/dia.svg" alt="" width="24" height="24"><span class="tile-name">Dia</span><span class="badge" data-badge>Checking…</span></button>
+              <button class="tile" type="button" data-source="arc" aria-pressed="false" disabled><img src="../icons/arc.svg" alt="" width="24" height="24"><span class="tile-name">Arc</span><span class="badge" data-badge>Checking…</span></button>
+              <button class="tile" type="button" data-source="zen" aria-pressed="false" disabled><img src="../icons/zen.svg" alt="" width="24" height="24"><span class="tile-name">Zen</span><span class="badge" data-badge>Checking…</span></button>
+              <button class="tile fresh" type="button" data-source="fresh" aria-pressed="true">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg>
+                <span class="tile-name">Start fresh</span><span class="badge">Nothing imported</span>
+              </button>
+            </div>
+            <div class="row-actions">
+              <button class="sh-btn solid" id="import-go" type="button" disabled>Import</button>
+              <span class="sh-dim" id="import-result" role="status" aria-live="polite">Starting fresh. You can import later from Settings.</span>
+            </div>
+          </section>
+
+          <!-- 3. Speed & Shield -->
+          <section class="step" id="step-3" aria-labelledby="h-3" data-pos="after" inert>
+            <h1 id="h-3">Speed &amp; Native Shield</h1>
+            <p class="lede">Shield level, sleeping tabs and copying. Each can be changed later in Settings.</p>
+            <div class="sh-rows">
+              <div class="sh-row">
+                <span class="sh-lab" id="lab-shield">Shield</span>
+                <div class="sh-seg" role="group" aria-labelledby="lab-shield" data-key="shield_level">
+                  <button type="button" data-value="standard" aria-pressed="false">Standard</button>
+                  <button type="button" data-value="strict" aria-pressed="false">Strict</button>
+                  <button type="button" data-value="off" aria-pressed="false">Off</button>
+                </div>
+              </div>
+              <div class="sh-row">
+                <span class="sh-lab" id="lab-sleep">Sleeping tabs</span>
+                <div class="sh-seg" role="group" aria-labelledby="lab-sleep" data-key="sleep_policy">
+                  <button type="button" data-value="aggressive" aria-pressed="false">Save most memory</button>
+                  <button type="button" data-value="balanced" aria-pressed="false">Balanced</button>
+                  <button type="button" data-value="conservative" aria-pressed="false">Keep awake</button>
+                </div>
+              </div>
+              <div class="sh-row">
+                <span class="sh-lab" id="lab-clean">Copy Clean URL</span>
+                <div class="sh-ctl">
+                  <kbd>⌘⇧C</kbd>
+                  <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-clean" data-key="copy_clean_url"><span class="switch-thumb"></span></button>
+                </div>
+              </div>
+              <div class="sh-row">
+                <span class="sh-lab" id="lab-md">Copy for AI</span>
+                <div class="sh-ctl">
+                  <kbd>⌘⇧A</kbd>
+                  <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-md" data-key="copy_markdown"><span class="switch-thumb"></span></button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. Agents -->
+          <section class="step" id="step-4" aria-labelledby="h-4" data-pos="after" inert>
+            <h1 id="h-4">Human + Local AI Agents</h1>
+            <p class="lede">An AI agent on this Mac can work in tabs of its own while you watch. It stays off unless you turn it on.</p>
+            <div class="choices two" role="radiogroup" aria-label="AI agents" id="agent-choice">
+              <button class="choice" type="button" role="radio" data-agents="off" aria-checked="true">
+                <span class="choice-title">Keep off <span class="tag">Default</span></span>
+                <span class="sh-dim">No socket is opened. No program can drive ass.</span>
+              </button>
+              <button class="choice" type="button" role="radio" data-agents="on" aria-checked="false">
+                <span class="choice-title">Enable local agents <span class="tag">Opt-in</span></span>
+                <span class="sh-dim">Finishing opens AI Agents, where you turn on the switch and connect a client.</span>
+              </button>
+            </div>
+            <ul class="facts">
+              <li><span class="fact-num num">01</span><span class="sh-dim">A local socket readable by your user only (0600). No network port.</span></li>
+              <li><span class="fact-num num">02</span><span class="sh-dim">Every new client waits for your approval.</span></li>
+              <li><span class="fact-num num">03</span><span class="sh-dim">Take any agent tab back with one click, or stop all agents at once.</span></li>
+            </ul>
+          </section>
+        </div>
+
+        <aside class="art" aria-hidden="true">
+          <canvas id="scene"></canvas>
+        </aside>
+      </main>
+
+      <footer class="nav">
+        <button class="sh-btn" id="back" type="button" disabled>Back</button>
+        <span class="sh-dim hint" id="note" role="status" aria-live="polite"><kbd>←</kbd> <kbd>→</kbd> to move</span>
+        <button class="sh-btn solid next" id="next" type="button">Continue</button>
+      </footer>
+    </div>
+  </body>
+</html>

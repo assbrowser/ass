@@ -1,0 +1,829 @@
+/* ass — Unified Circular Harmonic Color Studio (`color-picker.js`).
+ * Shared across chrome://ass-theme, chrome://settings, chrome://library,
+ * and chrome://ass-popover. Pure two-token styling (`--ink` / `--ground` +
+ * JS-driven swatch/orb variables); zero hard-coded colors in CSS. */
+
+.acp {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  width: 100%;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.acp [hidden] {
+  display: none !important;
+}
+
+.acp.is-compact {
+  gap: 7px;
+}
+
+/* Elevated stage holding top bar + circular harmonic wheel */
+.acp-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-radius: calc(var(--radius) + 6px);
+  background: var(--chrome);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 var(--highlight);
+  overflow: hidden;
+  transition:
+    background-color var(--dur-med) ease-out,
+    box-shadow var(--dur-med) ease-out;
+}
+
+html[data-glass="1"] .acp-stage {
+  background: var(--glass-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-rim),
+    inset 0 1px 0 var(--highlight);
+}
+
+.acp.is-compact .acp-stage {
+  gap: 7px;
+  padding: 8px 10px 10px;
+}
+
+/* 4-Role Space Color Selector Bar (Space · Ink · Art · Button) */
+.acp-role-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.acp-role-btn,
+.acp-match-btn {
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ground) 56%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out, scale var(--dur-fast) var(--ease-out);
+}
+
+.acp-match-btn {
+  padding: 0 8px;
+}
+
+.acp-role-btn[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.acp-role-btn:active,
+.acp-match-btn:active {
+  scale: 0.96;
+}
+
+.acp-role-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--role-swatch, var(--ink));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 22%, transparent);
+  flex-shrink: 0;
+}
+
+/* Header inside stage: polarity pill left, harmony / orb actions right */
+.acp-stage-head {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.acp-mode-bar,
+.acp-pad-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ground) 64%, transparent);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-rim, var(--line)),
+    0 2px 10px -4px var(--glass-orb-shadow, var(--tint));
+}
+
+html[data-glass="1"] .acp-mode-bar,
+html[data-glass="1"] .acp-pad-actions {
+  background: var(--glass-field);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.acp-mode-btn,
+.acp-act-btn {
+  position: relative;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: -0.005em;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    color var(--dur-fast) ease-out,
+    opacity var(--dur-fast) ease-out,
+    scale var(--dur-fast) var(--ease-out);
+}
+
+.acp-act-btn {
+  width: 26px;
+  padding: 0;
+}
+
+.acp-act-btn.is-harmony {
+  width: auto;
+  min-width: 26px;
+  padding: 0 8px 0 6px;
+}
+
+.acp-harmony-label {
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.acp.is-compact .acp-harmony-label {
+  display: none;
+}
+
+.acp.is-compact .acp-act-btn.is-harmony {
+  width: 26px;
+  padding: 0;
+}
+
+.acp-mode-btn svg,
+.acp-act-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.acp-mode-btn:hover:not([aria-pressed="true"]),
+.acp-act-btn:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.acp-mode-btn:active,
+.acp-act-btn:active:not(:disabled) {
+  scale: 0.94;
+}
+
+.acp-mode-btn[aria-pressed="true"],
+.acp-act-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+.acp-act-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+/* Circular perceptual color wheel stage */
+.acp-wheel {
+  position: relative;
+  width: min(214px, 100%);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: crosshair;
+  box-shadow:
+    inset 0 0 0 1px var(--glass-rim, var(--line)),
+    0 12px 30px -10px var(--glass-orb-shadow, var(--tint));
+  transition:
+    box-shadow var(--dur-fast) ease-out,
+    transform 180ms var(--ease-out);
+}
+
+.acp.is-compact .acp-wheel {
+  width: min(148px, 100%);
+}
+
+.acp-wheel-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.acp-wheel-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Delicate orbital vector chord lines rendered inside the wheel */
+.acp-orbit-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.85;
+  transition: opacity var(--dur-fast) ease-out;
+}
+
+.acp-wheel.is-auto .acp-orbit-svg {
+  opacity: 0;
+}
+
+.acp-orbit-ring {
+  fill: none;
+  stroke: var(--orb-guide, var(--ink));
+  stroke-width: 0.9;
+  stroke-opacity: 0.16;
+}
+
+.acp-orbit-chord {
+  fill: none;
+  stroke: var(--orb-guide, var(--ink));
+  stroke-width: 1.2;
+  stroke-dasharray: 2.5 3;
+  stroke-linecap: round;
+  stroke-opacity: 0.42;
+}
+
+/* Tactile draggable color orbs (outside clip mask so shadow & rim stay uncut at rim) */
+.acp-orb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  border-radius: 50%;
+  background: var(--orb-color, var(--ground));
+  border: 4px solid var(--glass-orb-ring, var(--ink));
+  box-shadow:
+    0 0 0 1px var(--glass-orb-shadow, var(--line)),
+    0 4px 14px -2px var(--glass-orb-shadow, var(--tint));
+  cursor: grab;
+  will-change: transform;
+  transition:
+    width 160ms var(--ease-out),
+    height 160ms var(--ease-out),
+    opacity 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.acp-wheel.is-settling .acp-orb {
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 160ms var(--ease-out),
+    height 160ms var(--ease-out),
+    opacity 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.acp-orb.is-primary {
+  width: 34px;
+  height: 34px;
+  z-index: 4;
+}
+
+.acp.is-compact .acp-orb.is-primary {
+  width: 30px;
+  height: 30px;
+  border-width: 3.5px;
+}
+
+.acp-orb.is-secondary {
+  width: 22px;
+  height: 22px;
+  border-width: 2.5px;
+  z-index: 3;
+}
+
+.acp.is-compact .acp-orb.is-secondary {
+  width: 20px;
+  height: 20px;
+  border-width: 2.5px;
+}
+
+.acp-orb:hover {
+  box-shadow:
+    0 0 0 1.5px var(--glass-orb-ring, var(--ink)),
+    0 7px 18px -2px var(--glass-orb-shadow, var(--tint));
+}
+
+.acp-orb.is-dragging {
+  cursor: grabbing;
+  z-index: 6;
+  transition:
+    width 140ms var(--ease-out),
+    height 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out);
+  box-shadow:
+    0 0 0 1.5px var(--glass-orb-ring, var(--ink)),
+    0 12px 28px -4px var(--glass-orb-shadow, var(--tint));
+}
+
+.acp-orb:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--ink) 36%, transparent);
+  outline-offset: 1px;
+}
+
+.acp-orb[hidden] {
+  display: none;
+}
+
+/* Auto / Follow browser resting badge in center of wheel */
+.acp-wheel-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.96);
+  z-index: 5;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ground) 72%, transparent);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-rim, var(--line)),
+    0 4px 16px -4px var(--glass-orb-shadow, var(--tint));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.acp-wheel.is-auto .acp-wheel-hint {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.acp-wheel.is-auto .acp-orb {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Curated circular multi-stop preset swatch carousel */
+.acp-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.acp-nav-btn {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    color var(--dur-fast) ease-out,
+    opacity var(--dur-fast) ease-out,
+    scale var(--dur-fast) var(--ease-out);
+}
+
+.acp-nav-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.acp-nav-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.acp-nav-btn:active:not(:disabled) {
+  scale: 0.92;
+}
+
+.acp-nav-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.acp-dots-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 5px 5px;
+}
+
+.acp-dots-scroll[data-overflow-left="true"][data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--ink) 14px,
+    var(--ink) calc(100% - 14px),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--ink) 14px,
+    var(--ink) calc(100% - 14px),
+    transparent
+  );
+}
+
+.acp-dots-scroll[data-overflow-left="true"]:not([data-overflow-right="true"]) {
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--ink) 14px);
+  mask-image: linear-gradient(to right, transparent, var(--ink) 14px);
+}
+
+.acp-dots-scroll[data-overflow-right="true"]:not([data-overflow-left="true"]) {
+  -webkit-mask-image: linear-gradient(to left, transparent, var(--ink) 14px);
+  mask-image: linear-gradient(to left, transparent, var(--ink) 14px);
+}
+
+.acp-dots-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.acp-dot {
+  position: relative;
+  width: 25px;
+  height: 25px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at 26% 26%, var(--dot-glow, var(--dot-ground, var(--ground))) 0%, transparent 68%),
+    linear-gradient(135deg, var(--dot-ground, var(--ground)) 52%, var(--dot-ink, var(--ink)) 52%);
+  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  overflow: hidden;
+  transition:
+    transform 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
+}
+
+.acp-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 1px 2px var(--highlight);
+  pointer-events: none;
+}
+
+.acp-dot.is-auto {
+  background: conic-gradient(from -45deg, var(--ink) 0deg 180deg, var(--ground) 180deg 360deg);
+}
+
+.acp-dot:hover {
+  transform: scale(1.1);
+}
+
+.acp-dot:active {
+  transform: scale(0.94);
+}
+
+.acp-dot[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--ground),
+    0 0 0 3.5px var(--ink);
+}
+
+/* Reactive cubic-Bezier wavy Tone/Depth slider */
+.acp-wave-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acp-wave-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.acp-wave-svg {
+  width: 100%;
+  height: 28px;
+  overflow: visible;
+  pointer-events: none;
+  display: block;
+}
+
+.acp-wave-bg {
+  fill: none;
+  stroke: var(--glass-rim, var(--line));
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.acp-wave-fg {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.acp-wave-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 10px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--ink);
+  box-shadow:
+    0 0 0 2px var(--ground),
+    0 2px 8px -2px var(--glass-orb-shadow, var(--tint));
+  pointer-events: none;
+  will-change: transform;
+  transition:
+    width 120ms var(--ease-out),
+    height 120ms var(--ease-out);
+}
+
+.acp-wave-wrap:hover .acp-wave-thumb {
+  width: 11px;
+  height: 24px;
+}
+
+.acp-wave-wrap.is-dragging .acp-wave-thumb {
+  width: 12px;
+  height: 27px;
+}
+
+.acp-wave-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.acp-depth-tag {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Quiet architectural footer: Pair Pill + Live WCAG Contrast + Hex Drawer */
+.acp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.acp-pair-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    scale var(--dur-fast) var(--ease-out);
+}
+
+html[data-glass="1"] .acp-pair-pill {
+  background: var(--glass-field);
+}
+
+.acp-pair-pill:hover {
+  background: var(--hover);
+}
+
+.acp-pair-pill:active {
+  scale: 0.96;
+}
+
+.acp-pair-pill > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-pair-chev {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.65;
+  transition: transform 180ms var(--ease-out);
+}
+
+.acp-pair-pill[aria-expanded="true"] .acp-pair-chev {
+  transform: rotate(180deg);
+}
+
+.acp-pair-chip {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--pair-ground, var(--ground));
+  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+}
+
+.acp-pair-chip::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 50%;
+  background: var(--pair-ink, var(--ink));
+}
+
+.acp-contrast {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Smooth interruptible grid-row drawer for exact hex codes */
+.acp-hex-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: -6px;
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--dur-med) var(--ease-out),
+    margin-top var(--dur-med) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-med) var(--ease-out),
+    visibility 0s linear var(--dur-med);
+}
+
+.acp-hex-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows var(--dur-med) var(--ease-out),
+    margin-top var(--dur-med) var(--ease-out),
+    opacity var(--dur-med) var(--ease-out),
+    transform var(--dur-med) var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+.acp-hex-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.acp-hex-drawer {
+  display: flex;
+  gap: 8px;
+  padding: 2px 1px;
+}
+
+.acp-hex-group {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.acp-hex-group label {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--muted);
+}
+
+.acp-hex-input {
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: max(calc(var(--radius) - 3px), 5px);
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  font: 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  user-select: text;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    box-shadow var(--dur-fast) ease-out;
+}
+
+html[data-glass="1"] .acp-hex-input {
+  background: var(--glass-field);
+  box-shadow: inset 0 0 0 1px var(--glass-rim);
+}
+
+.acp-hex-input:focus {
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 40%, transparent);
+}
+
+.acp-hex-input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 40%, transparent), 0 0 0 3px var(--tint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acp-orb,
+  .acp-wheel.is-settling .acp-orb,
+  .acp-dot,
+  .acp-mode-btn,
+  .acp-act-btn,
+  .acp-role-btn,
+  .acp-match-btn,
+  .acp-nav-btn,
+  .acp-wave-thumb,
+  .acp-hex-collapse {
+    transition: none !important;
+  }
+}

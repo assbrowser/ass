@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>AI Agents</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="agents.css">
+    <script src="../apply.js"></script>
+    <script defer src="agents.js"></script>
+  </head>
+  <body>
+    <div class="sh-frame">
+      <section class="sh-surface ag-sheet" id="ag-sheet" data-power="off">
+        <!-- Minimal macOS-native titlebar (no dot / N connected clutter) -->
+        <header class="ag-head">
+          <div class="ag-head-left">
+            <h1 class="ag-title" id="ag-title">AI Agents</h1>
+          </div>
+
+          <nav class="ag-seg" id="ag-seg" role="tablist" aria-label="AI Agents sections">
+            <span class="ag-seg-thumb" id="ag-seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="ag-seg-btn" role="tab" id="tab-overview" aria-controls="pane-overview" aria-selected="true" data-pane="overview">Overview</button>
+            <button type="button" class="ag-seg-btn" role="tab" id="tab-spaces" aria-controls="pane-spaces" aria-selected="false" tabindex="-1" data-pane="spaces">Spaces &amp; Rules</button>
+            <button type="button" class="ag-seg-btn" role="tab" id="tab-live" aria-controls="pane-live" aria-selected="false" tabindex="-1" data-pane="live">
+              <span>Live</span>
+              <span class="ag-seg-count num" id="live-count" hidden>0</span>
+            </button>
+          </nav>
+
+          <div class="ag-head-right">
+            <button type="button" class="ag-btn-danger" id="stop-all" hidden>Stop All</button>
+            <button type="button" class="ag-switch" id="master" role="switch" aria-checked="false" aria-label="Allow local AI agents" title="Allow local AI agents">
+              <span class="ag-switch-thumb"></span>
+            </button>
+            <button type="button" class="ag-close" data-close aria-label="Close AI Agents (Esc)" title="Close (Esc)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"></path></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Floating feedback toast (zero layout shift) -->
+        <div class="ag-toast" id="status" role="status" aria-live="polite" aria-hidden="true"></div>
+
+        <!-- ==================== VIEW 1: OVERVIEW ==================== -->
+        <div class="ag-body" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
+          <!-- Top Dock: Real Official AI App Logos -->
+          <section class="ag-dock" aria-label="Connect AI apps">
+            <div class="ag-dock-head">
+              <div class="ag-dock-meta">
+                <h2 class="ag-row-heading">Connected apps</h2>
+                <span class="ag-dock-hint" id="dock-hint">One click writes your app’s local MCP config. Local Mac socket only.</span>
+              </div>
+              <button type="button" class="ag-link-btn" id="install-cli">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 4.25L6.5 8l-3.75 3.75M7.75 11.75h5.5"></path></svg>
+                <span id="cli-install-label">Install ass CLI</span>
+              </button>
+            </div>
+
+            <div class="ag-apps" id="ag-apps">
+              <button type="button" class="ag-app" data-client="claude-desktop" aria-pressed="false">
+                <span class="ag-app-mark"><img src="../icons/claude.svg" alt="" width="20" height="20"></span>
+                <span class="ag-app-info">
+                  <span class="ag-app-name">Claude</span>
+                  <span class="ag-app-state" data-state-label>Connect</span>
+                </span>
+                <span class="ag-app-indicator" aria-hidden="true"></span>
+              </button>
+
+              <button type="button" class="ag-app" data-client="cursor" aria-pressed="false">
+                <span class="ag-app-mark is-mono"><img src="../icons/cursor.svg" alt="" width="20" height="20"></span>
+                <span class="ag-app-info">
+                  <span class="ag-app-name">Cursor</span>
+                  <span class="ag-app-state" data-state-label>Connect</span>
+                </span>
+                <span class="ag-app-indicator" aria-hidden="true"></span>
+              </button>
+
+              <button type="button" class="ag-app" data-client="codex" aria-pressed="false">
+                <span class="ag-app-mark is-mono"><img src="../icons/openai.svg" alt="" width="20" height="20"></span>
+                <span class="ag-app-info">
+                  <span class="ag-app-name">Codex</span>
+                  <span class="ag-app-state" data-state-label>Connect</span>
+                </span>
+                <span class="ag-app-indicator" aria-hidden="true"></span>
+              </button>
+
+              <button type="button" class="ag-app" data-client="gemini" aria-pressed="false">
+                <span class="ag-app-mark"><img src="../icons/gemini.svg" alt="" width="20" height="20"></span>
+                <span class="ag-app-info">
+                  <span class="ag-app-name">Gemini</span>
+                  <span class="ag-app-state" data-state-label>Connect</span>
+                </span>
+                <span class="ag-app-indicator" aria-hidden="true"></span>
+              </button>
+
+              <button type="button" class="ag-app" data-client="antigravity" aria-pressed="false">
+                <span class="ag-app-mark"><img src="../icons/antigravity.svg" alt="" width="20" height="20"></span>
+                <span class="ag-app-info">
+                  <span class="ag-app-name">Antigravity</span>
+                  <span class="ag-app-state" data-state-label>Connect</span>
+                </span>
+                <span class="ag-app-indicator" aria-hidden="true"></span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Centerpiece: Interactive Capability Stage -->
+          <section class="ag-stage" aria-label="Browser capabilities">
+            <div class="ag-rail" role="tablist" aria-orientation="vertical" aria-label="Capabilities">
+              <button type="button" class="ag-rail-item is-active" role="tab" aria-selected="true" data-cap="control">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><path d="M3.2 2.8l10.2 5.1-4.6 1.5-1.6 4.6-4-11.2Z"></path></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">Live tab &amp; split control</span>
+                  <span class="ag-rail-sub">Click, type, split side-by-side</span>
+                </span>
+              </button>
+
+              <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="spaces">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><rect x="2.25" y="3.25" width="5.5" height="11.5" rx="1.6"></rect><rect x="10.25" y="3.25" width="5.5" height="11.5" rx="1.6"></rect></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">Spaces &amp; login handoff</span>
+                  <span class="ag-rail-sub">Isolated storage, cookie handoff</span>
+                </span>
+              </button>
+
+              <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="workers">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><rect x="2.5" y="7.5" width="9.5" height="7.5" rx="1.8"></rect><path d="M5.5 7.5V5.2a1.6 1.6 0 0 1 1.6-1.6h6.4a1.6 1.6 0 0 1 1.6 1.6v5.2a1.6 1.6 0 0 1-1.6 1.6H12"></path></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">Background workers</span>
+                  <span class="ag-rail-sub">Parallel silent tabs off-screen</span>
+                </span>
+              </button>
+
+              <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="replay">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.25"></circle><path d="M7.5 6.4l4.2 2.6-4.2 2.6V6.4Z" class="ico-fill"></path></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">Record &amp; 0-token replay</span>
+                  <span class="ag-rail-sub">Deterministic saved browser flows</span>
+                </span>
+              </button>
+
+              <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="protocols">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><circle cx="4.2" cy="9" r="2"></circle><circle cx="13.8" cy="4.8" r="2"></circle><circle cx="13.8" cy="13.2" r="2"></circle><path d="M6.1 8.1l5.8-2.5M6.1 9.9l5.8 2.5"></path></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">WebMCP, CDP &amp; knowledge</span>
+                  <span class="ag-rail-sub">Page tools, local bridge &amp; history</span>
+                </span>
+              </button>
+
+              <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="safety">
+                <span class="ag-rail-ico" aria-hidden="true">
+                  <svg viewBox="0 0 18 18"><path d="M9 2.4L14.5 4.5v4.3c0 3.3-2.3 5.8-5.5 6.8-3.2-1-5.5-3.5-5.5-6.8V4.5L9 2.4Z"></path><path d="M6.6 9.1l1.7 1.7 3.3-3.5"></path></svg>
+                </span>
+                <span class="ag-rail-copy">
+                  <span class="ag-rail-title">Human-in-the-loop safety</span>
+                  <span class="ag-rail-sub">Asks before paying or deleting</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- Right Interactive Graphic Showcase -->
+            <div class="ag-canvas-wrap">
+              <!-- CAPABILITY 1: LIVE TAB & SPLIT CONTROL -->
+              <article class="ag-scene" data-scene="control">
+                <div class="ag-visual" aria-hidden="true">
+                  <div class="vis-browser">
+                    <div class="vis-chrome">
+                      <span class="vis-dots"><i></i><i></i><i></i></span>
+                      <span class="vis-url">linear.app/ass/sprint-14</span>
+                      <span class="vis-tag">Split · 2 tabs</span>
+                    </div>
+                    <div class="vis-split">
+                      <div class="vis-pane vis-pane-left">
+                        <div class="vis-pane-title">Sprint 14 Issues</div>
+                        <div class="vis-row is-tagged">
+                          <span class="vis-ref num">@e1</span>
+                          <span class="vis-row-txt">Filter: Ready for review</span>
+                        </div>
+                        <div class="vis-row is-tagged is-focused">
+                          <span class="vis-ref num">@e2</span>
+                          <span class="vis-row-txt">Assign #233 to release</span>
+                          <span class="vis-cursor">
+                            <svg viewBox="0 0 16 16"><path d="M2.5 1.8l10.2 5.4-4.5 1.3-1.8 4.4-3.9-11.1Z"></path></svg>
+                            <span class="vis-cursor-tag">Claude</span>
+                          </span>
+                        </div>
+                        <div class="vis-row is-tagged">
+                          <span class="vis-ref num">@e3</span>
+                          <span class="vis-row-txt">Export sprint summary</span>
+                        </div>
+                      </div>
+                      <div class="vis-divider"></div>
+                      <div class="vis-pane vis-pane-right">
+                        <div class="vis-pane-title">Accessibility Diff</div>
+                        <div class="vis-diff-pill num">−98% tokens · 3 refs</div>
+                        <div class="vis-diff-code num">
+                          <span>+ button "Assign #233" [@e2]</span>
+                          <span class="is-muted">~ unchanged: 412 nodes skipped</span>
+                          <span class="is-muted">~ hidden DOM traps: 0 leaked</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Live browser control with 98% smaller snapshots</h3>
+                    <p class="ag-scene-desc">Agents click, type, scroll, and split tabs side-by-side using stable <code>@eN</code> accessibility refs instead of fragile selectors or heavy screenshots.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <span class="ag-ctrl-label">Default browsing scope</span>
+                    <div class="ag-inline-seg" data-scope-group role="group" aria-label="Default browsing scope">
+                      <button type="button" class="ag-inline-opt" data-scope-val="this_tab" aria-pressed="true">One tab</button>
+                      <button type="button" class="ag-inline-opt" data-scope-val="localhost" aria-pressed="false">Local sites</button>
+                      <button type="button" class="ag-inline-opt" data-scope-val="full_session" aria-pressed="false">Any site</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- CAPABILITY 2: ISOLATED SPACES & LOGIN HANDOFF -->
+              <article class="ag-scene" data-scene="spaces" hidden>
+                <div class="ag-visual" aria-hidden="true">
+                  <div class="vis-spaces">
+                    <div class="vis-space-col is-sealed">
+                      <div class="vis-space-head">
+                        <span class="vis-orb"></span>
+                        <span>Personal</span>
+                        <span class="vis-badge">Sealed</span>
+                      </div>
+                      <div class="vis-space-rows">
+                        <span class="vis-item">Banking &amp; email</span>
+                        <span class="vis-item">Keychain Passwords</span>
+                        <span class="vis-item">Private cookies</span>
+                      </div>
+                    </div>
+
+                    <div class="vis-handoff-bridge">
+                      <span class="vis-bridge-label">One-way login handoff</span>
+                      <div class="vis-bridge-line">
+                        <span class="vis-bridge-pulse"></span>
+                      </div>
+                      <span class="vis-bridge-sub">Host-only cookie · No password</span>
+                    </div>
+
+                    <div class="vis-space-col is-agent">
+                      <div class="vis-space-head">
+                        <span class="vis-orb is-filled"></span>
+                        <span>Agent Space</span>
+                        <span class="vis-badge is-solid">Active</span>
+                      </div>
+                      <div class="vis-space-rows">
+                        <span class="vis-item">github.com (signed in)</span>
+                        <span class="vis-item">Separate storage</span>
+                        <span class="vis-item">Auto-revoked on off</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Separate storage per Space, zero-leak login handoff</h3>
+                    <p class="ag-scene-desc">Sign in once when a site asks, then hand only that host’s session cookie to Agent Space. Your Personal profile and saved passwords stay unreachable.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <button type="button" class="ag-btn-solid" data-action="open-agent-space">Open Agent Space</button>
+                    <button type="button" class="ag-btn-quiet" data-action="jump-spaces">Configure Spaces →</button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- CAPABILITY 3: BACKGROUND WORKERS -->
+              <article class="ag-scene" data-scene="workers" hidden>
+                <div class="ag-visual" aria-hidden="true">
+                  <div class="vis-workers">
+                    <div class="vis-worker-card is-back-2">
+                      <span class="vis-worker-name">worker-docs</span>
+                      <span class="vis-worker-meta num">1280×800 · headless</span>
+                    </div>
+                    <div class="vis-worker-card is-back-1">
+                      <span class="vis-worker-name">worker-prices</span>
+                      <span class="vis-worker-meta num">3 tabs · 90ms/step</span>
+                    </div>
+                    <div class="vis-worker-card is-front">
+                      <div class="vis-worker-top">
+                        <span class="vis-worker-dot"></span>
+                        <span class="vis-worker-name">worker-research</span>
+                        <span class="vis-worker-meta num">Running silently</span>
+                      </div>
+                      <div class="vis-worker-track"><span class="vis-worker-fill"></span></div>
+                      <div class="vis-worker-foot">
+                        <span>Zero window steal</span>
+                        <span class="num">0600 isolated profile</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Silent parallel workers that never steal your window</h3>
+                    <p class="ag-scene-desc">Spin up named background browser workers via <code>ass worker start</code> for multi-page research or automation while you keep browsing uninterrupted.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <button type="button" class="ag-btn-solid" data-copy-cmd="worker-start">Copy: ass worker start</button>
+                    <button type="button" class="ag-btn-quiet" data-action="install-cli">Install ass CLI</button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- CAPABILITY 4: RECORD & 0-TOKEN REPLAY -->
+              <article class="ag-scene" data-scene="replay" hidden>
+                <div class="ag-visual" aria-hidden="true">
+                  <div class="vis-replay" id="vis-replay">
+                    <div class="vis-replay-head">
+                      <span class="vis-replay-title">weekly-invoice-export.json</span>
+                      <span class="vis-replay-metric num">0 LLM tokens</span>
+                    </div>
+                    <ol class="vis-steps">
+                      <li class="vis-step is-done"><span class="vis-step-num num">1</span><span>open</span><code>billing.stripe.com</code></li>
+                      <li class="vis-step is-done"><span class="vis-step-num num">2</span><span>click</span><code>"Invoices"</code></li>
+                      <li class="vis-step is-now"><span class="vis-step-num num">3</span><span>type</span><code>"2026-12"</code></li>
+                      <li class="vis-step"><span class="vis-step-num num">4</span><span>click</span><code>"Download CSV"</code></li>
+                    </ol>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Record any agent run, replay forever at zero token cost</h3>
+                    <p class="ag-scene-desc">Export real semantic steps with <code>ass record</code> and re-run them deterministically with <code>ass replay</code>. Fast, repeatable, and immune to prompt drift.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <button type="button" class="ag-btn-solid" id="btn-demo-replay">Simulate replay</button>
+                    <button type="button" class="ag-btn-quiet" data-copy-cmd="replay">Copy command</button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- CAPABILITY 5: WEBMCP, CDP & KNOWLEDGE -->
+              <article class="ag-scene" data-scene="protocols" hidden>
+                <div class="ag-visual" aria-hidden="true">
+                  <div class="vis-hub">
+                    <div class="vis-hub-core">
+                      <img src="../icons/mcp.svg" alt="" width="20" height="20" class="vis-hub-ico">
+                      <span class="vis-hub-title">ass local bridge</span>
+                      <span class="vis-hub-sub num">127.0.0.1 · 256-bit token</span>
+                    </div>
+                    <div class="vis-hub-branches">
+                      <div class="vis-hub-node">
+                        <strong>WebMCP</strong>
+                        <span>Page-declared tools, HITL-gated</span>
+                      </div>
+                      <div class="vis-hub-node">
+                        <strong>Safe CDP Proxy</strong>
+                        <span>19 read/layout methods · Space-scoped</span>
+                      </div>
+                      <div class="vis-hub-node">
+                        <strong>Local Knowledge</strong>
+                        <span>Search bookmarks &amp; history locally</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Native WebMCP, read-only CDP, and local knowledge</h3>
+                    <p class="ag-scene-desc">Call structured W3C WebMCP tools, attach Playwright/CDP safely to an isolated Space, or search your local bookmarks without cloud indexing.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <button type="button" class="ag-btn-solid" data-copy-cmd="serve">Copy: ass serve</button>
+                    <button type="button" class="ag-btn-quiet" data-action="jump-live">Per-client permissions →</button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- CAPABILITY 6: HUMAN-IN-THE-LOOP SAFETY -->
+              <article class="ag-scene" data-scene="safety" hidden>
+                <div class="ag-visual">
+                  <div class="vis-guard" id="vis-guard">
+                    <div class="vis-guard-head">
+                      <span class="vis-guard-host">checkout.stripe.com</span>
+                      <span class="vis-guard-timer num" id="guard-timer">Armed · 500ms guard</span>
+                    </div>
+                    <p class="vis-guard-msg"><strong>Claude</strong> wants to click <strong>“Place your order”</strong>. Nothing runs until you confirm.</p>
+                    <div class="vis-guard-actions">
+                      <button type="button" class="vis-guard-btn" id="guard-cancel">Cancel</button>
+                      <button type="button" class="vis-guard-btn" id="guard-allow">Allow once</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-scene-foot">
+                  <div class="ag-scene-copy">
+                    <h3 class="ag-scene-title">Stops automatically before money, deletes, or sends</h3>
+                    <p class="ag-scene-desc">Consequential clicks, submits, and Enter keys pause behind a 500ms clickjack-proof card in your sidebar. Headless workers fail closed automatically.</p>
+                  </div>
+                  <div class="ag-scene-ctrl">
+                    <button type="button" class="ag-btn-solid" id="btn-test-guard">Replay 500ms guard</button>
+                    <button type="button" class="ag-btn-quiet" data-action="jump-spaces">Spaces &amp; Rules →</button>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- Quiet Footer Strip -->
+          <footer class="ag-foot">
+            <span class="ag-foot-note">Everything stays on this Mac. Saved passwords require Touch ID to reveal.</span>
+            <div class="ag-foot-right">
+              <span class="ag-kbd-hint"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd> Copy page for AI</span>
+              <button type="button" class="ag-link-btn" data-action="jump-live">Open live activity →</button>
+            </div>
+          </footer>
+        </div>
+
+        <!-- ==================== VIEW 2: SPACES & RULES ==================== -->
+        <div class="ag-body ag-scroll-pane" id="pane-spaces" role="tabpanel" aria-labelledby="tab-spaces" hidden>
+          <section class="ag-list-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Space isolation</h2>
+                <p class="ag-sec-desc">Choose which Spaces agents can open or read. Disabling a Space revokes active agent tabs immediately.</p>
+              </div>
+              <button type="button" class="ag-btn-quiet" data-action="open-agent-space">Open Agent Space</button>
+            </div>
+            <div class="ag-rows" id="spaces-list" role="list"></div>
+          </section>
+
+          <section class="ag-list-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Default browsing scope</h2>
+                <p class="ag-sec-desc">How far newly approved agents can reach before you narrow them per client in Live.</p>
+              </div>
+              <div class="ag-inline-seg" data-scope-group role="group" aria-label="Default browsing scope">
+                <button type="button" class="ag-inline-opt" data-scope-val="this_tab" aria-pressed="true">One tab</button>
+                <button type="button" class="ag-inline-opt" data-scope-val="localhost" aria-pressed="false">Local sites</button>
+                <button type="button" class="ag-inline-opt" data-scope-val="full_session" aria-pressed="false">Any site</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="ag-list-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Hardwired protections</h2>
+                <p class="ag-sec-desc">Always active across MCP, shell CLI, and background workers.</p>
+              </div>
+            </div>
+            <div class="ag-rows">
+              <div class="ag-row">
+                <div>
+                  <div class="ag-row-title">Confirm before purchases, deletes, or sends</div>
+                  <div class="ag-row-sub">500ms anti-clickjack confirmation card in the sidebar; headless workers fail closed.</div>
+                </div>
+                <span class="ag-lock-badge">Always on</span>
+              </div>
+              <div class="ag-row">
+                <div>
+                  <div class="ag-row-title">Redact password &amp; payment inputs</div>
+                  <div class="ag-row-sub">Sensitive fields are replaced before snapshots leave Chromium.</div>
+                </div>
+                <span class="ag-lock-badge">Always on</span>
+              </div>
+              <div class="ag-row">
+                <div>
+                  <div class="ag-row-title">Strip hidden prompt-injection text</div>
+                  <div class="ag-row-sub">Zero-width characters, bidi overrides, and off-screen DOM traps are scrubbed automatically.</div>
+                </div>
+                <span class="ag-lock-badge">Always on</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- ==================== VIEW 3: LIVE ACTIVITY ==================== -->
+        <div class="ag-body ag-scroll-pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+          <section class="ag-list-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Active connections</h2>
+                <p class="ag-sec-desc">Pause, adjust per-client permissions, or limit each AI app to specific domains.</p>
+              </div>
+              <div class="ag-row-actions" id="live-global-actions" hidden>
+                <button type="button" class="ag-btn-quiet" id="pause-all-btn">Pause All</button>
+                <button type="button" class="ag-btn-solid" id="stop-all-live">Stop All</button>
+              </div>
+            </div>
+
+            <div class="ag-rows" id="clients-list" role="list"></div>
+            <div class="ag-empty" id="clients-empty" hidden>
+              <div class="ag-empty-title" id="clients-empty-title">No AI app connected yet</div>
+              <p class="ag-empty-sub" id="clients-empty-sub">Connect Claude, Cursor, Codex, or Gemini in Overview to manage live sessions here.</p>
+              <button type="button" class="ag-btn-solid" id="empty-connect-btn">Go to Overview</button>
+            </div>
+          </section>
+
+          <section class="ag-list-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Recent actions</h2>
+                <p class="ag-sec-desc" id="log-count">Local audit log rotated automatically at 1 MiB.</p>
+              </div>
+              <div class="ag-log-tools">
+                <input type="search" class="ag-input" id="filter" placeholder="Filter actions or sites…" aria-label="Filter recent actions">
+                <button type="button" class="ag-btn-quiet" id="refresh">Refresh</button>
+              </div>
+            </div>
+
+            <ol class="ag-feed" id="log-body"></ol>
+            <p class="ag-empty-inline" id="log-empty">Nothing yet. Actions taken by connected agents appear here in real time.</p>
+          </section>
+
+          <details class="ag-dev-drawer">
+            <summary class="ag-dev-summary">
+              <span>Developer details (Claude Code, CLI, MCP JSON &amp; HTTP bridge)</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"></path></svg>
+            </summary>
+            <div class="ag-dev-body">
+              <div class="ag-code-row">
+                <div>
+                  <div class="ag-code-label">Claude Code terminal command</div>
+                  <code id="code-claude-code">claude mcp add ass -- ass mcp</code>
+                </div>
+                <button type="button" class="ag-btn-quiet" data-copy-el="code-claude-code">Copy</button>
+              </div>
+              <div class="ag-code-row">
+                <div>
+                  <div class="ag-code-label">Space-scoped CDP &amp; Streamable HTTP</div>
+                  <code id="code-serve">ass serve --port 0</code>
+                </div>
+                <button type="button" class="ag-btn-quiet" data-copy-el="code-serve">Copy</button>
+              </div>
+              <div class="ag-code-row ag-code-row-block">
+                <div class="ag-code-block-head">
+                  <span class="ag-code-label">Generic MCP client JSON</span>
+                  <button type="button" class="ag-btn-quiet" data-copy-el="code-mcp-json">Copy JSON</button>
+                </div>
+                <pre class="ag-pre" id="code-mcp-json"></pre>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

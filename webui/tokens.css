@@ -1,0 +1,181 @@
+/* ass — Canonical Design Tokens (Single Source of Truth)
+ *
+ * Two-color monochrome-first model (`--ink` + `--ground`).
+ * Every surface, border, hover, active, muted text, and shadow is mixed from
+ * those two colors. Zero third color stored anywhere (docs/DESIGN.md).
+ *
+ * Shared across shell, start, command bar, find bar, theme page, and the
+ * native Chromium WebUI (`chrome://ass-resources/tokens.css`).
+ */
+
+:root {
+  --ink: #000000;
+  --ground: #ffffff;
+  --art-ink: var(--ink);
+  --btn-bg: var(--ink);
+  --btn-ink: var(--ground);
+  --radius: 10px;
+
+  --chrome: color-mix(in srgb, var(--ink) 5%, var(--ground));
+  --page: var(--ground);
+  --raised: var(--ground);
+  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --active: color-mix(in srgb, var(--ink) 10%, transparent);
+  --line: color-mix(in srgb, var(--ink) 12%, transparent);
+  --muted: color-mix(in srgb, var(--ink) var(--muted-share, 60%), var(--ground));
+  --tint: color-mix(in srgb, var(--ink) 18%, transparent);
+  --highlight: oklch(1 0 0 / 0.55);
+  --elev:
+    0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent),
+    0 1px 2px -1px color-mix(in srgb, var(--ink) 8%, transparent),
+    0 2px 6px color-mix(in srgb, var(--ink) 5%, transparent);
+  --pop:
+    0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent),
+    0 10px 28px -10px color-mix(in srgb, var(--ink) 22%, transparent);
+  --pop-ring: color-mix(in srgb, var(--ink) 9%, transparent);
+
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --tracking-tight: -0.02em;
+  --swap: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+  --dur-exit: 140ms;
+  --dur-slow: 280ms;
+  --img-outline: oklch(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #ffffff;
+    --ground: #000000;
+    --chrome: var(--ground);
+    --page: color-mix(in srgb, var(--ink) 6%, var(--ground));
+    --raised: color-mix(in srgb, var(--ink) 11%, var(--ground));
+    --elev: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+    --pop: 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
+    --pop-ring: color-mix(in srgb, var(--ink) 15%, transparent);
+    --highlight: oklch(1 0 0 / 0.08);
+    --img-outline: oklch(1 0 0 / 0.1);
+    color-scheme: dark;
+  }
+}
+
+/* Explicit custom theme pair (set by webui/apply.js or Chromium WebUI). */
+:root[data-tone="light"] {
+  --chrome: color-mix(in srgb, var(--ink) 5%, var(--ground));
+  --page: var(--ground);
+  --raised: var(--ground);
+  --elev:
+    0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent),
+    0 1px 2px -1px color-mix(in srgb, var(--ink) 8%, transparent),
+    0 2px 6px color-mix(in srgb, var(--ink) 5%, transparent);
+  --pop:
+    0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent),
+    0 10px 28px -10px color-mix(in srgb, var(--ink) 22%, transparent);
+  --pop-ring: color-mix(in srgb, var(--ink) 9%, transparent);
+  --highlight: oklch(1 0 0 / 0.55);
+  --img-outline: oklch(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+:root[data-tone="dark"] {
+  --chrome: var(--ground);
+  --page: color-mix(in srgb, var(--ink) 6%, var(--ground));
+  --raised: color-mix(in srgb, var(--ink) 11%, var(--ground));
+  --elev: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+  --pop: 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
+  --pop-ring: color-mix(in srgb, var(--ink) 15%, transparent);
+  --highlight: oklch(1 0 0 / 0.08);
+  --img-outline: oklch(1 0 0 / 0.1);
+  color-scheme: dark;
+}
+
+/* Adaptive neutral monochrome system surfaces: modals, popovers, cmdk, and
+ * utility sheets follow Space/OS polarity (light alabaster or dark obsidian)
+ * without ever adopting per-Space accent tints. */
+:root[data-surface="neutral"] {
+  --sys-ink: #0a0a0a;
+  --sys-ground: #fbfaf7;
+  --sys-chrome: #f3f1ec;
+  --sys-page: #ffffff;
+  --sys-raised: #ffffff;
+  --sys-muted: #5a5955;
+
+  --ink: var(--sys-ink);
+  --ground: var(--sys-ground);
+  --chrome: var(--sys-chrome);
+  --page: var(--sys-page);
+  --raised: var(--sys-raised);
+  --hover: color-mix(in srgb, var(--sys-ink) 6%, transparent);
+  --active: color-mix(in srgb, var(--sys-ink) 10%, transparent);
+  --line: color-mix(in srgb, var(--sys-ink) 11%, transparent);
+  --muted: var(--sys-muted);
+  --tint: color-mix(in srgb, var(--sys-ink) 16%, transparent);
+  --elev:
+    0 0 0 1px color-mix(in srgb, var(--sys-ink) 7%, transparent),
+    0 1px 2px -1px color-mix(in srgb, var(--sys-ink) 8%, transparent),
+    0 2px 6px color-mix(in srgb, var(--sys-ink) 5%, transparent);
+  --pop:
+    0 0 0 1px color-mix(in srgb, var(--sys-ink) 9%, transparent),
+    0 10px 28px -10px color-mix(in srgb, var(--sys-ink) 22%, transparent);
+  --pop-ring: color-mix(in srgb, var(--sys-ink) 9%, transparent);
+  --glass-surface: oklch(1 0 0 / 0.34);
+  --glass-field: oklch(0 0 0 / 0.045);
+  --glass-field-hover: oklch(0 0 0 / 0.075);
+  --glass-rim: oklch(0 0 0 / 0.09);
+  --glass-orb-ring: oklch(1 0 0 / 0.96);
+  --glass-orb-shadow: oklch(0 0 0 / 0.28);
+  --highlight: oklch(1 0 0 / 0.55);
+  --img-outline: oklch(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-surface="neutral"]:not([data-polarity="light"]) {
+    --sys-ink: #ffffff;
+    --sys-ground: #121212;
+    --sys-chrome: #18181a;
+    --sys-page: #1b1b1d;
+    --sys-raised: #232326;
+    --sys-muted: #a6a6ab;
+    --elev: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 10%, transparent);
+    --pop: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 16%, transparent);
+    --pop-ring: color-mix(in srgb, var(--sys-ink) 16%, transparent);
+    --glass-surface: oklch(1 0 0 / 0.045);
+    --glass-field: oklch(1 0 0 / 0.065);
+    --glass-field-hover: oklch(1 0 0 / 0.105);
+    --glass-rim: oklch(1 0 0 / 0.14);
+    --glass-orb-ring: oklch(1 0 0 / 0.96);
+    --glass-orb-shadow: oklch(0 0 0 / 0.50);
+    --highlight: oklch(1 0 0 / 0.08);
+    --img-outline: oklch(1 0 0 / 0.1);
+    color-scheme: dark;
+  }
+}
+
+:root[data-surface="neutral"][data-polarity="dark"] {
+  --sys-ink: #ffffff;
+  --sys-ground: #121212;
+  --sys-chrome: #18181a;
+  --sys-page: #1b1b1d;
+  --sys-raised: #232326;
+  --sys-muted: #a6a6ab;
+  --elev: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 10%, transparent);
+  --pop: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 16%, transparent);
+  --pop-ring: color-mix(in srgb, var(--sys-ink) 16%, transparent);
+  --glass-surface: oklch(1 0 0 / 0.045);
+  --glass-field: oklch(1 0 0 / 0.065);
+  --glass-field-hover: oklch(1 0 0 / 0.105);
+  --glass-rim: oklch(1 0 0 / 0.14);
+  --glass-orb-ring: oklch(1 0 0 / 0.96);
+  --glass-orb-shadow: oklch(0 0 0 / 0.50);
+  --highlight: oklch(1 0 0 / 0.08);
+  --img-outline: oklch(1 0 0 / 0.1);
+  color-scheme: dark;
+}
