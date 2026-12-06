@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/ass-mcp"]
+exclude = [
+    "crates/ass-agent",
+    "crates/ass-perf",
+    "crates/ass-sync",
+]
