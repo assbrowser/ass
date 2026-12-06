@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Library</title>
+    <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../color-picker.css">
+    <link rel="stylesheet" href="library.css">
+    <script src="../apply.js"></script>
+    <script src="../color-picker.js"></script>
+    <script type="module" src="library.js"></script>
+  </head>
+  <body>
+    <div class="sh-frame" role="dialog" aria-label="Library">
+      <div class="sh-surface lib-shell">
+        <nav class="lib-rail" aria-label="Library">
+          <div class="lib-rail-tabs" role="tablist" aria-orientation="vertical" id="rail">
+            <button class="lib-tab" type="button" role="tab" id="tab-spaces" data-tab="spaces" aria-controls="view-spaces" aria-selected="true">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="4.6" height="10" rx="1.3"></rect><rect x="8.9" y="3" width="4.6" height="10" rx="1.3"></rect></svg>
+              <span>Spaces</span>
+            </button>
+            <button class="lib-tab" type="button" role="tab" id="tab-history" data-tab="history" aria-controls="view-history" aria-selected="false" tabindex="-1">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 5v3.2l2.1 1.3"></path></svg>
+              <span>History</span>
+            </button>
+            <button class="lib-tab" type="button" role="tab" id="tab-bookmarks" data-tab="bookmarks" aria-controls="view-bookmarks" aria-selected="false" tabindex="-1">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8h7v10.4L8 10.6l-3.5 2.6Z"></path></svg>
+              <span>Bookmarks</span>
+            </button>
+            <button class="lib-tab" type="button" role="tab" id="tab-downloads" data-tab="downloads" aria-controls="view-downloads" aria-selected="false" tabindex="-1">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.8v7.4M4.9 7.3 8 10.4l3.1-3.1M3 13.2h10"></path></svg>
+              <span>Downloads</span>
+            </button>
+            <button class="lib-tab" type="button" role="tab" id="tab-extensions" data-tab="extensions" aria-controls="view-extensions" aria-selected="false" tabindex="-1">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8h1.6a1 1 0 0 1 1 1v1h2.4a1 1 0 0 1 1 1v2.4h-1a1.4 1.4 0 0 0 0 2.8h1v2.2a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1v-2.2h1a1.4 1.4 0 0 0 0-2.8h-1V5.8a1 1 0 0 1 1-1h1.4v-1a1 1 0 0 1 1-1Z"></path></svg>
+              <span>Extensions</span>
+            </button>
+          </div>
+          <div class="lib-rail-foot">
+            <button class="icon-btn" type="button" id="back" aria-label="Back to the browser" title="Back">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 8h-9M7.2 4.2 3.5 8l3.7 3.8"></path></svg>
+            </button>
+            <button class="icon-btn" type="button" id="open-theme" aria-label="Theme" title="Theme">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11Z" class="lib-fill"></path></svg>
+            </button>
+            <button class="icon-btn" type="button" id="open-settings" aria-label="Settings" title="Settings">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"></path><circle cx="10.5" cy="4.5" r="1.4" class="lib-knob"></circle><circle cx="5.5" cy="8" r="1.4" class="lib-knob"></circle><circle cx="9" cy="11.5" r="1.4" class="lib-knob"></circle></svg>
+            </button>
+          </div>
+        </nav>
+
+        <div class="lib-main">
+          <!-- Spaces: one column per Space; tabs drag between columns -->
+          <section class="lib-view" id="view-spaces" role="tabpanel" aria-labelledby="tab-spaces">
+            <header class="lib-bar">
+              <div class="lib-bar-id">
+                <h1>Spaces</h1>
+                <span class="lib-count num" id="spaces-count" hidden></span>
+              </div>
+              <div class="lib-bar-actions">
+                <button class="sh-btn" type="button" id="space-new" aria-expanded="false" aria-controls="space-inspector">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+                  New Space
+                </button>
+              </div>
+            </header>
+            <div class="lib-spaces-stage" id="spaces-stage">
+              <aside class="lib-inspector" id="space-inspector" aria-label="New Space" data-open="false" hidden>
+                <form class="lib-inspector-form" id="space-form" novalidate>
+                  <header class="lib-inspector-head">
+                    <h2>New Space</h2>
+                    <button class="icon-btn" type="button" id="space-cancel-top" aria-label="Cancel new Space" title="Cancel (Esc)">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+                    </button>
+                  </header>
+                  <div class="lib-inspector-scroll">
+                    <div class="lib-insp-field">
+                      <label class="lib-insp-label" for="space-name">Name</label>
+                      <input class="sh-input" id="space-name" type="text" maxlength="24" placeholder="New Space" spellcheck="false" autocomplete="off" required>
+                    </div>
+                    <div class="lib-insp-field">
+                      <span class="lib-insp-label" id="space-icon-label">Icon</span>
+                      <div class="lib-icon-grid" id="space-icons" role="radiogroup" aria-labelledby="space-icon-label"></div>
+                    </div>
+                    <div class="lib-insp-field">
+                      <span class="lib-insp-label" id="space-profile-label">Profile</span>
+                      <div class="lib-pills" id="space-profiles" role="group" aria-labelledby="space-profile-label"></div>
+                      <div class="lib-profile-new" id="space-profile-new" hidden>
+                        <input class="sh-input" id="space-profile-input" type="text" maxlength="24" placeholder="Profile name" aria-label="New profile name" spellcheck="false" autocomplete="off">
+                        <button class="sh-btn" type="button" id="space-profile-add">Add</button>
+                        <button class="icon-btn" type="button" id="space-profile-cancel" aria-label="Cancel new profile" title="Cancel">
+                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="lib-insp-field">
+                      <span class="lib-insp-label" id="space-theme-label">Theme</span>
+                      <div id="space-color-studio"></div>
+                    </div>
+                    <div class="lib-insp-field">
+                      <span class="lib-insp-label" id="space-art-label">Start Artwork</span>
+                      <div class="lib-art-wrap" id="space-arts-wrap" data-can-scroll-left="false" data-can-scroll-right="false">
+                        <div class="lib-art-strip" id="space-arts" role="group" aria-labelledby="space-art-label"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <footer class="lib-inspector-foot">
+                    <span class="sh-dim lib-insp-error" id="space-error" role="alert" hidden></span>
+                    <div class="lib-insp-actions">
+                      <button class="sh-btn" type="button" id="space-cancel">Cancel</button>
+                      <button class="sh-btn solid" type="submit" id="space-create">Create Space</button>
+                    </div>
+                  </footer>
+                </form>
+              </aside>
+              <div class="lib-board-wrap" id="spaces-board-wrap" data-can-scroll-left="false" data-can-scroll-right="false">
+                <div class="lib-board" id="spaces" role="list" aria-label="Spaces" data-can-scroll-left="false" data-can-scroll-right="false"></div>
+              </div>
+            </div>
+            <div class="lib-empty" id="spaces-empty" hidden>
+              <h2 id="spaces-empty-title"></h2>
+              <p class="sh-dim" id="spaces-empty-text"></p>
+            </div>
+          </section>
+
+          <!-- History -->
+          <section class="lib-view lib-md" id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+            <div class="lib-master">
+              <div class="lib-master-bar">
+                <label class="lib-filter">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <input class="sh-input" id="history-filter" type="search" placeholder="Search history…" aria-label="Search history" spellcheck="false" autocomplete="off">
+                </label>
+                <button class="lib-tool" type="button" id="history-tools-open" aria-expanded="false" aria-controls="history-tools">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M5 8h6M7 11.5h2"></path></svg>
+                  Filter
+                </button>
+              </div>
+              <div class="lib-tools" id="history-tools" data-open="false" hidden>
+                <div class="lib-tools-inner">
+                  <div class="sh-seg" role="group" aria-label="Show" id="history-views">
+                    <button type="button" data-view="all" aria-pressed="true">All <span class="lib-seg-n num" data-n="all"></span></button>
+                    <button type="button" data-view="today" aria-pressed="false">Today <span class="lib-seg-n num" data-n="today"></span></button>
+                    <button type="button" data-view="yesterday" aria-pressed="false">Yesterday <span class="lib-seg-n num" data-n="yesterday"></span></button>
+                    <button type="button" data-view="earlier" aria-pressed="false">Earlier <span class="lib-seg-n num" data-n="earlier"></span></button>
+                  </div>
+                  <button class="sh-btn" type="button" id="history-clear-open" aria-expanded="false" aria-controls="history-clear-bar">Clear history…</button>
+                </div>
+              </div>
+              <div class="lib-strip lib-strip-stack" id="history-clear-bar" role="group" aria-labelledby="history-clear-q" data-open="false" hidden>
+                <div class="lib-strip-inner">
+                  <span class="lib-strip-q" id="history-clear-q">Clear browsing history from</span>
+                  <div class="sh-seg" role="group" aria-label="Time range" id="history-ranges">
+                    <button type="button" data-range="hour" aria-pressed="true">Last hour</button>
+                    <button type="button" data-range="day" aria-pressed="false">Last 24 hours</button>
+                    <button type="button" data-range="week" aria-pressed="false">Last 7 days</button>
+                    <button type="button" data-range="all" aria-pressed="false">All time</button>
+                  </div>
+                  <span class="sh-dim">This cannot be undone.</span>
+                  <div class="lib-strip-actions">
+                    <button class="sh-btn" type="button" id="history-clear-cancel">Cancel</button>
+                    <button class="sh-btn solid" type="button" id="history-clear-go">Clear history</button>
+                  </div>
+                </div>
+              </div>
+              <div class="lib-scroll lib-scroll-sticky" id="history-scroll">
+                <div class="lib-list" id="history-list" role="listbox" aria-label="Browsing history"></div>
+                <p class="sh-dim lib-more" id="history-more" hidden>Showing the 250 most recent visits. Search to find older ones.</p>
+                <div class="lib-empty" id="history-empty" hidden>
+                  <h2 id="history-empty-title"></h2>
+                  <p class="sh-dim" id="history-empty-text"></p>
+                </div>
+              </div>
+            </div>
+            <div class="lib-detail" id="history-detail" aria-live="polite"></div>
+          </section>
+
+          <!-- Bookmarks -->
+          <section class="lib-view lib-md" id="view-bookmarks" role="tabpanel" aria-labelledby="tab-bookmarks" hidden>
+            <div class="lib-master">
+              <div class="lib-master-bar">
+                <label class="lib-filter">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <input class="sh-input" id="bookmarks-filter" type="search" placeholder="Search bookmarks…" aria-label="Search bookmarks" spellcheck="false" autocomplete="off">
+                </label>
+                <button class="lib-tool" type="button" id="bookmarks-tools-open" aria-expanded="false" aria-controls="bookmarks-tools" hidden>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M5 8h6M7 11.5h2"></path></svg>
+                  Folder
+                </button>
+              </div>
+              <div class="lib-tools" id="bookmarks-tools" data-open="false" hidden>
+                <div class="lib-tools-inner">
+                  <div class="sh-seg" role="group" aria-label="Folder" id="bookmarks-folders"></div>
+                </div>
+              </div>
+              <div class="lib-scroll lib-scroll-sticky" id="bookmarks-scroll">
+                <div class="lib-list" id="bookmarks-list" role="listbox" aria-label="Bookmarks"></div>
+                <div class="lib-empty" id="bookmarks-empty" hidden>
+                  <h2 id="bookmarks-empty-title"></h2>
+                  <p class="sh-dim" id="bookmarks-empty-text"></p>
+                </div>
+              </div>
+            </div>
+            <div class="lib-detail" id="bookmarks-detail" aria-live="polite"></div>
+          </section>
+
+          <!-- Downloads -->
+          <section class="lib-view lib-md" id="view-downloads" role="tabpanel" aria-labelledby="tab-downloads" hidden>
+            <div class="lib-master">
+              <div class="lib-master-bar">
+                <label class="lib-filter">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <input class="sh-input" id="downloads-filter" type="search" placeholder="Search downloads…" aria-label="Search downloads" spellcheck="false" autocomplete="off">
+                </label>
+                <button class="lib-tool" type="button" id="downloads-clear">Clear completed</button>
+              </div>
+              <div class="lib-scroll" id="downloads-scroll">
+                <div class="lib-list" id="downloads-list" role="listbox" aria-label="Downloads"></div>
+                <div class="lib-empty" id="downloads-empty" hidden>
+                  <h2 id="downloads-empty-title"></h2>
+                  <p class="sh-dim" id="downloads-empty-text"></p>
+                </div>
+              </div>
+            </div>
+            <div class="lib-detail" id="downloads-detail"></div>
+          </section>
+
+          <!-- Extensions -->
+          <section class="lib-view" id="view-extensions" role="tabpanel" aria-labelledby="tab-extensions" hidden>
+            <header class="lib-bar">
+              <div class="lib-bar-id">
+                <h1>Extensions</h1>
+              </div>
+              <div class="lib-bar-actions">
+                <label class="lib-filter">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <input class="sh-input" id="extensions-filter" type="search" placeholder="Search extensions…" aria-label="Search extensions" spellcheck="false" autocomplete="off">
+                </label>
+                <button class="sh-btn solid" type="button" id="extensions-store">Browse Web Store</button>
+              </div>
+            </header>
+            <div class="lib-scroll lib-scroll-pad" id="extensions-scroll">
+              <div class="lib-ext-grid" id="extensions-list" role="list" aria-label="Installed extensions"></div>
+              <div class="lib-empty" id="extensions-empty" hidden>
+                <h2 id="extensions-empty-title"></h2>
+                <p class="sh-dim" id="extensions-empty-text"></p>
+              </div>
+            </div>
+          </section>
+
+          <span class="sh-save-pill lib-status" id="status" role="status" aria-live="polite" hidden></span>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

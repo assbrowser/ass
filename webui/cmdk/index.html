@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Command Bar</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="cmdk.css">
+  <script src="../apply.js"></script>
+  <script src="cmdk.js" defer></script>
+</head>
+<body>
+  <div class="scrim" data-scrim aria-hidden="true"></div>
+
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command bar">
+    <div class="field">
+      <span class="field-ico" data-kind="search" aria-hidden="true"></span>
+      <input class="field-input" data-input type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="Search, enter address, or run a command"
+             role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="cmdk-list"
+             aria-label="Search, address or command">
+      <span class="mode-badge" data-mode-badge hidden></span>
+      <kbd class="key key-esc" aria-hidden="true">esc</kbd>
+    </div>
+
+    <div class="list" data-list id="cmdk-list" role="listbox" aria-label="Results"></div>
+
+    <footer class="foot" aria-hidden="true">
+      <span class="hint"><kbd class="key">↵</kbd>Open</span>
+      <span class="hint"><kbd class="key">⌘↵</kbd>New tab</span>
+      <span class="hint"><kbd class="key">↑↓</kbd>Navigate</span>
+      <span class="hint"><kbd class="key">esc</kbd>Close</span>
+    </footer>
+  </div>
+</body>
+</html>

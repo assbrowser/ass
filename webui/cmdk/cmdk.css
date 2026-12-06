@@ -1,0 +1,470 @@
+/* ass command bar (chrome://ass-cmdk/).
+ *
+ * Shown in a translucent native widget over the browser window, so the page
+ * itself stays transparent and the scrim carries the dim. Every color is a
+ * token from tokens.css or a mix of --ink and --ground.
+ */
+
+:root {
+  --cmdk-row-r: max(0px, calc(var(--radius) - 5px));
+  --cmdk-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 4%, transparent),
+    0 2px 4px -1px color-mix(in srgb, var(--ink) 8%, transparent),
+    0 12px 24px -8px color-mix(in srgb, var(--ink) 14%, transparent),
+    0 32px 64px -16px color-mix(in srgb, var(--ink) 18%, transparent);
+  --cmdk-surface: var(--raised);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-polarity="light"]):not([data-tone="light"]) {
+    --cmdk-shadow:
+      0 2px 6px -1px color-mix(in srgb, var(--ground) 48%, transparent),
+      0 16px 32px -8px color-mix(in srgb, var(--ground) 60%, transparent),
+      0 36px 72px -16px color-mix(in srgb, var(--ground) 72%, transparent);
+  }
+}
+
+:root[data-tone="light"],
+:root[data-surface="neutral"][data-polarity="light"] {
+  --cmdk-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 4%, transparent),
+    0 2px 4px -1px color-mix(in srgb, var(--ink) 8%, transparent),
+    0 12px 24px -8px color-mix(in srgb, var(--ink) 14%, transparent),
+    0 32px 64px -16px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+:root[data-tone="dark"],
+:root[data-surface="neutral"][data-polarity="dark"] {
+  --cmdk-shadow:
+    0 2px 6px -1px color-mix(in srgb, var(--ground) 48%, transparent),
+    0 16px 32px -8px color-mix(in srgb, var(--ground) 60%, transparent),
+    0 36px 72px -16px color-mix(in srgb, var(--ground) 72%, transparent);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* ---------------------------------------------------------------- scrim */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--ground) 36%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+/* -------------------------------------------------------------- palette */
+
+.palette {
+  position: fixed;
+  top: 16vh;
+  left: 50%;
+  width: min(640px, calc(100vw - 48px));
+  max-height: min(540px, 72vh);
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--cmdk-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--cmdk-shadow);
+}
+
+/* ---------------------------------------------------------------- field */
+
+.field {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.field-ico {
+  position: relative;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+
+.field-ico svg {
+  position: absolute;
+  inset: 0;
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  scale: 0.25;
+  filter: blur(4px);
+  transition-property: opacity, scale, filter;
+  transition-duration: 200ms;
+  transition-timing-function: var(--swap);
+}
+
+.field-ico[data-nav="true"] svg {
+  transition: none;
+}
+
+.field-ico[data-kind="search"] .ico-search,
+.field-ico[data-kind="url"] .ico-url,
+.field-ico[data-kind="file"] .ico-file,
+.field-ico[data-kind="command"] .ico-command {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0px);
+}
+
+.field-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  letter-spacing: -0.005em;
+  caret-color: var(--ink);
+  user-select: text;
+}
+
+.field-input::placeholder {
+  color: var(--muted);
+}
+
+.field-input::selection {
+  background: var(--tint);
+}
+
+.mode-badge {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.mode-badge[hidden] {
+  display: none;
+}
+
+/* ------------------------------------------------------------- keycaps */
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  box-shadow: inset 0 -1px 0 var(--line);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.key-esc {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  text-transform: lowercase;
+}
+
+/* ----------------------------------------------------------------- list */
+
+.list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scroll-padding: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.list:empty {
+  display: none;
+}
+
+.list-empty {
+  padding: 20px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.group + .group {
+  margin-top: 4px;
+}
+
+.group-label {
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: var(--cmdk-row-r);
+  color: var(--ink);
+  cursor: default;
+  scroll-margin: 4px;
+}
+
+.row[aria-selected="true"] {
+  background: var(--active);
+}
+
+.row-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+
+.row[aria-selected="true"] .row-ico {
+  color: var(--ink);
+}
+
+.row-ico svg,
+.field-ico svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.field-ico svg {
+  stroke-width: 1.35;
+}
+
+.row-ico svg {
+  width: 16px;
+  height: 16px;
+}
+
+.row-ico img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+.fav-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-wrap: nowrap;
+}
+
+.row-sub {
+  flex: 0 1 auto;
+  max-width: 42%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-wrap: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.row-verb {
+  color: var(--muted);
+}
+
+.row-title mark {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.space-badge {
+  flex: none;
+  max-width: 132px;
+  height: 18px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.space-badge svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.space-badge-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.row-hint {
+  display: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.row[aria-selected="true"] .row-hint {
+  display: inline;
+}
+
+.row-end .key + .key {
+  margin-left: -1px;
+}
+
+/* --------------------------------------------------------------- footer */
+
+.foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 32px;
+  padding: 0 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.foot .key {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ------------------------------------------------------- native popup card */
+
+@media (max-width: 700px) {
+  .scrim {
+    display: none;
+  }
+
+  .palette {
+    inset: 0;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    translate: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+/* ------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .field-ico svg {
+    scale: 1;
+    filter: none;
+    transition-property: opacity;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  .field-ico[data-nav="true"] svg {
+    transition: none;
+  }
+}
+
+/* Native macOS Liquid Glass (`NSVisualEffectView` behind transparent WebView) */
+html[data-glass="1"],
+html[data-glass="1"] body,
+html[data-glass="1"] .scrim,
+html[data-glass="1"] .palette {
+  background: transparent;
+}
+html[data-glass="1"] .head { border-bottom-color: var(--glass-rim); }
+html[data-glass="1"] .foot { border-top-color: var(--glass-rim); }
