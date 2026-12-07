@@ -85,7 +85,7 @@ body[data-mode="top"] .top-chrome { display: flex; }
 .icon-btn:disabled { opacity: 0.38; background: none; color: var(--muted); scale: 1; }
 .icon-btn .ico-stop { display: none; }
 .icon-btn.is-loading .ico-reload { display: none; }
-.icon-btn.is-loading .ico-stop { display: block; }
+.icon-btn.is-loading .ico-stop { display: inline-flex; }
 
 .hair-v { width: 1px; height: 18px; background: var(--line); flex: none; }
 
@@ -168,26 +168,13 @@ body[data-mode="top"] .top-chrome { display: flex; }
 /* Agent orbital glyph (spec section 3). It spins while an agent drives a
  * tab (`body[data-agent="working"]`) and on a pending approval (`.is-live`);
  * at rest it is a quiet solid ring. */
-.orbital-glyph { width: 16px; height: 16px; overflow: visible; }
-.orbital-glyph .orb-outer {
-  stroke-width: 1.4;
-  stroke-dasharray: 2.1 2.4;
-  transform-origin: 8px 8px;
-  transition: opacity var(--dur-fast) ease-out;
-}
-.orbital-glyph .orb-inner {
-  stroke-width: 1.35;
-  stroke-dasharray: 6.5 3.4;
-  transform-origin: 8px 8px;
-  transition: opacity var(--dur-fast) ease-out;
-}
-.orbital-glyph .orb-core { fill: currentColor; stroke: none; transition: opacity var(--dur-fast) ease-out; }
-body[data-agent="working"] .orbital-glyph .orb-outer,
-.orbital-glyph.is-live .orb-outer { animation: ass-spin-cw 4.6s linear infinite; }
-body[data-agent="working"] .orbital-glyph .orb-inner,
-.orbital-glyph.is-live .orb-inner { animation: ass-spin-ccw 2.5s linear infinite; }
-body[data-agent="idle"] .orbital-glyph:not(.is-live) .orb-outer { stroke-dasharray: none; opacity: 0.55; }
-body[data-agent="idle"] .orbital-glyph:not(.is-live) .orb-inner { opacity: 0; }
+.orbital-glyph { width: 16px; height: 16px; overflow: visible; opacity: 0.72; transition: opacity var(--dur-fast) ease-out; }
+.orbital-glyph svg { width: 16px; height: 16px; transform-origin: center; }
+body[data-agent="working"] .orbital-glyph,
+.orbital-glyph.is-live { opacity: 1; }
+body[data-agent="working"] .orbital-glyph svg,
+.orbital-glyph.is-live svg { animation: ass-spin-cw 4.6s linear infinite; }
+body[data-agent="idle"] .orbital-glyph:not(.is-live) { opacity: 0.55; }
 
 /* Turned ass mark SVG */
 .ass-mark {
@@ -222,7 +209,8 @@ body[data-agent="idle"] .orbital-glyph:not(.is-live) .orb-inner { opacity: 0; }
 :root[data-cmdbar="true"] .addr:not(:focus-within) .addr-input { cursor: default; }
 
 /* Copy buttons: icon and check share one grid cell and cross-fade. */
-.addr-actions .icon-btn > svg {
+.addr-actions .icon-btn > svg,
+.addr-actions .icon-btn > kubai-icon {
   grid-area: 1 / 1;
   transition:
     opacity 150ms var(--swap),
@@ -1138,7 +1126,8 @@ body:not([data-drag]) .tab-row:not(.is-dragging-item):active:not(:has(button:act
 /* Playing reads in full ink; muted steps back to --muted. Both glyphs share
  * one cell and cross-fade, so a mute toggle never jumps. */
 .tab-audio[data-muted="true"] { color: var(--muted); }
-.tab-audio svg {
+.tab-audio svg,
+.tab-audio kubai-icon {
   grid-area: 1 / 1;
   width: 13px;
   height: 13px;
@@ -1471,7 +1460,7 @@ body:not([data-drag]) .split-half:not(.is-dragging-item):active:not(:has(button:
 .media-btns { display: inline-flex; align-items: center; gap: 1px; flex: none; }
 .media-btns .ico-muted { display: none; }
 .media-dock[data-muted="true"] .media-btns .ico-sound { display: none; }
-.media-dock[data-muted="true"] .media-btns .ico-muted { display: block; }
+.media-dock[data-muted="true"] .media-btns .ico-muted { display: inline-flex; }
 
 .whisper-bar {
   display: flex;
@@ -1623,8 +1612,8 @@ body:not([data-drag]) .split-half:not(.is-dragging-item):active:not(:has(button:
   transition: scale var(--dur-fast) var(--ease-out);
 }
 .dl-open:active { scale: 0.98; }
-.grip-dots { width: 10px; height: 14px; flex: none; color: var(--muted); }
-.grip-dots circle { fill: currentColor; stroke: none; }
+.grip-dots { width: 12px; height: 14px; flex: none; color: var(--muted); }
+.grip-dots svg { width: 12px; height: 12px; }
 .dl-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dl-name {
   font-size: 11.5px;
@@ -1671,6 +1660,7 @@ body:not([data-drag]) .split-half:not(.is-dragging-item):active:not(:has(button:
 .ram-pill-left svg { width: 14px; height: 14px; }
 .ram-pill-left .num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ram-chev { width: 13px; height: 13px; transition: rotate var(--dur-med) var(--ease-out); }
+.ram-chev svg { width: 13px; height: 13px; }
 .ram-pill[aria-expanded="true"] .ram-chev { rotate: 180deg; }
 
 /* Single-row 32 px Space strip: Space icons left, New Space right */
@@ -2659,7 +2649,9 @@ body[data-mode="top"] .top-chrome {
     transform: none;
   }
   .addr-actions .icon-btn > svg,
-  .tab-audio svg {
+  .addr-actions .icon-btn > kubai-icon,
+  .tab-audio svg,
+  .tab-audio kubai-icon {
     scale: 1 !important;
     filter: none !important;
     transition: opacity 130ms ease-out;

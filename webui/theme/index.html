@@ -6,9 +6,13 @@
     <meta name="color-scheme" content="light dark">
     <title>Theme</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="../color-picker.css">
     <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script src="../color-picker.js"></script>
     <script type="module" src="theme.js"></script>
   </head>
@@ -19,14 +23,14 @@
           <div class="title-row">
             <h1>Theme</h1>
             <span class="scope">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"></rect><path d="M6.2 3v10"></path></svg>
+              <kubai-icon name="sidebar"></kubai-icon>
               <span id="theme-scope-label">Applying to the current Space</span>
             </span>
           </div>
         </div>
         <span class="sh-save-pill" id="status" role="status" aria-live="polite">Saved</span>
         <button class="modal-close" type="button" data-modal-close aria-label="Close Theme (Esc)" title="Close (Esc)">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+          <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
         </button>
       </header>
 

@@ -1,0 +1,35 @@
+/* Zero-network monochrome stylesheet for vendored Kubai Line icons (`kubai-icons@0.21.1`, MIT).
+ * Strictly uses `currentColor` and existing `tokens.css` variables — zero hard-coded colors.
+ */
+kubai-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 0;
+  vertical-align: middle;
+  color: inherit;
+}
+
+kubai-icon[hidden] {
+  display: none;
+}
+
+:where(kubai-icon > svg.kubai-line) {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  overflow: visible;
+}
+
+kubai-icon[data-has-size="true"],
+kubai-icon[data-has-size="true"] > svg.kubai-line {
+  width: var(--kubai-size, 15px);
+  height: var(--kubai-size, 15px);
+}
+
+[dir="rtl"] kubai-icon[rtl-flip] > svg.kubai-line {
+  transform: scaleX(-1);
+}

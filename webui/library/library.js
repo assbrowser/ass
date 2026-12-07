@@ -209,33 +209,25 @@ function clearScopedTheme(node) {
     return b;
   };
 
-  // Icons are [tag, attributes] parts on a 16 px grid.
-  function svg(parts) {
-    const s = document.createElementNS(SVG_NS, 'svg');
-    s.setAttribute('viewBox', '0 0 16 16');
-    s.setAttribute('aria-hidden', 'true');
-    for (const [tag, attrs] of parts) {
-      const p = document.createElementNS(SVG_NS, tag);
-      for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, String(v));
-      s.append(p);
-    }
-    return s;
+  // Kubai Line icons via `window.assIcons`.
+  function svg(name, opts) {
+    return window.assIcons.create(name || 'circle', opts);
   }
   const ICON = {
-    close: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]],
-    minus: [['path', { d: 'M4 8h8' }]],
-    arrow: [['path', { d: 'M6 3.8 10.2 8 6 12.2' }]],
-    file: [['path', { d: 'M4 2.6h4.9l3.1 3.1v7.7H4Z' }], ['path', { d: 'M8.8 2.6v3.2H12' }]],
-    warn: [['path', { d: 'M8 2.8 13.6 12.6H2.4Z' }], ['path', { d: 'M8 6.6v2.6M8 11h0' }]],
-    pin: [['path', { d: 'M6.8 2.5v4L5 9h6L9.2 6.5v-4z', class: 'pin-body' }], ['path', { d: 'M6 2.5h4M8 9v4.5' }]],
-    peek: [['path', { d: 'M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z' }], ['circle', { cx: 8, cy: 8, r: 2 }]],
-    copy: [['rect', { x: 5.5, y: 5.5, width: 7.5, height: 7.5, rx: 1.5 }], ['path', { d: 'M3 10.2V4.5A1.5 1.5 0 0 1 4.5 3h5.7' }]],
-    open: [['path', { d: 'M9 3h4v4M13 3 7.5 8.5M11.5 9.5v2.8a.9.9 0 0 1-.9.9H3.7a.9.9 0 0 1-.9-.9V5.4a.9.9 0 0 1 .9-.9h2.8' }]],
-    trash: [['path', { d: 'M3 4.5h10M6.4 4.5V3.2h3.2v1.3M4.4 4.5l.6 8.3h6l.6-8.3' }]],
-    clock: [['circle', { cx: 8, cy: 8, r: 5.5 }], ['path', { d: 'M8 5v3.2l2.1 1.3' }]],
-    bookmark: [['path', { d: 'M4.5 2.8h7v10.4L8 10.6l-3.5 2.6Z' }]],
-    download: [['path', { d: 'M8 2.8v7.4M4.9 7.3 8 10.4l3.1-3.1M3 13.2h10' }]],
-    plus: [['path', { d: 'M8 3.5v9M3.5 8h9' }]],
+    close: 'x',
+    minus: 'minus',
+    arrow: 'chevron-right',
+    file: 'file',
+    warn: 'triangle-alert',
+    pin: 'pin',
+    peek: 'eye',
+    copy: 'copy',
+    open: 'external-link',
+    trash: 'trash',
+    clock: 'clock',
+    bookmark: 'bookmark',
+    download: 'download',
+    plus: 'plus',
   };
 
   const SPACE_THEMES = [
@@ -255,96 +247,47 @@ function clearScopedTheme(node) {
   ];
   const SPACE_THEME_MAP = new Map(SPACE_THEMES.map(([id, label, pair]) => [id, { id, label, pair }]));
 
-  // The 36 Space icons, copied from webui/chrome/chrome.js (also in
-  // webui/popover/popover.js and webui/cmdk/cmdk.js): [id, label, parts].
+  // The 36 Space icons backed by vendored MIT Kubai Line icons, matching
+  // webui/chrome/chrome.js, webui/popover/popover.js, and webui/cmdk/cmdk.js.
   const SPACE_ICON_LIST = [
-    ['circle', 'Circle', [['circle', { cx: 8, cy: 8, r: 5.2 }]]],
-    ['briefcase', 'Briefcase', [
-      ['rect', { x: 2.5, y: 5.2, width: 11, height: 7.6, rx: 1.5 }],
-      ['path', { d: 'M5.8 5.2V3.8a1 1 0 0 1 1-1h2.4a1 1 0 0 1 1 1v1.4' }],
-    ]],
-    ['sparkle', 'Sparkle', [['path', { d: 'M8 2.4l1.35 3.65L13 7.4l-3.65 1.35L8 12.4l-1.35-3.65L3 7.4l3.65-1.35Z' }]]],
-    ['code', 'Code', [['path', { d: 'M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.8 7 12.2' }]]],
-    ['book', 'Book', [['path', { d: 'M3 3.8h3.8a1.7 1.7 0 0 1 1.2.5v8.2a1.7 1.7 0 0 0-1.2-.5H3zM13 3.8H9.2a1.7 1.7 0 0 0-1.2.5v8.2a1.7 1.7 0 0 1 1.2-.5H13z' }]]],
-    ['globe', 'Globe', [
-      ['circle', { cx: 8, cy: 8, r: 5.5 }],
-      ['path', { d: 'M2.8 8h10.4M8 2.5a8.2 8.2 0 0 1 0 11M8 2.5a8.2 8.2 0 0 0 0 11' }],
-    ]],
-    ['layers', 'Layers', [
-      ['path', { d: 'M8 2.8 13.2 5.8 8 8.8 2.8 5.8 8 2.8Z' }],
-      ['path', { d: 'M2.8 8.4 8 11.4l5.2-3M2.8 10.8 8 13.8l5.2-3' }],
-    ]],
-    ['terminal', 'Terminal', [
-      ['rect', { x: 2.4, y: 3.2, width: 11.2, height: 9.6, rx: 1.8 }],
-      ['path', { d: 'M5 6.8 7 8.4 5 10M8.2 10h2.8' }],
-    ]],
-    ['compass', 'Compass', [
-      ['circle', { cx: 8, cy: 8, r: 5.5 }],
-      ['polygon', { points: '10.2,5.8 8.9,8.9 5.8,10.2 7.1,7.1' }],
-    ]],
-    ['flame', 'Flame', [['path', { d: 'M8 2.4c.5 2.3 3.9 3.7 3.9 7.1a3.9 3.9 0 0 1-7.8 0c0-1.7.9-2.8 1.9-3.6.1 1.3.7 2.1 1.5 2.4C7.1 6.6 7.3 4.3 8 2.4Z' }]]],
-    ['star', 'Star', [['path', { d: 'M8 2.6l1.65 3.4 3.75.52-2.72 2.62.66 3.7L8 11.08l-3.34 1.76.66-3.7L2.6 6.52l3.75-.52Z' }]]],
-    ['folder', 'Folder', [['path', { d: 'M2.5 4.9a1.1 1.1 0 0 1 1.1-1.1h2.7l1.5 1.6h4.6a1.1 1.1 0 0 1 1.1 1.1v5.6a1.1 1.1 0 0 1-1.1 1.1H3.6a1.1 1.1 0 0 1-1.1-1.1Z' }]]],
-    ['home', 'Home', [['path', { d: 'M2.8 7.4 8 3l5.2 4.4v5.2a.9.9 0 0 1-.9.9H9.6V10H6.4v3.5H3.7a.9.9 0 0 1-.9-.9Z' }]]],
-    ['heart', 'Heart', [['path', { d: 'M8 13.3C4.6 11.1 2.5 8.9 2.5 6.4a2.9 2.9 0 0 1 5.5-1.3 2.9 2.9 0 0 1 5.5 1.3c0 2.5-2.1 4.7-5.5 6.9Z' }]]],
-    ['bolt', 'Bolt', [['path', { d: 'M9 2.5 3.8 9h4l-.8 4.5L12.2 7h-4Z' }]]],
-    ['music', 'Music', [
-      ['path', { d: 'M6 12V4.2l6.5-1.4v7.8' }],
-      ['circle', { cx: 4.6, cy: 12, r: 1.4 }],
-      ['circle', { cx: 11.1, cy: 10.6, r: 1.4 }],
-    ]],
-    ['camera', 'Camera', [
-      ['rect', { x: 2.5, y: 4.8, width: 11, height: 8, rx: 1.6 }],
-      ['path', { d: 'M6 4.8l.9-1.6h2.2l.9 1.6' }],
-      ['circle', { cx: 8, cy: 8.8, r: 2.2 }],
-    ]],
-    ['pen', 'Pen', [['path', { d: 'M10.6 2.9l2.5 2.5-7.5 7.5-3 .5.5-3ZM9.3 4.2l2.5 2.5' }]]],
-    ['shield', 'Shield', [['path', { d: 'M8 2.25 12.75 4v3.85c0 2.75-1.95 4.95-4.75 5.9-2.8-.95-4.75-3.15-4.75-5.9V4L8 2.25Z' }]]],
-    ['rocket', 'Rocket', [
-      ['path', { d: 'M8 2.4c2 1.6 2.8 3.8 2.6 6.6H5.4C5.2 6.2 6 4 8 2.4Z' }],
-      ['path', { d: 'M5.4 9 3.8 11.2h2.1M10.6 9l1.6 2.2h-2.1M7 11.4l1 2.2 1-2.2' }],
-      ['circle', { cx: 8, cy: 6.4, r: 1 }],
-    ]],
-    ['leaf', 'Leaf', [['path', { d: 'M3 13c0-6 3.8-9.6 10-10 .2 6.4-3.6 10-10 10ZM3 13l5.5-5.5' }]]],
-    ['sun', 'Sun', [
-      ['circle', { cx: 8, cy: 8, r: 2.6 }],
-      ['path', { d: 'M8 1.9v1.4M8 12.7v1.4M1.9 8h1.4M12.7 8h1.4M3.7 3.7l1 1M11.3 11.3l1 1M3.7 12.3l1-1M11.3 4.7l1-1' }],
-    ]],
-    ['moon', 'Moon', [['path', { d: 'M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4Z' }]]],
-    ['cloud', 'Cloud', [['path', { d: 'M4.8 12.2h6.6a2.7 2.7 0 0 0 .3-5.4 3.8 3.8 0 0 0-7.3 1 2.2 2.2 0 0 0 .4 4.4Z' }]]],
-    ['coffee', 'Coffee', [['path', { d: 'M3 6h8v3.6a3.2 3.2 0 0 1-3.2 3.2H6.2A3.2 3.2 0 0 1 3 9.6ZM11 7h.9a1.6 1.6 0 0 1 0 3.2H11M5.5 2.6v1.6M8 2.6v1.6' }]]],
-    ['cube', 'Cube', [['path', { d: 'M8 2.4l5.2 2.8v5.6L8 13.6l-5.2-2.8V5.2ZM2.8 5.2 8 8l5.2-2.8M8 8v5.6' }]]],
-    ['cpu', 'Chip', [
-      ['rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.4 }],
-      ['rect', { x: 6.4, y: 6.4, width: 3.2, height: 3.2, rx: 0.5 }],
-      ['path', { d: 'M6.4 2.2V4M9.6 2.2V4M6.4 12v1.8M9.6 12v1.8M2.2 6.4H4M2.2 9.6H4M12 6.4h1.8M12 9.6h1.8' }],
-    ]],
-    ['database', 'Database', [
-      ['ellipse', { cx: 8, cy: 4.2, rx: 4.8, ry: 1.8 }],
-      ['path', { d: 'M3.2 4.2v7.6c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.2M3.2 8c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8' }],
-    ]],
-    ['mail', 'Mail', [
-      ['rect', { x: 2.4, y: 3.6, width: 11.2, height: 8.8, rx: 1.6 }],
-      ['path', { d: 'M2.8 4.6 8 8.6l5.2-4' }],
-    ]],
-    ['message', 'Message', [['path', { d: 'M3.6 3h8.8a1.2 1.2 0 0 1 1.2 1.2v5.6a1.2 1.2 0 0 1-1.2 1.2H7.2l-2.8 2.2V11h-.8a1.2 1.2 0 0 1-1.2-1.2V4.2A1.2 1.2 0 0 1 3.6 3Z' }]]],
-    ['chart', 'Chart', [['path', { d: 'M2.8 13.2h10.4M4.6 13.2V9M8 13.2V4.6M11.4 13.2V7' }]]],
-    ['calendar', 'Calendar', [
-      ['rect', { x: 2.5, y: 3.6, width: 11, height: 9.8, rx: 1.6 }],
-      ['path', { d: 'M2.5 6.8h11M5.6 2.2v2.6M10.4 2.2v2.6' }],
-    ]],
-    ['clock', 'Clock', [
-      ['circle', { cx: 8, cy: 8, r: 5.5 }],
-      ['path', { d: 'M8 5v3.2l2.2 1.4' }],
-    ]],
-    ['lock', 'Lock', [
-      ['rect', { x: 3.5, y: 7.2, width: 9, height: 6.2, rx: 1.4 }],
-      ['path', { d: 'M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9' }],
-    ]],
-    ['map', 'Map', [['path', { d: 'M2.6 4.2 6 2.8l4 1.4 3.4-1.4v9L10 13.2l-4-1.4-3.4 1.4ZM6 2.8v9M10 4.2v9' }]]],
-    ['wand', 'Wand', [['path', { d: 'M3 13l7.4-7.4M9.2 4.4l2.4 2.4M12.4 1.9v1.8M11.5 2.8h1.8M13.6 7.6V9M12.9 8.3h1.4M6.4 2.3v1.4M5.7 3h1.4' }]]],
+    ['circle', 'Circle', 'circle'],
+    ['briefcase', 'Briefcase', 'briefcase'],
+    ['sparkle', 'Sparkle', 'asterisk'],
+    ['code', 'Code', 'code'],
+    ['book', 'Book', 'book-open'],
+    ['globe', 'Globe', 'globe'],
+    ['layers', 'Layers', 'layers'],
+    ['terminal', 'Terminal', 'terminal'],
+    ['compass', 'Compass', 'compass'],
+    ['flame', 'Flame', 'flame'],
+    ['star', 'Star', 'star'],
+    ['folder', 'Folder', 'folder'],
+    ['home', 'Home', 'home'],
+    ['heart', 'Heart', 'heart'],
+    ['bolt', 'Bolt', 'zap'],
+    ['music', 'Music', 'music'],
+    ['camera', 'Camera', 'camera'],
+    ['pen', 'Pen', 'pen'],
+    ['shield', 'Shield', 'shield'],
+    ['rocket', 'Rocket', 'rocket'],
+    ['leaf', 'Leaf', 'leaf'],
+    ['sun', 'Sun', 'sun'],
+    ['moon', 'Moon', 'moon'],
+    ['cloud', 'Cloud', 'cloud'],
+    ['coffee', 'Coffee', 'coffee'],
+    ['cube', 'Cube', 'cube'],
+    ['cpu', 'Chip', 'cpu'],
+    ['database', 'Database', 'database'],
+    ['mail', 'Mail', 'mail'],
+    ['message', 'Message', 'message-square'],
+    ['chart', 'Chart', 'chart-bar'],
+    ['calendar', 'Calendar', 'calendar'],
+    ['clock', 'Clock', 'clock'],
+    ['lock', 'Lock', 'lock'],
+    ['map', 'Map', 'map'],
+    ['wand', 'Wand', 'feather'],
   ];
-  const SPACE_ICONS = new Map(SPACE_ICON_LIST.map(([id, , parts]) => [id, parts]));
+  const SPACE_ICONS = new Map(SPACE_ICON_LIST.map(([id, , k]) => [id, k]));
   const SPACE_ICON_ALIASES = { spark: 'sparkle' };
 
   function letterOf(text) {
@@ -659,9 +602,9 @@ function clearScopedTheme(node) {
     }
   }
 
-  const actionButton = (label, parts, onClick, solid) => {
+  const actionButton = (label, iconName, onClick, solid) => {
     const b = button('sh-btn' + (solid ? ' solid' : ''));
-    if (parts) b.append(svg(parts));
+    if (iconName) b.append(svg(iconName, { stroke: 2, trigger: 'parent' }));
     b.append(document.createTextNode(label));
     b.addEventListener('click', onClick);
     return b;
@@ -1205,7 +1148,7 @@ function clearScopedTheme(node) {
       });
 
       const x = button('lib-pin-close');
-      x.append(svg(ICON.minus));
+      x.append(svg(ICON.minus, { stroke: 2, trigger: 'parent' }));
       x.addEventListener('click', (e) => {
         e.stopPropagation();
         if (tile._tab) closeTab(tile._tab);
@@ -2342,7 +2285,7 @@ function clearScopedTheme(node) {
         b.title = label;
         b.dataset.icon = id;
         b.tabIndex = id === draft.icon ? 0 : -1;
-        b.append(svg(parts));
+        b.append(svg(parts, { trigger: 'parent' }));
         b.addEventListener('click', () => {
           setDraftIcon(id);
           onDraftEdit(true);
@@ -4249,7 +4192,7 @@ function clearScopedTheme(node) {
       pin.setAttribute('aria-pressed', String(x.pinned));
       pin.setAttribute('aria-label', (x.pinned ? 'Unpin ' : 'Pin ') + x.name + (x.pinned ? ' from' : ' to') + ' the sidebar');
       pin.title = x.pinned ? 'Shown in your sidebar' : 'Show in your sidebar';
-      pin.append(svg(ICON.pin), el('span', '', x.pinned ? 'Pinned' : 'Pin'));
+      pin.append(svg(ICON.pin, { variant: x.pinned ? 'fill' : 'outline', trigger: 'parent' }), el('span', '', x.pinned ? 'Pinned' : 'Pin'));
       pin.addEventListener('click', () => change(x, { pinned: !x.pinned }, 'ass.extensions.setPinned', x.pinned ? 'Not unpinned' : 'Not pinned'));
 
       const end = el('div', 'lib-ext-end');

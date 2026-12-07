@@ -341,34 +341,20 @@ $('ask').addEventListener('click', (e) => {
 // tab and Space, so those are matched here; bookmarks and history come matched
 // by the browser and are matched again while a newer answer is on its way.
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-// Paths on a 16 px grid, the same as the command bar's.
+// Kubai Line icon names per suggestion kind (zero hand-coded inline paths).
 const ICON = {
-  search: [['circle', { cx: 7, cy: 7, r: 4.3 }], ['path', { d: 'M10.2 10.2 13.4 13.4' }]],
-  url: [
-    ['circle', { cx: 8, cy: 8, r: 5.5 }],
-    ['path', { d: 'M2.8 8h10.4M8 2.5a8.2 8.2 0 0 1 0 11M8 2.5a8.2 8.2 0 0 0 0 11' }],
-  ],
-  file: [['path', { d: 'M4 2.6h4.9l3.1 3.1v7.7H4Z' }], ['path', { d: 'M8.8 2.6v3.2H12' }]],
-  tab: [['rect', { x: 2.5, y: 3.5, width: 11, height: 9, rx: 1.8 }], ['path', { d: 'M2.5 6.5h11' }]],
-  space: [
-    ['path', { d: 'M8 2.8 13.2 5.8 8 8.8 2.8 5.8 8 2.8Z' }],
-    ['path', { d: 'M2.8 8.4 8 11.4l5.2-3M2.8 10.8 8 13.8l5.2-3' }],
-  ],
-  bookmark: [['path', { d: 'M8 2.6l1.65 3.4 3.75.52-2.72 2.62.66 3.7L8 11.08l-3.34 1.76.66-3.7L2.6 6.52l3.75-.52Z' }]],
-  history: [['circle', { cx: 8, cy: 8, r: 5.5 }], ['path', { d: 'M8 5v3.2l2.1 1.3' }]],
-  theme: [
-    ['path', { d: 'M8 2.6a5.4 5.4 0 1 0 0 10.8c.9 0 1.3-.6 1.3-1.2 0-.9-.8-1.2-.8-2 0-.6.5-1 1.1-1h1.6a2.2 2.2 0 0 0 2.2-2.2C13.4 4.6 11 2.6 8 2.6Z' }],
-    ['circle', { cx: 5.4, cy: 7.2, r: 0.8 }],
-    ['circle', { cx: 8, cy: 5.2, r: 0.8 }],
-  ],
-  settings: [
-    ['circle', { cx: 8, cy: 8, r: 2 }],
-    ['path', { d: 'M8 2.4v1.8M8 11.8v1.8M2.4 8h1.8M11.8 8h1.8M4 4l1.3 1.3M10.7 10.7 12 12M4 12l1.3-1.3M10.7 5.3 12 4' }],
-  ],
-  agents: [['rect', { x: 3, y: 4.6, width: 10, height: 8, rx: 2 }], ['path', { d: 'M8 2.4v2.2M6 8.2v.8M10 8.2v.8' }]],
-  downloads: [['path', { d: 'M8 2.8v7.4M5 7.4l3 3 3-3M3 11.6v.8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-.8' }]],
-  extensions: [['path', { d: 'M3 5.4h2.4a1.4 1.4 0 1 1 2.8 0H10.6v2.4a1.4 1.4 0 1 1 0 2.8V13H3Z' }]],
+  search: 'search',
+  url: 'globe',
+  file: 'file',
+  tab: 'app-window',
+  space: 'layers',
+  bookmark: 'star',
+  history: 'history',
+  theme: 'contrast',
+  settings: 'settings',
+  agents: 'orbit',
+  downloads: 'download',
+  extensions: 'puzzle',
 };
 
 const ENGINES = {
@@ -400,15 +386,7 @@ let querySeq = 0;
 let queryTimer = 0;
 
 function icon(name) {
-  const node = document.createElementNS(SVG_NS, 'svg');
-  node.setAttribute('viewBox', '0 0 16 16');
-  node.setAttribute('aria-hidden', 'true');
-  for (const [tag, attrs] of ICON[name] || ICON.search) {
-    const child = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) child.setAttribute(k, String(v));
-    node.append(child);
-  }
-  return node;
+  return window.assIcons.create(ICON[name] || 'search');
 }
 
 function el(tag, className, text) {

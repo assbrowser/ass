@@ -6,8 +6,12 @@
     <meta name="color-scheme" content="light dark">
     <title>Welcome to ass</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="welcome.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script type="module" src="welcome.js"></script>
   </head>
   <body>
@@ -20,7 +24,7 @@
           <span class="count num" id="count">01 / 04</span>
           <span class="top-end">
             <button class="link-btn" id="skip" type="button">Skip</button>
-            <button class="modal-close" type="button" data-modal-close aria-label="Close Welcome (Esc)" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg></button>
+            <button class="modal-close" type="button" data-modal-close aria-label="Close Welcome (Esc)" title="Close (Esc)"><kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon></button>
           </span>
         </div>
       </header>
@@ -68,7 +72,7 @@
               <button class="tile" type="button" data-source="arc" aria-pressed="false" disabled><img src="../icons/arc.svg" alt="" width="24" height="24"><span class="tile-name">Arc</span><span class="badge" data-badge>Checking…</span></button>
               <button class="tile" type="button" data-source="zen" aria-pressed="false" disabled><img src="../icons/zen.svg" alt="" width="24" height="24"><span class="tile-name">Zen</span><span class="badge" data-badge>Checking…</span></button>
               <button class="tile fresh" type="button" data-source="fresh" aria-pressed="true">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg>
+                <kubai-icon name="plus" stroke="1.5" trigger="parent"></kubai-icon>
                 <span class="tile-name">Start fresh</span><span class="badge">Nothing imported</span>
               </button>
             </div>

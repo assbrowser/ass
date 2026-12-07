@@ -6,8 +6,12 @@
     <meta name="color-scheme" content="light dark">
     <title>AI Agents</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="agents.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script defer src="agents.js"></script>
   </head>
   <body>
@@ -35,7 +39,7 @@
               <span class="ag-switch-thumb"></span>
             </button>
             <button type="button" class="ag-close" data-close aria-label="Close AI Agents (Esc)" title="Close (Esc)">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"></path></svg>
+              <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
             </button>
           </div>
         </header>
@@ -53,7 +57,7 @@
                 <span class="ag-dock-hint" id="dock-hint">One click writes your app’s local MCP config. Local Mac socket only.</span>
               </div>
               <button type="button" class="ag-link-btn" id="install-cli">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 4.25L6.5 8l-3.75 3.75M7.75 11.75h5.5"></path></svg>
+                <kubai-icon name="terminal" trigger="parent"></kubai-icon>
                 <span id="cli-install-label">Install ass CLI</span>
               </button>
             </div>
@@ -111,7 +115,7 @@
             <div class="ag-rail" role="tablist" aria-orientation="vertical" aria-label="Capabilities">
               <button type="button" class="ag-rail-item is-active" role="tab" aria-selected="true" data-cap="control">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><path d="M3.2 2.8l10.2 5.1-4.6 1.5-1.6 4.6-4-11.2Z"></path></svg>
+                  <kubai-icon name="cursor" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">Live tab &amp; split control</span>
@@ -121,7 +125,7 @@
 
               <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="spaces">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><rect x="2.25" y="3.25" width="5.5" height="11.5" rx="1.6"></rect><rect x="10.25" y="3.25" width="5.5" height="11.5" rx="1.6"></rect></svg>
+                  <kubai-icon name="columns-2" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">Spaces &amp; login handoff</span>
@@ -131,7 +135,7 @@
 
               <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="workers">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><rect x="2.5" y="7.5" width="9.5" height="7.5" rx="1.8"></rect><path d="M5.5 7.5V5.2a1.6 1.6 0 0 1 1.6-1.6h6.4a1.6 1.6 0 0 1 1.6 1.6v5.2a1.6 1.6 0 0 1-1.6 1.6H12"></path></svg>
+                  <kubai-icon name="layers" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">Background workers</span>
@@ -141,7 +145,7 @@
 
               <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="replay">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.25"></circle><path d="M7.5 6.4l4.2 2.6-4.2 2.6V6.4Z" class="ico-fill"></path></svg>
+                  <kubai-icon name="play" variant="fill" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">Record &amp; 0-token replay</span>
@@ -151,7 +155,7 @@
 
               <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="protocols">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><circle cx="4.2" cy="9" r="2"></circle><circle cx="13.8" cy="4.8" r="2"></circle><circle cx="13.8" cy="13.2" r="2"></circle><path d="M6.1 8.1l5.8-2.5M6.1 9.9l5.8 2.5"></path></svg>
+                  <kubai-icon name="waypoints" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">WebMCP, CDP &amp; knowledge</span>
@@ -161,7 +165,7 @@
 
               <button type="button" class="ag-rail-item" role="tab" aria-selected="false" tabindex="-1" data-cap="safety">
                 <span class="ag-rail-ico" aria-hidden="true">
-                  <svg viewBox="0 0 18 18"><path d="M9 2.4L14.5 4.5v4.3c0 3.3-2.3 5.8-5.5 6.8-3.2-1-5.5-3.5-5.5-6.8V4.5L9 2.4Z"></path><path d="M6.6 9.1l1.7 1.7 3.3-3.5"></path></svg>
+                  <kubai-icon name="shield-check" trigger="parent"></kubai-icon>
                 </span>
                 <span class="ag-rail-copy">
                   <span class="ag-rail-title">Human-in-the-loop safety</span>
@@ -192,7 +196,7 @@
                           <span class="vis-ref num">@e2</span>
                           <span class="vis-row-txt">Assign #233 to release</span>
                           <span class="vis-cursor">
-                            <svg viewBox="0 0 16 16"><path d="M2.5 1.8l10.2 5.4-4.5 1.3-1.8 4.4-3.9-11.1Z"></path></svg>
+                            <kubai-icon name="cursor" variant="fill"></kubai-icon>
                             <span class="vis-cursor-tag">Claude</span>
                           </span>
                         </div>
@@ -524,7 +528,7 @@
           <details class="ag-dev-drawer">
             <summary class="ag-dev-summary">
               <span>Developer details (Claude Code, CLI, MCP JSON &amp; HTTP bridge)</span>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5"></path></svg>
+              <kubai-icon name="chevron-down"></kubai-icon>
             </summary>
             <div class="ag-dev-body">
               <div class="ag-code-row">

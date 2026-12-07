@@ -1,0 +1,541 @@
+/* Zero-network ReactBits-inspired GPU Motion & Tactile Micro-Interaction Layer.
+ * Strictly monochrome/Liquid-Glass token-based (zero hard-coded colors), pure GPU
+ * `transform` / `opacity` / `clip-path`, 0 idle rAF/timers, `prefers-reduced-motion` safe.
+ */
+
+/* ---------- 1. RubberSegment (translucent GPU gliding active indicator) ------ */
+.sh-seg.ass-has-rubber,
+.seg.ass-has-rubber {
+  position: relative;
+  isolation: isolate;
+}
+
+.ass-rubber-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: max(calc(var(--radius) - 5px), 4px);
+  background: var(--page);
+  box-shadow: var(--elev);
+  will-change: transform;
+}
+
+.lib-tools .sh-seg.ass-has-rubber > .ass-rubber-thumb {
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.seg.ass-has-rubber > .ass-rubber-thumb {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.sh-seg.ass-has-rubber > button,
+.seg.ass-has-rubber > button {
+  position: relative;
+  z-index: 1;
+}
+
+.sh-seg.ass-has-rubber > button[aria-pressed="true"],
+.lib-tools #history-views.sh-seg.ass-has-rubber > button[aria-pressed="true"],
+.seg.ass-has-rubber > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-glass="1"] .sh-seg.ass-has-rubber > .ass-rubber-thumb {
+  background: var(--glass-control-active, color-mix(in srgb, var(--raised) 76%, transparent));
+  box-shadow:
+    inset 0 0 0 1px var(--glass-specular, var(--glass-rim)),
+    var(--elev);
+}
+
+html[data-glass="1"] .lib-tools .sh-seg.ass-has-rubber > .ass-rubber-thumb {
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+html[data-glass="1"] .seg.ass-has-rubber > .ass-rubber-thumb {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+html[data-glass="1"] .sh-seg.ass-has-rubber > button[aria-pressed="true"],
+html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ---------- 2. SquishSwitch (interactive pointer drag & thumb spring) ------- */
+.switch,
+.ag-switch {
+  touch-action: none;
+}
+
+.switch .switch-thumb,
+.ag-switch .ag-switch-thumb {
+  will-change: transform;
+}
+
+.switch.is-dragging .switch-thumb,
+.ag-switch.is-dragging .ag-switch-thumb {
+  transition: none;
+}
+
+/* ---------- 3. GlideSelect (corner-origin GPU listbox overlay) ------------ */
+.ass-gselect-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 140px;
+  max-height: min(260px, 60vh);
+  padding: 4px;
+  border-radius: max(var(--radius), 8px);
+  background: var(--raised);
+  box-shadow: var(--pop), inset 0 0 0 1px var(--line);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: top left;
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+
+.ass-gselect-menu::-webkit-scrollbar {
+  display: none;
+}
+
+.ass-gselect-menu[data-side="top"] {
+  transform-origin: bottom left;
+}
+
+.ass-gselect-menu[data-open="false"] {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.96);
+  pointer-events: none;
+}
+
+html[data-glass="1"] .ass-gselect-menu {
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow:
+    var(--glass-shadow, var(--pop)),
+    inset 0 0 0 1px var(--glass-specular, var(--line));
+}
+
+.ass-gselect-pill {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 4px;
+  height: 28px;
+  border-radius: max(calc(var(--radius) - 4px), 5px);
+  background: var(--hover);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform 170ms var(--ease-out),
+    opacity 110ms ease-out;
+  z-index: 0;
+}
+
+html[data-glass="1"] .ass-gselect-pill {
+  background: var(--glass-control, color-mix(in srgb, var(--ink) 8%, transparent));
+}
+
+.ass-gselect-opt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: max(calc(var(--radius) - 4px), 5px);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 450;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ass-gselect-opt[aria-selected="true"] {
+  font-weight: 600;
+}
+
+.ass-gselect-opt kubai-icon {
+  opacity: 0;
+  color: var(--ink);
+}
+
+.ass-gselect-opt[aria-selected="true"] kubai-icon {
+  opacity: 1;
+}
+
+.select-wrap[data-select-open="true"] .select-chev {
+  color: var(--ink);
+  transform: translateY(-50%) rotate(180deg);
+}
+
+/* ---------- 4. WarmTooltip (zero-jitter sibling travel tooltip) -------------- */
+.ass-warm-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 95;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: max(calc(var(--radius) - 4px), 5px);
+  background: var(--ink);
+  color: var(--ground);
+  box-shadow: var(--pop);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale(0.96);
+  transition:
+    opacity 130ms var(--ease-out),
+    transform 170ms var(--ease-out);
+}
+
+.ass-warm-tip[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.ass-warm-tip[data-warm="true"] {
+  transition:
+    opacity 110ms var(--ease-out),
+    transform 170ms var(--ease-out);
+}
+
+/* ---------- 5. Counter (delta tabular-nums polish) ------------------------- */
+.ass-counter-roll {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 6. GradualBlur (scroll-aware edge fade masks) ------------------ */
+.sh-body[data-can-scroll-top="true"],
+.lib-scroll[data-can-scroll-top="true"],
+.hi-scroll[data-can-scroll-top="true"],
+.ag-body[data-can-scroll-top="true"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--ink) 45%, transparent) 12px,
+    var(--ink) 28px,
+    var(--ink) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--ink) 45%, transparent) 12px,
+    var(--ink) 28px,
+    var(--ink) 100%
+  );
+}
+
+.sh-body[data-can-scroll-bottom="true"],
+.lib-scroll[data-can-scroll-bottom="true"],
+.hi-scroll[data-can-scroll-bottom="true"],
+.ag-body[data-can-scroll-bottom="true"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    var(--ink) 0,
+    var(--ink) calc(100% - 28px),
+    color-mix(in srgb, var(--ink) 45%, transparent) calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    var(--ink) 0,
+    var(--ink) calc(100% - 28px),
+    color-mix(in srgb, var(--ink) 45%, transparent) calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+.sh-body[data-can-scroll-top="true"][data-can-scroll-bottom="true"],
+.lib-scroll[data-can-scroll-top="true"][data-can-scroll-bottom="true"],
+.hi-scroll[data-can-scroll-top="true"][data-can-scroll-bottom="true"],
+.ag-body[data-can-scroll-top="true"][data-can-scroll-bottom="true"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--ink) 45%, transparent) 12px,
+    var(--ink) 28px,
+    var(--ink) calc(100% - 28px),
+    color-mix(in srgb, var(--ink) 45%, transparent) calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, var(--ink) 45%, transparent) 12px,
+    var(--ink) 28px,
+    var(--ink) calc(100% - 28px),
+    color-mix(in srgb, var(--ink) 45%, transparent) calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+/* ---------- 7. ElasticSlider (range scale & edge elastic feedback) --------- */
+.sh-range {
+  transition: transform 160ms var(--ease-out);
+  transform-origin: center;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sh-range:hover {
+    transform: scaleY(1.08);
+  }
+}
+
+/* ---------- 8. SwipeToast & FuseButton ------------------------------------- */
+.chrome-toast,
+.ag-toast {
+  touch-action: pan-x;
+}
+
+.ass-fuse-track {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ass-fuse-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+  transform-origin: left center;
+}
+
+.ass-fuse-armed {
+  position: relative;
+  overflow: hidden;
+}
+
+/* ---------- 9. BranchedMenu & Folder --------------------------------------- */
+.ass-branch-tree {
+  position: relative;
+}
+
+.ag-dev-drawer[open] .ag-dev-body {
+  position: relative;
+  padding-left: 14px;
+}
+
+.ag-dev-drawer[open] .ag-dev-body::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--line);
+}
+
+.ag-dev-drawer[open] .ag-code-row {
+  position: relative;
+}
+
+.ag-dev-drawer[open] .ag-code-row::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 8px;
+  height: 1px;
+  background: var(--line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .welcome .choice,
+  .lib-col-head {
+    transition: transform 160ms var(--ease-out), background-color 150ms ease-out;
+  }
+  .welcome .choice:hover .schematic {
+    transform: translateY(-2px);
+    transition: transform 200ms var(--ease-out);
+  }
+}
+
+/* ---------- 10. CallChip / StatusMark / ThoughtLine / LatticeLoader -------- */
+.ass-lattice {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 4px);
+  gap: 2px;
+  flex: none;
+}
+
+.ass-lattice > i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.22;
+}
+
+.ass-lattice[data-working="true"] > i {
+  animation: ass-lattice-wave 1.1s ease-in-out infinite;
+  animation-delay: calc(var(--cell-order, 0) * 90ms);
+}
+
+.ass-lattice[data-order="0"] > i:nth-child(1),
+.ass-lattice > i:nth-child(1) { --cell-order: 0; }
+.ass-lattice > i:nth-child(2) { --cell-order: 1; }
+.ass-lattice > i:nth-child(3) { --cell-order: 2; }
+.ass-lattice > i:nth-child(6) { --cell-order: 3; }
+.ass-lattice > i:nth-child(9) { --cell-order: 4; }
+.ass-lattice > i:nth-child(8) { --cell-order: 5; }
+.ass-lattice > i:nth-child(7) { --cell-order: 6; }
+.ass-lattice > i:nth-child(4) { --cell-order: 7; }
+.ass-lattice > i:nth-child(5) { --cell-order: 0; opacity: 0.35; }
+
+@keyframes ass-lattice-wave {
+  0%, 100% { opacity: 0.2; transform: scale(0.85); }
+  45% { opacity: 1; transform: scale(1.1); }
+}
+
+.ass-call-chip {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: max(calc(var(--radius) - 4px), 5px);
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.ass-call-chip-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+  transition: transform 240ms var(--ease-out);
+}
+
+.ass-thought-line[data-working="true"] {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    var(--ink) 50%,
+    var(--muted) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ass-thought-sheen 1.8s linear infinite;
+}
+
+@keyframes ass-thought-sheen {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* ---------- 11. SpecularButton & SpotlightCard (0-rAF CSS radial light) ---- */
+.ass-spotlight,
+.ass-specular {
+  position: relative;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ass-spotlight::before,
+  .ass-specular::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      220px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      color-mix(in srgb, var(--ink) 11%, transparent),
+      transparent 70%
+    );
+    transition: opacity 180ms ease-out;
+  }
+
+  .sh-btn.solid.ass-specular::before {
+    background: radial-gradient(
+      140px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+      color-mix(in srgb, var(--ground) 18%, transparent),
+      transparent 70%
+    );
+  }
+
+  .ass-spotlight[data-spot-active="true"]::before,
+  .ass-specular[data-spot-active="true"]::before {
+    opacity: 1;
+  }
+}
+
+/* ---------- 12. AnimatedList (clean pointer hover highlight glide) --------- */
+.ass-anim-list {
+  position: relative;
+}
+
+.ass-list-row-hover {
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 140ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ass-list-row-hover:hover {
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+/* ---------- Reduced Motion Fallback --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .ass-rubber-thumb,
+  .ass-gselect-menu,
+  .ass-gselect-pill,
+  .ass-warm-tip,
+  .sh-range,
+  .ass-list-row-hover {
+    transition: none !important;
+  }
+  .ass-lattice[data-working="true"] > i,
+  .ass-thought-line[data-working="true"] {
+    animation: none !important;
+  }
+  .ass-thought-line[data-working="true"] {
+    color: var(--ink);
+  }
+}

@@ -6,9 +6,13 @@
     <meta name="color-scheme" content="light dark">
     <title>New Tab</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="../border-beam.css">
     <link rel="stylesheet" href="start.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script type="module" src="start.js"></script>
   </head>
   <body>
@@ -24,7 +28,7 @@
       <canvas class="hero" id="hero" aria-hidden="true" hidden></canvas>
       <div class="ask-wrap" id="ask-wrap">
         <form class="ask" id="ask" role="search" autocomplete="off" data-beam="md" data-beam-active="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="m10.25 10.25 3 3"></path></svg>
+          <kubai-icon name="search" trigger="parent"></kubai-icon>
           <input id="q" type="text" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search, or type an address or a file path" aria-label="Search, or type an address or a file path" aria-keyshortcuts="/">
           <button class="key" id="cmdk" type="button" aria-label="Open the command bar" aria-keyshortcuts="Meta+K">⌘K</button>
           <span class="ass-beam-bloom" aria-hidden="true"></span>
@@ -34,15 +38,15 @@
       <div class="extras" id="extras" hidden>
         <nav class="links" aria-label="ass pages">
           <a class="link" href="chrome://ass-theme/" data-page="theme">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.25"></circle><path d="M8 2.75v10.5"></path></svg>
+            <kubai-icon name="contrast" trigger="parent"></kubai-icon>
             Theme
           </a>
           <a class="link" href="chrome://ass-settings/" data-page="settings">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"></path><circle class="knob" cx="5.5" cy="4.5" r="1.4"></circle><circle class="knob" cx="10.5" cy="8" r="1.4"></circle><circle class="knob" cx="6.5" cy="11.5" r="1.4"></circle></svg>
+            <kubai-icon name="sliders" trigger="parent"></kubai-icon>
             Settings
           </a>
           <a class="link" href="chrome://ass-agents/" data-page="agents">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="4.25" r="1.75"></circle><circle cx="4.25" cy="11.25" r="1.75"></circle><circle cx="11.75" cy="11.25" r="1.75"></circle><path d="M7.1 5.8 5.1 9.6M8.9 5.8l2 3.8M6 11.25h4"></path></svg>
+            <kubai-icon name="orbit" trigger="parent"></kubai-icon>
             AI Agents
           </a>
         </nav>

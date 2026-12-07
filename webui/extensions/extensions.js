@@ -37,23 +37,7 @@
     return n;
   };
 
-  const icon = (paths) => {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const [d, cls] of paths) {
-      const p = document.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', d);
-      if (cls) p.setAttribute('class', cls);
-      svg.append(p);
-    }
-    return svg;
-  };
-  const pinIcon = () =>
-    icon([
-      ['M6.8 2.5v4L5 9h6L9.2 6.5v-4z', 'pin-body'],
-      ['M6 2.5h4M8 9v4.5'],
-    ]);
+  const pinIcon = () => window.assIcons.create('pin', { trigger: 'parent' });
 
   // ---- Sample data for the standalone preview --------------------------------
   const SAMPLES = [
@@ -260,6 +244,8 @@
     card.desc.title = ext.description || '';
 
     card.pin.setAttribute('aria-pressed', String(ext.pinned));
+    const pinIco = card.pin.querySelector('kubai-icon');
+    if (pinIco) pinIco.setAttribute('variant', ext.pinned ? 'fill' : 'outline');
     card.pinLabel.textContent = ext.pinned ? 'Pinned' : 'Pin';
     card.pin.setAttribute('aria-label', (ext.pinned ? 'Unpin ' : 'Pin ') + ext.name + ' to the sidebar');
     card.pin.title = ext.pinned

@@ -7,9 +7,13 @@
   <meta name="color-scheme" content="light dark">
   <title>Settings</title>
   <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../kubai-icons.css">
   <link rel="stylesheet" href="../color-picker.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="../motion.css">
   <script src="../apply.js"></script>
+  <script src="../kubai-icons.js"></script>
+  <script src="../motion.js" defer></script>
   <script src="../color-picker.js"></script>
   <script type="module" src="settings.js"></script>
 </head>
@@ -25,10 +29,7 @@
 
         <div class="sh-rail-search">
           <div class="sh-search-box">
-            <svg class="sh-search-ico" viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.25"></circle>
-              <path d="M10.2 10.2 13.5 13.5"></path>
-            </svg>
+            <kubai-icon class="sh-search-ico" name="search" size="13.5"></kubai-icon>
             <input class="sh-search-input" id="settings-search" type="search" spellcheck="false" autocomplete="off"
               placeholder="Find in Settings…" aria-label="Find in Settings" aria-describedby="search-hint">
             <span class="sh-search-meta">
@@ -42,43 +43,27 @@
           <!-- Group 1: Core -->
           <button type="button" class="sh-tab" role="tab" id="tab-general" aria-controls="pane-general"
             aria-selected="true" data-pane="general">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"></path>
-              <circle class="knob" cx="5.5" cy="4.5" r="1.4"></circle>
-              <circle class="knob" cx="10.5" cy="8" r="1.4"></circle>
-              <circle class="knob" cx="6.5" cy="11.5" r="1.4"></circle>
-            </svg>
+            <kubai-icon name="sliders" trigger="parent"></kubai-icon>
             <span>General</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-appearance" aria-controls="pane-appearance"
             aria-selected="false" tabindex="-1" data-pane="appearance">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.25"></circle>
-              <path d="M8 2.75v10.5"></path>
-            </svg>
+            <kubai-icon name="contrast" trigger="parent"></kubai-icon>
             <span>Appearance</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-tabs" aria-controls="pane-tabs"
             aria-selected="false" tabindex="-1" data-pane="tabs">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2"></rect>
-              <path d="M6.25 2.75v10.5"></path>
-            </svg>
+            <kubai-icon name="sidebar" rtl-flip trigger="parent"></kubai-icon>
             <span>Tabs &amp; Browsing</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-search" aria-controls="pane-search"
             aria-selected="false" tabindex="-1" data-pane="search">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.25"></circle>
-              <path d="M10.2 10.2 13.5 13.5"></path>
-            </svg>
+            <kubai-icon name="search" trigger="parent"></kubai-icon>
             <span>Search</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-downloads" aria-controls="pane-downloads"
             aria-selected="false" tabindex="-1" data-pane="downloads">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M2.75 12.75h10.5"></path>
-            </svg>
+            <kubai-icon name="download" trigger="parent"></kubai-icon>
             <span>Downloads</span>
           </button>
 
@@ -87,32 +72,22 @@
           <!-- Group 2: Privacy, Data & Accessibility -->
           <button type="button" class="sh-tab" role="tab" id="tab-privacy" aria-controls="pane-privacy"
             aria-selected="false" tabindex="-1" data-pane="privacy">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M8 2.25 12.75 4v3.85c0 2.75-1.95 4.95-4.75 5.9-2.8-.95-4.75-3.15-4.75-5.9V4L8 2.25Z"></path>
-            </svg>
+            <kubai-icon name="shield" trigger="parent"></kubai-icon>
             <span>Privacy &amp; Shield</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-permissions" aria-controls="pane-permissions"
             aria-selected="false" tabindex="-1" data-pane="permissions">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="3" y="7" width="10" height="6.5" rx="1.75"></rect>
-              <path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"></path>
-            </svg>
+            <kubai-icon name="lock" trigger="parent"></kubai-icon>
             <span>Permissions &amp; Data</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-passwords" aria-controls="pane-passwords"
             aria-selected="false" tabindex="-1" data-pane="passwords">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <circle cx="5.5" cy="8" r="2.75"></circle>
-              <path d="M8.25 8h5.25v2.25M11.25 8v1.75"></path>
-            </svg>
+            <kubai-icon name="key" trigger="parent"></kubai-icon>
             <span>Passwords &amp; Autofill</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-accessibility" aria-controls="pane-accessibility"
             aria-selected="false" tabindex="-1" data-pane="accessibility">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M3 13 6.2 3.5h.6L10 13M4.1 10h4.8M11.5 7.5v5.5M11.5 5v.25"></path>
-            </svg>
+            <kubai-icon name="accessibility" trigger="parent"></kubai-icon>
             <span>Accessibility &amp; Languages</span>
           </button>
 
@@ -121,56 +96,34 @@
           <!-- Group 3: Ecosystem & System -->
           <button type="button" class="sh-tab" role="tab" id="tab-profiles" aria-controls="pane-profiles"
             aria-selected="false" tabindex="-1" data-pane="profiles">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M3.25 6.25a4.75 4.75 0 0 1 8.55-1.95"></path>
-              <path d="M12.75 9.75a4.75 4.75 0 0 1-8.55 1.95"></path>
-              <path d="M10.1 4.5h2.15V2.35M5.9 11.5H3.75v2.15"></path>
-            </svg>
+            <kubai-icon name="users" trigger="parent"></kubai-icon>
             <span>Profiles &amp; Sync</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-agents" aria-controls="pane-agents"
             aria-selected="false" tabindex="-1" data-pane="agents">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M8 2.5c.55 2.9 2.6 4.95 5.5 5.5-2.9.55-4.95 2.6-5.5 5.5-.55-2.9-2.6-4.95-5.5-5.5 2.9-.55 4.95-2.6 5.5-5.5Z">
-              </path>
-            </svg>
+            <kubai-icon name="orbit" trigger="parent"></kubai-icon>
             <span>AI Agents</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-import" aria-controls="pane-import"
             aria-selected="false" tabindex="-1" data-pane="import">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M5.25 5.75V4a1.5 1.5 0 0 1 1.5-1.5h5.5A1.5 1.5 0 0 1 13.75 4v8a1.5 1.5 0 0 1-1.5 1.5h-5.5a1.5 1.5 0 0 1-1.5-1.5v-.5">
-              </path>
-              <path d="M5.25 5.25h8.5"></path>
-              <path d="M2 9.25h7M6.75 7.25 9 9.25l-2.25 2"></path>
-            </svg>
+            <kubai-icon name="import" trigger="parent"></kubai-icon>
             <span>Import &amp; Handover</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-shortcuts" aria-controls="pane-shortcuts"
             aria-selected="false" tabindex="-1" data-pane="shortcuts">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2" y="3.5" width="12" height="9" rx="1.75"></rect>
-              <path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.5h6"></path>
-            </svg>
+            <kubai-icon name="keyboard" trigger="parent"></kubai-icon>
             <span>Shortcuts</span>
           </button>
           <button type="button" class="sh-tab" role="tab" id="tab-advanced" aria-controls="pane-advanced"
             aria-selected="false" tabindex="-1" data-pane="advanced">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2"></rect>
-              <path d="M5 6.25 7.25 8 5 9.75M8.5 9.75h2.75"></path>
-            </svg>
+            <kubai-icon name="terminal" trigger="parent"></kubai-icon>
             <span>Advanced</span>
           </button>
         </nav>
 
         <div class="sh-rail-actions">
           <button class="sh-rail-link" id="btn-extensions" type="button" data-open-page="extensions">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M6.25 3.5a1.5 1.5 0 0 1 3 0h2.5a1.25 1.25 0 0 1 1.25 1.25v2.5a1.5 1.5 0 0 1 0 3v2.5a1.25 1.25 0 0 1-1.25 1.25h-2.5a1.5 1.5 0 0 0-3 0h-2.5A1.25 1.25 0 0 1 2.5 12.75v-2.5a1.5 1.5 0 0 0 0-3v-2.5A1.25 1.25 0 0 1 3.75 3.5h2.5Z"></path>
-            </svg>
+            <kubai-icon name="puzzle" trigger="parent"></kubai-icon>
             <span>Extensions</span>
             <span class="sh-rail-ext" aria-hidden="true">↗</span>
           </button>
@@ -191,9 +144,7 @@
           <div class="sh-bar-actions">
             <span class="sh-save-pill" id="status" role="status" aria-live="polite">Saved locally</span>
             <button class="icon-btn" type="button" data-close aria-label="Close Settings (Esc)" title="Close (Esc)">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8"></path>
-              </svg>
+              <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
             </button>
           </div>
         </header>
@@ -207,10 +158,7 @@
             </div>
             <div class="sh-search-list" id="search-results-list"></div>
             <div class="sh-search-empty" id="search-empty" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6"></circle>
-                <path d="m15 15 5 5"></path>
-              </svg>
+              <kubai-icon name="search" size="22"></kubai-icon>
               <p class="sh-lab">No matching settings</p>
               <p class="sh-dim" id="search-empty-sub">Try another term such as “quantum”, “zoom”, “proxy”, or “cookies”.</p>
               <button class="sh-btn" id="search-empty-clear" type="button">Clear search</button>
@@ -1064,10 +1012,7 @@
                 <div class="stack full-w pw-vault" id="pw-vault">
                   <div class="pw-toolbar">
                     <div class="pw-search-wrap">
-                      <svg class="sh-search-ico" viewBox="0 0 16 16" aria-hidden="true">
-                        <circle cx="7" cy="7" r="4.25"></circle>
-                        <path d="M10.2 10.2 13.5 13.5"></path>
-                      </svg>
+                      <kubai-icon class="sh-search-ico" name="search" size="13.5"></kubai-icon>
                       <input class="sh-input pw-search-input" id="pw-search" type="search" spellcheck="false"
                         autocomplete="off" placeholder="Search logins…" aria-label="Search saved logins">
                     </div>
@@ -1096,13 +1041,8 @@
                           autocomplete="new-password" placeholder="Enter password">
                         <button class="icon-btn pw-eye-btn" id="pw-add-eye" type="button" aria-label="Show password"
                           aria-pressed="false">
-                          <svg class="pw-eye-open" viewBox="0 0 16 16" aria-hidden="true">
-                            <path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4Z"></path>
-                            <circle cx="8" cy="8" r="1.75"></circle>
-                          </svg>
-                          <svg class="pw-eye-closed" viewBox="0 0 16 16" aria-hidden="true" hidden>
-                            <path d="M2.5 2.5 13.5 13.5M6.3 4.3A6.6 6.6 0 0 1 8 4c4 0 6.25 4 6.25 4a10.6 10.6 0 0 1-1.95 2.4M4.1 5.6A10.4 10.4 0 0 0 1.75 8s2.25 4 6.25 4c.72 0 1.38-.13 1.98-.35"></path>
-                          </svg>
+                          <kubai-icon class="pw-eye-open" name="eye" size="13" trigger="parent"></kubai-icon>
+                          <kubai-icon class="pw-eye-closed" name="eye-off" size="13" trigger="parent" hidden></kubai-icon>
                         </button>
                       </div>
                     </label>
@@ -1121,9 +1061,7 @@
                       <span>Never saved</span>
                       <span class="pw-never-meta">
                         <span class="sh-dim num" id="pw-never-count">0</span>
-                        <svg class="pw-chev" viewBox="0 0 16 16" aria-hidden="true">
-                          <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                        </svg>
+                        <kubai-icon class="pw-chev" name="chevron-down" size="13"></kubai-icon>
                       </span>
                     </button>
                     <div class="pw-never-list" id="pw-never-list" role="list" hidden></div>
@@ -1206,9 +1144,7 @@
                         <option value="Times">Times</option>
                         <option value="Times New Roman">Times New Roman</option>
                       </select>
-                      <svg class="select-chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                      </svg>
+                      <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
                     </div>
                   </label>
                   <label class="font-field">
@@ -1222,9 +1158,7 @@
                         <option value="Charter">Charter</option>
                         <option value="Palatino">Palatino</option>
                       </select>
-                      <svg class="select-chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                      </svg>
+                      <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
                     </div>
                   </label>
                   <label class="font-field">
@@ -1237,9 +1171,7 @@
                         <option value="Avenir Next">Avenir Next</option>
                         <option value="Inter">Inter</option>
                       </select>
-                      <svg class="select-chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                      </svg>
+                      <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
                     </div>
                   </label>
                   <label class="font-field">
@@ -1252,9 +1184,7 @@
                         <option value="Courier">Courier</option>
                         <option value="Courier New">Courier New</option>
                       </select>
-                      <svg class="select-chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                      </svg>
+                      <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
                     </div>
                   </label>
                 </div>
@@ -1281,9 +1211,7 @@
                     <button class="sh-btn lang-trigger" id="lang-add-trigger" type="button"
                       aria-haspopup="listbox" aria-expanded="false" aria-controls="lang-popover">
                       <span>+ Add language</span>
-                      <svg class="lang-chev" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4.5 6.25 8 9.75l3.5-3.5"></path>
-                      </svg>
+                      <kubai-icon class="lang-chev" name="chevron-down" size="13"></kubai-icon>
                     </button>
                   </div>
                 </div>
@@ -1587,10 +1515,7 @@
   </div>
   <div class="lang-pop" id="lang-popover" role="dialog" aria-label="Add a language" aria-hidden="true" data-open="false" inert>
     <div class="lang-pop-search">
-      <svg class="sh-search-ico" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="7" cy="7" r="4.25"></circle>
-        <path d="M10.2 10.2 13.5 13.5"></path>
-      </svg>
+      <kubai-icon class="sh-search-ico" name="search" size="13.5"></kubai-icon>
       <input class="lang-pop-input" id="lang-filter" type="search" spellcheck="false" autocomplete="off"
         placeholder="Filter languages…" aria-label="Filter languages">
     </div>

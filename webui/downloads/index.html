@@ -6,8 +6,12 @@
     <meta name="color-scheme" content="light dark">
     <title>Downloads</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="downloads.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script src="downloads.js" defer></script>
   </head>
   <body>
@@ -16,7 +20,7 @@
         <header class="sh-bar">
           <div class="dl-bar-id">
             <span class="dl-bar-ico" aria-hidden="true">
-              <svg viewBox="0 0 16 16"><path d="M8 2.8v7.4M5 7.4l3 3 3-3M3 11.6v.8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-.8"></path></svg>
+              <kubai-icon name="download" trigger="parent"></kubai-icon>
             </span>
             <h1 id="dl-title">Downloads</h1>
             <span class="dl-count num" id="count" role="status" aria-live="polite" hidden></span>
@@ -24,12 +28,12 @@
           <div class="sh-bar-actions">
             <span class="sh-save-pill" id="status" role="status" aria-live="polite" hidden></span>
             <label class="dl-filter">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+              <kubai-icon name="search"></kubai-icon>
               <input class="sh-input" id="filter" type="search" placeholder="Filter downloads…" aria-label="Filter downloads" spellcheck="false" autocomplete="off">
             </label>
             <button class="sh-btn dl-clear" type="button" id="clear">Clear completed</button>
             <button class="icon-btn" type="button" id="close" aria-label="Close Downloads (Esc)" title="Close (Esc)">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg>
+              <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
             </button>
           </div>
         </header>
@@ -42,7 +46,7 @@
             <button type="button" data-view="stopped" aria-pressed="false">Stopped <span class="dl-seg-n num" data-n="stopped"></span></button>
           </div>
           <span class="sh-dim dl-hint">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.9a1.1 1.1 0 0 1 1.1-1.1h2.7l1.5 1.6h4.6a1.1 1.1 0 0 1 1.1 1.1v5.6a1.1 1.1 0 0 1-1.1 1.1H3.6a1.1 1.1 0 0 1-1.1-1.1Z"></path></svg>
+            <kubai-icon name="folder"></kubai-icon>
             Saved files open directly or reveal in Finder.
           </span>
         </div>
@@ -57,7 +61,7 @@
           <section class="dl-empty" id="empty" aria-labelledby="empty-title" hidden>
             <div class="dl-empty-mark" aria-hidden="true">
               <span class="dl-empty-tile">
-                <svg viewBox="0 0 16 16"><path d="M8 2.8v7.4M5 7.4l3 3 3-3M3 11.6v.8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-.8"></path></svg>
+                <kubai-icon name="download"></kubai-icon>
               </span>
             </div>
             <h2 id="empty-title">No downloads yet</h2>

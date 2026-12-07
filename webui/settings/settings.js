@@ -332,15 +332,15 @@ const COMMON_LANGUAGES = [
 const LANG_LABELS = Object.fromEntries(COMMON_LANGUAGES.map((l) => [l.code, l.name]));
 
 const PERMISSION_DEFS = [
-  { key: 'location', label: 'Location', path: 'M8 2.25a4 4 0 0 1 4 4c0 2.95-4 7.5-4 7.5S4 9.2 4 6.25a4 4 0 0 1 4-4Z', dot: [8, 6.25, 1.3] },
-  { key: 'camera', label: 'Camera', path: 'M2.25 4.75h7.5v6.5h-7.5zM9.75 6.75l4-2v6.5l-4-2' },
-  { key: 'microphone', label: 'Microphone', path: 'M8 2.5a2 2 0 0 1 2 2v3.25a2 2 0 0 1-4 0V4.5a2 2 0 0 1 2-2ZM4.25 7.75a3.75 3.75 0 0 0 7.5 0M8 11.5v2.25M5.75 13.75h4.5' },
-  { key: 'notifications', label: 'Notifications', path: 'M4.25 10.75V6.75a3.75 3.75 0 0 1 7.5 0v4l1.25 1.5H3l1.25-1.5ZM6.75 12.75a1.25 1.25 0 0 0 2.5 0' },
-  { key: 'autoplay', label: 'Autoplay', path: 'M3.5 3.25v9.5L12.5 8 3.5 3.25Z' },
-  { key: 'popups', label: 'Pop-ups & redirects', path: 'M3 4.25h7.5v7.5H3zM6.5 2.5h6.75v6.75' },
-  { key: 'sound', label: 'Sound', path: 'M3 6.5h2.75L9 3.75v8.5L5.75 9.5H3zM11.25 5.5a3.5 3.5 0 0 1 0 5' },
-  { key: 'clipboard', label: 'Clipboard', path: 'M5.5 3.25h5v1.75h-5zM4 4.25H3v9.25h10V4.25h-1' },
-  { key: 'usb', label: 'USB devices', path: 'M8 13V3.25M8 3.25 6.25 5M8 3.25 9.75 5M5.25 8.5V6.75h1.5M10.75 9.5V7.5' },
+  { key: 'location', label: 'Location', icon: 'map-pin' },
+  { key: 'camera', label: 'Camera', icon: 'camera' },
+  { key: 'microphone', label: 'Microphone', icon: 'mic' },
+  { key: 'notifications', label: 'Notifications', icon: 'bell' },
+  { key: 'autoplay', label: 'Autoplay', icon: 'play' },
+  { key: 'popups', label: 'Pop-ups & redirects', icon: 'external-link' },
+  { key: 'sound', label: 'Sound', icon: 'volume-2' },
+  { key: 'clipboard', label: 'Clipboard', icon: 'clipboard' },
+  { key: 'usb', label: 'USB devices', icon: 'usb' },
 ];
 
 const SHORTCUT_DEFS = [
@@ -472,21 +472,7 @@ function formatBytes(bytes) {
 }
 
 function makeSvgIcon(def) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', def.path);
-  svg.appendChild(path);
-  if (def.dot) {
-    const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', String(def.dot[0]));
-    c.setAttribute('cy', String(def.dot[1]));
-    c.setAttribute('r', String(def.dot[2]));
-    svg.appendChild(c);
-  }
-  return svg;
+  return window.assIcons.create(def.icon || 'shield', { size: def.size, trigger: def.trigger });
 }
 
 // ---- Saving settings --------------------------------------------------------
@@ -1478,23 +1464,7 @@ function formatLoginHost(item) {
 }
 
 function makeEyeSvg(revealed) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS(ns, 'path');
-  if (revealed) {
-    p.setAttribute('d', 'M2.5 2.5 13.5 13.5M6.3 4.3A6.6 6.6 0 0 1 8 4c4 0 6.25 4 6.25 4a10.6 10.6 0 0 1-1.95 2.4M4.1 5.6A10.4 10.4 0 0 0 1.75 8s2.25 4 6.25 4c.72 0 1.38-.13 1.98-.35');
-    svg.appendChild(p);
-  } else {
-    p.setAttribute('d', 'M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4Z');
-    const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', '8');
-    c.setAttribute('cy', '8');
-    c.setAttribute('r', '1.75');
-    svg.append(p, c);
-  }
-  return svg;
+  return window.assIcons.create(revealed ? 'eye-off' : 'eye', { size: 13, trigger: 'parent' });
 }
 
 function flashCopyButton(btn, label) {
@@ -1564,7 +1534,7 @@ function renderPasswords() {
   } else if (!filtered.length) {
     const empty = document.createElement('div');
     empty.className = 'pw-empty';
-    empty.appendChild(makeSvgIcon({ path: 'M5.5 5.25a2.75 2.75 0 1 0 2.75 2.75h5.25v2.25M11.25 8v1.75' }));
+    empty.appendChild(makeSvgIcon({ icon: 'key', size: 18 }));
     const title = document.createElement('span');
     title.className = 'sh-lab';
     title.textContent = savedLogins.length ? 'No matching logins' : 'No saved passwords yet';

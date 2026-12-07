@@ -59,15 +59,7 @@
     return n;
   };
 
-  const icon = (d) => {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    const p = document.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d);
-    svg.append(p);
-    return svg;
-  };
+  // Kubai Line icons via `window.assIcons`.
 
   // ---- Sample data for the standalone preview --------------------------------
   const sample = (group, timeLabel, title, url, extra = {}) => {
@@ -233,7 +225,7 @@
 
     const del = el('button', 'icon-btn hi-del');
     del.type = 'button';
-    del.append(icon('M4.5 4.5l7 7M11.5 4.5l-7 7'));
+    del.append(window.assIcons.create('x', { stroke: 2, trigger: 'parent' }));
 
     const row = { root, open: openBtn, mono, name, sub, time, del, entry: null, fav: '' };
 

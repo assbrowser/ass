@@ -63,19 +63,8 @@
     return n;
   };
 
-  const icon = (...paths) => {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const d of paths) {
-      const p = document.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', d);
-      svg.append(p);
-    }
-    return svg;
-  };
-  const fileIcon = () => icon('M4 2.6h4.9l3.1 3.1v7.7H4Z', 'M8.8 2.6v3.2H12');
-  const warnIcon = () => icon('M8 2.8 13.6 12.6H2.4Z', 'M8 6.6v2.6M8 11h0');
+  const fileIcon = () => window.assIcons.create('file');
+  const warnIcon = () => window.assIcons.create('triangle-alert');
 
   // ---- Sample data for the standalone preview --------------------------------
   const MB = 1e6;
@@ -273,7 +262,7 @@
     const remove = el('button', 'icon-btn dl-remove');
     remove.type = 'button';
     remove.title = 'Remove from list';
-    remove.append(icon('M4.5 4.5l7 7M11.5 4.5l-7 7'));
+    remove.append(window.assIcons.create('x', { stroke: 2, trigger: 'parent' }));
     remove.addEventListener('click', () => onRemove(key));
     actions.append(remove);
 

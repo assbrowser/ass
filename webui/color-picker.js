@@ -563,30 +563,22 @@
     return n;
   }
 
-  function svgEl(parts, vb = '0 0 16 16') {
-    const s = document.createElementNS(SVG_NS, 'svg');
-    s.setAttribute('viewBox', vb);
-    s.setAttribute('aria-hidden', 'true');
-    for (const [tag, attrs] of parts) {
-      const p = document.createElementNS(SVG_NS, tag);
-      for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, String(v));
-      s.append(p);
-    }
-    return s;
-  }
-
   const ICONS = {
-    light: [['circle', { cx: 8, cy: 8, r: 2.7 }], ['path', { d: 'M8 1.9v1.5M8 12.6v1.5M1.9 8h1.5M12.6 8h1.5M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M3.7 12.3l1.1-1.1M11.2 4.8l1.1-1.1' }]],
-    dark: [['path', { d: 'M12.9 9.7A5.3 5.3 0 0 1 6.3 3.1a5.3 5.3 0 1 0 6.6 6.6Z' }]],
-    plus: [['path', { d: 'M8 3.2v9.6M3.2 8h9.6' }]],
-    minus: [['path', { d: 'M3.2 8h9.6' }]],
-    harmony: [['circle', { cx: 6.2, cy: 8, r: 3.4 }], ['circle', { cx: 9.8, cy: 8, r: 3.4 }]],
-    swap: [['path', { d: 'M4.5 3v10M2.6 5l1.9-2 1.9 2M11.5 13V3M9.6 11l1.9 2 1.9-2' }]],
-    inspire: [['path', { d: 'M8 2.2l1.1 3.1 3.1 1.1-3.1 1.1L8 10.6 6.9 7.5 3.8 6.4l3.1-1.1Z' }], ['path', { d: 'M12.4 10.6l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5Z' }]],
-    chevL: [['path', { d: 'M10 3.5 5.5 8 10 12.5' }]],
-    chevR: [['path', { d: 'M6 3.5 10.5 8 6 12.5' }]],
-    chevD: [['path', { d: 'M4 6 8 10 12 6' }]],
+    light: 'sun',
+    dark: 'moon',
+    plus: 'plus',
+    minus: 'minus',
+    harmony: 'blend',
+    swap: 'arrow-left-right',
+    inspire: 'asterisk',
+    chevL: 'chevron-left',
+    chevR: 'chevron-right',
+    chevD: 'chevron-down',
   };
+
+  function iconEl(key, opts = {}) {
+    return window.assIcons.create(ICONS[key] || 'circle', opts);
+  }
 
   // C1-continuous cubic-Bezier wave path interpolator (flat line at t=0 to
   // sinusoidal wave at t=1).
@@ -675,13 +667,13 @@
     btnLight.type = 'button';
     btnLight.title = 'Light palette';
     btnLight.setAttribute('aria-label', 'Light palette');
-    btnLight.append(svgEl(ICONS.light));
+    btnLight.append(iconEl('light', { trigger: 'parent' }));
 
     const btnDark = el('button', 'acp-mode-btn');
     btnDark.type = 'button';
     btnDark.title = 'Dark palette';
     btnDark.setAttribute('aria-label', 'Dark palette');
-    btnDark.append(svgEl(ICONS.dark));
+    btnDark.append(iconEl('dark', { trigger: 'parent' }));
     modeBar.append(btnAuto, btnLight, btnDark);
 
     const padActions = el('div', 'acp-pad-actions');
@@ -689,28 +681,27 @@
     btnAddInk.type = 'button';
     btnAddInk.title = 'Add / remove secondary ink accent orb';
     btnAddInk.setAttribute('aria-label', 'Toggle custom ink orb');
-    const addInkSvg = svgEl(ICONS.plus);
-    const addInkPath = addInkSvg.querySelector('path');
-    btnAddInk.append(addInkSvg);
+    const addInkIcon = iconEl('plus', { trigger: 'parent' });
+    btnAddInk.append(addInkIcon);
 
     const btnHarmony = el('button', 'acp-act-btn is-harmony');
     btnHarmony.type = 'button';
     btnHarmony.title = HARMONY_META.single.title;
     btnHarmony.setAttribute('aria-label', 'Cycle orb harmony');
     const harmonyLbl = el('span', 'acp-harmony-label', HARMONY_META.single.label);
-    btnHarmony.append(svgEl(ICONS.harmony), harmonyLbl);
+    btnHarmony.append(iconEl('harmony', { trigger: 'parent' }), harmonyLbl);
 
     const btnSwap = el('button', 'acp-act-btn');
     btnSwap.type = 'button';
     btnSwap.title = 'Swap ink and background';
     btnSwap.setAttribute('aria-label', 'Swap ink and background');
-    btnSwap.append(svgEl(ICONS.swap));
+    btnSwap.append(iconEl('swap', { trigger: 'parent' }));
 
     const btnInspire = el('button', 'acp-act-btn');
     btnInspire.type = 'button';
     btnInspire.title = 'Inspire me with a harmonious pair';
     btnInspire.setAttribute('aria-label', 'Inspire me');
-    btnInspire.append(svgEl(ICONS.inspire));
+    btnInspire.append(iconEl('inspire', { trigger: 'parent' }));
     padActions.append(btnAddInk, btnHarmony, btnSwap, btnInspire);
 
     stageHead.append(modeBar, padActions);
@@ -808,7 +799,7 @@
     navPrev.type = 'button';
     navPrev.title = 'Previous swatches';
     navPrev.setAttribute('aria-label', 'Scroll swatches left');
-    navPrev.append(svgEl(ICONS.chevL));
+    navPrev.append(iconEl('chevL', { trigger: 'parent' }));
 
     const dotsScroll = el('div', 'acp-dots-scroll');
     dotsScroll.setAttribute('role', 'group');
@@ -843,7 +834,7 @@
     navNext.type = 'button';
     navNext.title = 'More swatches';
     navNext.setAttribute('aria-label', 'Scroll swatches right');
-    navNext.append(svgEl(ICONS.chevR));
+    navNext.append(iconEl('chevR', { trigger: 'parent' }));
 
     function updateNavButtons() {
       const maxScroll = Math.max(0, dotsScroll.scrollWidth - dotsScroll.clientWidth);
@@ -914,8 +905,7 @@
     pairPill.setAttribute('aria-expanded', 'false');
     const pairChip = el('span', 'acp-pair-chip');
     const pairText = el('span', '', autoPillName);
-    const pairChev = svgEl(ICONS.chevD);
-    pairChev.setAttribute('class', 'acp-pair-chev');
+    const pairChev = iconEl('chevD', { className: 'acp-pair-chev', size: 11, stroke: 2 });
     pairPill.append(pairChip, pairText, pairChev);
 
     const contrastEl = el('span', 'acp-contrast', '21.0 : 1');
@@ -1202,7 +1192,7 @@
       btnLight.setAttribute('aria-pressed', String(!isAuto && state.polarity === 'light'));
       btnDark.setAttribute('aria-pressed', String(!isAuto && state.polarity === 'dark'));
 
-      addInkPath.setAttribute('d', dual ? 'M3.2 8h9.6' : 'M8 3.2v9.6M3.2 8h9.6');
+      addInkIcon.setAttribute('name', dual ? 'minus' : 'plus');
       btnAddInk.setAttribute('aria-pressed', String(dual));
       btnAddInk.title = dual ? 'Remove custom ink orb (auto ink)' : 'Add secondary ink accent orb';
 

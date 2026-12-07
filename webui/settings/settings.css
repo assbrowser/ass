@@ -288,6 +288,7 @@ code {
   color: var(--muted);
   transition: color var(--dur-fast) var(--ease-out);
 }
+.select-chev svg { width: 13px; height: 13px; }
 .select-wrap:hover .select-chev,
 .sh-select:focus + .select-chev {
   color: var(--ink);
@@ -633,6 +634,7 @@ body {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 40%, transparent), var(--elev);
 }
 .sh-search-ico { width: 13.5px; height: 13.5px; color: var(--muted); }
+.sh-search-ico svg { width: 13.5px; height: 13.5px; }
 .sh-search-input {
   flex: 1;
   min-width: 0;
@@ -1467,6 +1469,7 @@ body {
   color: var(--muted);
   transition: transform 160ms var(--ease-out);
 }
+.lang-chev svg { width: 13px; height: 13px; }
 .lang-trigger[aria-expanded="true"] .lang-chev { transform: rotate(180deg); }
 .lang-pop {
   position: fixed;
@@ -1786,6 +1789,7 @@ body {
   height: 13px;
   transition: transform 160ms var(--ease-out);
 }
+.pw-chev svg { width: 13px; height: 13px; }
 .pw-never-toggle[aria-expanded="true"] .pw-chev { transform: rotate(180deg); }
 .pw-never-list {
   border-top: 1px solid var(--line);

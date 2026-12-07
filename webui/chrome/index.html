@@ -6,9 +6,13 @@
   <meta name="color-scheme" content="light dark">
   <title>ass chrome</title>
   <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../kubai-icons.css">
   <link rel="stylesheet" href="../border-beam.css">
   <link rel="stylesheet" href="chrome.css">
+  <link rel="stylesheet" href="../motion.css">
   <script src="../apply.js"></script>
+  <script src="../kubai-icons.js"></script>
+  <script src="../motion.js" defer></script>
   <script type="module" src="chrome.js"></script>
 </head>
 <body data-mode="sidebar" data-private="false" data-fullscreen="false" data-agent="idle">
@@ -21,18 +25,18 @@
       <div class="side-top-lights" aria-hidden="true"></div>
       <div class="side-top-actions">
         <button class="icon-btn" data-nav="back" type="button" aria-label="Back" title="Back (⌘[)">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"></path></svg>
+          <kubai-icon name="chevron-left" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="forward" type="button" aria-label="Forward" title="Forward (⌘])">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>
+          <kubai-icon name="chevron-right" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="reload" type="button" aria-label="Reload" title="Reload (⌘R)">
-          <svg class="ico-reload" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.33 5.5A5 5 0 1 1 8 3"></path><path d="M7 1.25 8.75 3 7 4.75"></path></svg>
-          <svg class="ico-stop" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+          <kubai-icon class="ico-reload" name="rotate-cw" trigger="parent"></kubai-icon>
+          <kubai-icon class="ico-stop" name="x" stroke="2" trigger="parent"></kubai-icon>
         </button>
         <span class="side-top-sep" aria-hidden="true"></span>
         <button class="icon-btn" data-toggle-sidebar type="button" aria-label="Collapse sidebar" title="Collapse sidebar (⌘S)">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.8"></rect><path d="M6.2 3v10"></path></svg>
+          <kubai-icon name="sidebar" rtl-flip trigger="parent"></kubai-icon>
         </button>
       </div>
     </header>
@@ -40,7 +44,7 @@
     <div class="side-body">
       <div class="side-private-banner" role="status" aria-label="Private window">
         <span class="side-private-lead">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5c2-3 10-3 12 0M5 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm6 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"></path></svg>
+          <kubai-icon name="glasses" stroke="2"></kubai-icon>
           <span>Private</span>
         </span>
         <span class="side-private-meta">Nothing is kept</span>
@@ -49,7 +53,7 @@
       <div class="side-addr-stack">
         <div class="addr side-addr" data-addr>
           <button class="icon-btn site-ctl-btn" data-site-controls type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Site controls" title="Site controls">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"></path><circle class="knob" cx="6" cy="5" r="1.7"></circle><circle class="knob" cx="10" cy="11" r="1.7"></circle></svg>
+            <kubai-icon name="sliders" trigger="parent"></kubai-icon>
           </button>
           <label class="addr-field">
             <svg class="ass-mark" data-mark viewBox="0 0 22 20" aria-hidden="true"><path d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
@@ -57,10 +61,10 @@
           </label>
           <div class="addr-actions">
             <button class="icon-btn" data-copy-clean type="button" aria-label="Copy clean URL" title="Copy clean URL">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 7.5 4 8.7a2.5 2.5 0 0 0 3.5 3.5l1.2-1.2M10.8 8.5 12 7.3A2.5 2.5 0 0 0 8.5 3.8L7.3 5"></path></svg>
+              <kubai-icon name="link-2" trigger="parent"></kubai-icon>
             </button>
             <button class="icon-btn" data-copy-ai type="button" aria-label="Copy for AI" title="Copy for AI">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 3.25H3.75A1.25 1.25 0 0 0 2.5 4.5v7.75a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25V8.5"></path><path d="M5 8.25h3.5M5 10.75h4"></path><path class="ai-dot" d="M11.5 1.4c.35 1.8.8 2.25 2.6 2.6-1.8.35-2.25.8-2.6 2.6-.35-1.8-.8-2.25-2.6-2.6 1.8-.35 2.25-.8 2.6-2.6Z"></path></svg>
+              <kubai-icon name="file-text" trigger="parent"></kubai-icon>
             </button>
           </div>
         </div>
@@ -79,11 +83,11 @@
           </div>
           <div class="media-btns">
             <button class="mini-icon" data-media-mute type="button" aria-label="Mute tab" title="Mute tab">
-              <svg class="ico-sound" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h2.5L9 3.8v8.4L5.5 9.5H3zM11.5 6a3 3 0 0 1 0 4"></path></svg>
-              <svg class="ico-muted" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5h2.5L9 3.8v8.4L5.5 9.5H3zM11 6.5l3 3M14 6.5l-3 3"></path></svg>
+              <kubai-icon class="ico-sound" name="volume-2" trigger="parent"></kubai-icon>
+              <kubai-icon class="ico-muted" name="volume-x" trigger="parent"></kubai-icon>
             </button>
             <button class="mini-icon" data-media-jump type="button" aria-label="Go to tab" title="Go to tab">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 11 11 5M6.5 5H11v4.5"></path></svg>
+              <kubai-icon name="arrow-up-right" trigger="parent"></kubai-icon>
             </button>
           </div>
         </div>
@@ -119,32 +123,32 @@
 
         <div class="download-chip" hidden>
           <button class="dl-open" data-dl-open type="button">
-            <svg class="grip-dots" viewBox="0 0 10 14" aria-hidden="true"><circle cx="3" cy="3" r="1"></circle><circle cx="7" cy="3" r="1"></circle><circle cx="3" cy="7" r="1"></circle><circle cx="7" cy="7" r="1"></circle><circle cx="3" cy="11" r="1"></circle><circle cx="7" cy="11" r="1"></circle></svg>
+            <kubai-icon class="grip-dots" name="grip-vertical" trigger="parent"></kubai-icon>
             <span class="dl-meta">
               <span class="dl-name" data-dl-name></span>
               <span class="dl-size num" data-dl-size></span>
             </span>
           </button>
           <button class="mini-icon" data-dl-dismiss type="button" aria-label="Dismiss download" title="Dismiss">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+            <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
           </button>
         </div>
 
         <button class="ram-pill" data-ram-pill type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
           <span class="ram-pill-left">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="7" rx="1.4"></rect><path d="M5.5 7v2M8 7v2M10.5 7v2"></path></svg>
+            <kubai-icon name="cpu" trigger="parent"></kubai-icon>
             <span class="num" data-ram-summary></span>
           </span>
-          <svg class="ram-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 10l3-3 3 3"></path></svg>
+          <kubai-icon class="ram-chev" name="chevron-up"></kubai-icon>
         </button>
 
         <div class="space-strip">
           <button class="lib-btn" data-open-library type="button" aria-label="Library" title="Library">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="2.75" width="11.5" height="3.5" rx="1"></rect><path d="M3.25 6.25v5.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-5.5M6.5 8.75h3"></path></svg>
+            <kubai-icon name="library" trigger="parent"></kubai-icon>
           </button>
           <div class="space-strip-icons" role="tablist" aria-label="Spaces"></div>
           <button class="space-add-btn" data-space-new type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="New Space" title="New Space">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+            <kubai-icon name="plus" trigger="parent"></kubai-icon>
           </button>
         </div>
       </footer>
@@ -158,26 +162,26 @@
     <div class="hbar-left">
       <div class="lights-gap" aria-hidden="true"></div>
       <button class="mini-pill-btn" data-toggle-sidebar type="button" title="Show sidebar (⌘S)">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.8"></rect><path d="M6.2 3v10"></path></svg>
+        <kubai-icon name="sidebar" rtl-flip trigger="parent"></kubai-icon>
         <span class="pill-label">Show sidebar</span>
         <kbd>⌘S</kbd>
       </button>
       <div class="nav-group">
         <button class="icon-btn" data-nav="back" type="button" aria-label="Back" title="Back (⌘[)">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"></path></svg>
+          <kubai-icon name="chevron-left" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="forward" type="button" aria-label="Forward" title="Forward (⌘])">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>
+          <kubai-icon name="chevron-right" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="reload" type="button" aria-label="Reload" title="Reload (⌘R)">
-          <svg class="ico-reload" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.33 5.5A5 5 0 1 1 8 3"></path><path d="M7 1.25 8.75 3 7 4.75"></path></svg>
-          <svg class="ico-stop" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+          <kubai-icon class="ico-reload" name="rotate-cw" trigger="parent"></kubai-icon>
+          <kubai-icon class="ico-stop" name="x" stroke="2" trigger="parent"></kubai-icon>
         </button>
       </div>
     </div>
     <div class="addr top-addr" data-addr>
       <button class="icon-btn site-ctl-btn" data-site-controls type="button" aria-label="Site settings" title="Site settings">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"></path><circle class="knob" cx="6" cy="5" r="1.7"></circle><circle class="knob" cx="10" cy="11" r="1.7"></circle></svg>
+        <kubai-icon name="sliders" trigger="parent"></kubai-icon>
       </button>
       <label class="addr-field">
         <svg class="ass-mark" data-mark viewBox="0 0 22 20" aria-hidden="true"><path d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
@@ -185,26 +189,26 @@
       </label>
       <div class="addr-actions">
         <button class="icon-btn" data-copy-clean type="button" aria-label="Copy clean URL" title="Copy clean URL">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 7.5 4 8.7a2.5 2.5 0 0 0 3.5 3.5l1.2-1.2M10.8 8.5 12 7.3A2.5 2.5 0 0 0 8.5 3.8L7.3 5"></path></svg>
+          <kubai-icon name="link-2" trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-copy-ai type="button" aria-label="Copy for AI" title="Copy for AI">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 3.25H3.75A1.25 1.25 0 0 0 2.5 4.5v7.75a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25V8.5"></path><path d="M5 8.25h3.5M5 10.75h4"></path><path class="ai-dot" d="M11.5 1.4c.35 1.8.8 2.25 2.6 2.6-1.8.35-2.25.8-2.6 2.6-.35-1.8-.8-2.25-2.6-2.6 1.8-.35 2.25-.8 2.6-2.6Z"></path></svg>
+          <kubai-icon name="file-text" trigger="parent"></kubai-icon>
         </button>
       </div>
     </div>
     <div class="bar-tools">
       <button class="icon-btn" data-new-tab type="button" aria-label="New tab" title="New tab (⌘T)">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+        <kubai-icon name="plus" trigger="parent"></kubai-icon>
       </button>
       <span class="hair-v" aria-hidden="true"></span>
       <button class="icon-btn" data-open-page="agents" type="button" aria-label="AI agents" title="AI agents">
-        <svg class="orbital-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="orb-outer" cx="8" cy="8" r="6.4"></circle><circle class="orb-inner" cx="8" cy="8" r="3.6"></circle><circle class="orb-core" cx="8" cy="8" r="1.5"></circle></svg>
+        <kubai-icon class="orbital-glyph" name="orbit"></kubai-icon>
       </button>
       <button class="icon-btn" data-open-page="theme" type="button" aria-label="Theme" title="Theme">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path class="fill" d="M8 2.5a5.5 5.5 0 0 1 0 11Z"></path></svg>
+        <kubai-icon name="contrast" trigger="parent"></kubai-icon>
       </button>
       <button class="icon-btn" data-open-page="settings" type="button" aria-label="Settings" title="Settings (⌘,)">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.13 2h-0.26a1.2 1.2 0 0 0-1.2 1.2v0.11a1.2 1.2 0 0 1-0.6 1.04l-0.26 0.15a1.2 1.2 0 0 1-1.2 0l-0.09-0.05a1.2 1.2 0 0 0-1.64 0.44l-0.13 0.23a1.2 1.2 0 0 0 0.44 1.64l0.09 0.06a1.2 1.2 0 0 1 0.6 1.03v0.31a1.2 1.2 0 0 1-0.6 1.04l-0.09 0.05a1.2 1.2 0 0 0-0.44 1.64l0.13 0.23a1.2 1.2 0 0 0 1.64 0.44l0.09-0.05a1.2 1.2 0 0 1 1.2 0l0.26 0.15a1.2 1.2 0 0 1 0.6 1.04V12.8a1.2 1.2 0 0 0 1.2 1.2h0.26a1.2 1.2 0 0 0 1.2-1.2v-0.11a1.2 1.2 0 0 1 0.6-1.04l0.26-0.15a1.2 1.2 0 0 1 1.2 0l0.09 0.05a1.2 1.2 0 0 0 1.64-0.44l0.13-0.23a1.2 1.2 0 0 0-0.44-1.64l-0.09-0.05a1.2 1.2 0 0 1-0.6-1.04v-0.3a1.2 1.2 0 0 1 0.6-1.04l0.09-0.05a1.2 1.2 0 0 0 0.44-1.64l-0.13-0.23a1.2 1.2 0 0 0-1.64-0.44l-0.09 0.05a1.2 1.2 0 0 1-1.2 0l-0.26-0.15a1.2 1.2 0 0 1-0.6-1.04V3.2a1.2 1.2 0 0 0-1.2-1.2Z"></path><circle cx="8" cy="8" r="1.8"></circle></svg>
+        <kubai-icon name="settings" trigger="parent"></kubai-icon>
       </button>
     </div>
   </header>
@@ -219,17 +223,17 @@
       <span class="hair-v top-pinned-sep" aria-hidden="true"></span>
       <div class="top-tabs" role="tablist" aria-label="Tabs"></div>
       <button class="icon-btn top-new-tab" data-new-tab type="button" aria-label="New tab" title="New tab (⌘T)">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+        <kubai-icon name="plus" trigger="parent"></kubai-icon>
       </button>
       <div class="top-right">
         <div class="top-spaces-wrap">
           <div class="space-dots" role="tablist" aria-label="Spaces"></div>
           <button class="top-space-add-btn" data-space-new type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="New Space" title="New Space">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+            <kubai-icon name="plus" stroke="2" trigger="parent"></kubai-icon>
           </button>
         </div>
         <span class="private-pill" aria-label="Private window">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5c2-3 10-3 12 0M5 11.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm6 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"></path></svg>
+          <kubai-icon name="glasses" stroke="2"></kubai-icon>
           Private
         </span>
         <span class="profile-chip" title="Current Space">
@@ -237,26 +241,26 @@
           <span class="profile-chip-name" data-space-chip></span>
         </span>
         <button class="agent-status-btn" data-open-page="agents" type="button" aria-label="AI agents" title="AI agents">
-          <svg class="orbital-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle class="orb-outer" cx="8" cy="8" r="6.4"></circle><circle class="orb-inner" cx="8" cy="8" r="3.6"></circle><circle class="orb-core" cx="8" cy="8" r="1.5"></circle></svg>
+          <kubai-icon class="orbital-glyph" name="orbit"></kubai-icon>
         </button>
       </div>
     </div>
     <div class="top-toolbar">
       <div class="nav-group">
         <button class="icon-btn" data-nav="back" type="button" aria-label="Back" title="Back (⌘[)">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"></path></svg>
+          <kubai-icon name="chevron-left" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="forward" type="button" aria-label="Forward" title="Forward (⌘])">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>
+          <kubai-icon name="chevron-right" rtl-flip trigger="parent"></kubai-icon>
         </button>
         <button class="icon-btn" data-nav="reload" type="button" aria-label="Reload" title="Reload (⌘R)">
-          <svg class="ico-reload" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.33 5.5A5 5 0 1 1 8 3"></path><path d="M7 1.25 8.75 3 7 4.75"></path></svg>
-          <svg class="ico-stop" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+          <kubai-icon class="ico-reload" name="rotate-cw" trigger="parent"></kubai-icon>
+          <kubai-icon class="ico-stop" name="x" stroke="2" trigger="parent"></kubai-icon>
         </button>
       </div>
       <div class="addr top-addr" data-addr>
         <button class="icon-btn site-ctl-btn" data-site-controls type="button" aria-label="Site settings" title="Site settings">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"></path><circle class="knob" cx="6" cy="5" r="1.7"></circle><circle class="knob" cx="10" cy="11" r="1.7"></circle></svg>
+          <kubai-icon name="sliders" trigger="parent"></kubai-icon>
         </button>
         <label class="addr-field">
           <svg class="ass-mark" data-mark viewBox="0 0 22 20" aria-hidden="true"><path d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
@@ -264,21 +268,21 @@
         </label>
         <div class="addr-actions">
           <button class="icon-btn" data-copy-clean type="button" aria-label="Copy clean URL" title="Copy clean URL">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 7.5 4 8.7a2.5 2.5 0 0 0 3.5 3.5l1.2-1.2M10.8 8.5 12 7.3A2.5 2.5 0 0 0 8.5 3.8L7.3 5"></path></svg>
+            <kubai-icon name="link-2" trigger="parent"></kubai-icon>
           </button>
           <button class="icon-btn" data-copy-ai type="button" aria-label="Copy for AI" title="Copy for AI">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 3.25H3.75A1.25 1.25 0 0 0 2.5 4.5v7.75a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25V8.5"></path><path d="M5 8.25h3.5M5 10.75h4"></path><path class="ai-dot" d="M11.5 1.4c.35 1.8.8 2.25 2.6 2.6-1.8.35-2.25.8-2.6 2.6-.35-1.8-.8-2.25-2.6-2.6 1.8-.35 2.25-.8 2.6-2.6Z"></path></svg>
+            <kubai-icon name="file-text" trigger="parent"></kubai-icon>
           </button>
         </div>
       </div>
       <div class="top-tools">
         <div class="top-ext-items" aria-label="Pinned extensions" hidden></div>
         <button class="icon-btn" data-open-extensions type="button" aria-label="Extensions" title="Extensions">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.8h2.2a1.6 1.6 0 1 1 3.1 0h2.2v2.3a1.6 1.6 0 1 1 0 3.1v2.1H3z"></path></svg>
+          <kubai-icon name="puzzle" trigger="parent"></kubai-icon>
         </button>
         <span class="ram-readout num" data-ram-readout hidden></span>
         <button class="icon-btn" data-open-library type="button" aria-label="Library" title="Library">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.25" y="2.75" width="11.5" height="3.5" rx="1"></rect><path d="M3.25 6.25v5.5a1.5 1.5 0 0 0 1.5 1.5h6.5a1.5 1.5 0 0 0 1.5-1.5v-5.5M6.5 8.75h3"></path></svg>
+          <kubai-icon name="library" trigger="parent"></kubai-icon>
         </button>
       </div>
     </div>
@@ -292,7 +296,7 @@
     <span class="restore-toast-actions">
       <button type="button" class="restore-toast-btn" data-restore-previous>Restore Previous Tabs</button>
       <button type="button" class="restore-toast-dismiss" data-restore-dismiss aria-label="Dismiss" title="Dismiss">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+        <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
       </button>
     </span>
   </div>

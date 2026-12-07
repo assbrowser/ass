@@ -6,9 +6,13 @@
     <meta name="color-scheme" content="light dark">
     <title>Library</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../kubai-icons.css">
     <link rel="stylesheet" href="../color-picker.css">
     <link rel="stylesheet" href="library.css">
+    <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
+    <script src="../kubai-icons.js"></script>
+    <script src="../motion.js" defer></script>
     <script src="../color-picker.js"></script>
     <script type="module" src="library.js"></script>
   </head>
@@ -18,35 +22,35 @@
         <nav class="lib-rail" aria-label="Library">
           <div class="lib-rail-tabs" role="tablist" aria-orientation="vertical" id="rail">
             <button class="lib-tab" type="button" role="tab" id="tab-spaces" data-tab="spaces" aria-controls="view-spaces" aria-selected="true">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="4.6" height="10" rx="1.3"></rect><rect x="8.9" y="3" width="4.6" height="10" rx="1.3"></rect></svg>
+              <kubai-icon name="columns-2" trigger="parent"></kubai-icon>
               <span>Spaces</span>
             </button>
             <button class="lib-tab" type="button" role="tab" id="tab-history" data-tab="history" aria-controls="view-history" aria-selected="false" tabindex="-1">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 5v3.2l2.1 1.3"></path></svg>
+              <kubai-icon name="history" trigger="parent"></kubai-icon>
               <span>History</span>
             </button>
             <button class="lib-tab" type="button" role="tab" id="tab-bookmarks" data-tab="bookmarks" aria-controls="view-bookmarks" aria-selected="false" tabindex="-1">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8h7v10.4L8 10.6l-3.5 2.6Z"></path></svg>
+              <kubai-icon name="bookmark" trigger="parent"></kubai-icon>
               <span>Bookmarks</span>
             </button>
             <button class="lib-tab" type="button" role="tab" id="tab-downloads" data-tab="downloads" aria-controls="view-downloads" aria-selected="false" tabindex="-1">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.8v7.4M4.9 7.3 8 10.4l3.1-3.1M3 13.2h10"></path></svg>
+              <kubai-icon name="download" trigger="parent"></kubai-icon>
               <span>Downloads</span>
             </button>
             <button class="lib-tab" type="button" role="tab" id="tab-extensions" data-tab="extensions" aria-controls="view-extensions" aria-selected="false" tabindex="-1">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8h1.6a1 1 0 0 1 1 1v1h2.4a1 1 0 0 1 1 1v2.4h-1a1.4 1.4 0 0 0 0 2.8h1v2.2a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1v-2.2h1a1.4 1.4 0 0 0 0-2.8h-1V5.8a1 1 0 0 1 1-1h1.4v-1a1 1 0 0 1 1-1Z"></path></svg>
+              <kubai-icon name="puzzle" trigger="parent"></kubai-icon>
               <span>Extensions</span>
             </button>
           </div>
           <div class="lib-rail-foot">
             <button class="icon-btn" type="button" id="back" aria-label="Back to the browser" title="Back">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 8h-9M7.2 4.2 3.5 8l3.7 3.8"></path></svg>
+              <kubai-icon name="arrow-left" rtl-flip trigger="parent"></kubai-icon>
             </button>
             <button class="icon-btn" type="button" id="open-theme" aria-label="Theme" title="Theme">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11Z" class="lib-fill"></path></svg>
+              <kubai-icon name="contrast" trigger="parent"></kubai-icon>
             </button>
             <button class="icon-btn" type="button" id="open-settings" aria-label="Settings" title="Settings">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"></path><circle cx="10.5" cy="4.5" r="1.4" class="lib-knob"></circle><circle cx="5.5" cy="8" r="1.4" class="lib-knob"></circle><circle cx="9" cy="11.5" r="1.4" class="lib-knob"></circle></svg>
+              <kubai-icon name="sliders" trigger="parent"></kubai-icon>
             </button>
           </div>
         </nav>
@@ -61,7 +65,7 @@
               </div>
               <div class="lib-bar-actions">
                 <button class="sh-btn" type="button" id="space-new" aria-expanded="false" aria-controls="space-inspector">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"></path></svg>
+                  <kubai-icon name="plus" stroke="2" trigger="parent"></kubai-icon>
                   New Space
                 </button>
               </div>
@@ -72,7 +76,7 @@
                   <header class="lib-inspector-head">
                     <h2>New Space</h2>
                     <button class="icon-btn" type="button" id="space-cancel-top" aria-label="Cancel new Space" title="Cancel (Esc)">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+                      <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
                     </button>
                   </header>
                   <div class="lib-inspector-scroll">
@@ -91,7 +95,7 @@
                         <input class="sh-input" id="space-profile-input" type="text" maxlength="24" placeholder="Profile name" aria-label="New profile name" spellcheck="false" autocomplete="off">
                         <button class="sh-btn" type="button" id="space-profile-add">Add</button>
                         <button class="icon-btn" type="button" id="space-profile-cancel" aria-label="Cancel new profile" title="Cancel">
-                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+                          <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
                         </button>
                       </div>
                     </div>
@@ -130,11 +134,11 @@
             <div class="lib-master">
               <div class="lib-master-bar">
                 <label class="lib-filter">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <kubai-icon name="search"></kubai-icon>
                   <input class="sh-input" id="history-filter" type="search" placeholder="Search history…" aria-label="Search history" spellcheck="false" autocomplete="off">
                 </label>
                 <button class="lib-tool" type="button" id="history-tools-open" aria-expanded="false" aria-controls="history-tools">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M5 8h6M7 11.5h2"></path></svg>
+                  <kubai-icon name="filter" trigger="parent"></kubai-icon>
                   Filter
                 </button>
               </div>
@@ -182,11 +186,11 @@
             <div class="lib-master">
               <div class="lib-master-bar">
                 <label class="lib-filter">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <kubai-icon name="search"></kubai-icon>
                   <input class="sh-input" id="bookmarks-filter" type="search" placeholder="Search bookmarks…" aria-label="Search bookmarks" spellcheck="false" autocomplete="off">
                 </label>
                 <button class="lib-tool" type="button" id="bookmarks-tools-open" aria-expanded="false" aria-controls="bookmarks-tools" hidden>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M5 8h6M7 11.5h2"></path></svg>
+                  <kubai-icon name="filter" trigger="parent"></kubai-icon>
                   Folder
                 </button>
               </div>
@@ -211,7 +215,7 @@
             <div class="lib-master">
               <div class="lib-master-bar">
                 <label class="lib-filter">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <kubai-icon name="search"></kubai-icon>
                   <input class="sh-input" id="downloads-filter" type="search" placeholder="Search downloads…" aria-label="Search downloads" spellcheck="false" autocomplete="off">
                 </label>
                 <button class="lib-tool" type="button" id="downloads-clear">Clear completed</button>
@@ -235,7 +239,7 @@
               </div>
               <div class="lib-bar-actions">
                 <label class="lib-filter">
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="M10.2 10.2 13 13"></path></svg>
+                  <kubai-icon name="search"></kubai-icon>
                   <input class="sh-input" id="extensions-filter" type="search" placeholder="Search extensions…" aria-label="Search extensions" spellcheck="false" autocomplete="off">
                 </label>
                 <button class="sh-btn solid" type="button" id="extensions-store">Browse Web Store</button>
