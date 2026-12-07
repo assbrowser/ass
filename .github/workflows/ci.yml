@@ -1,8 +1,8 @@
 # Checks that need no Chromium download, on every push and every pull request:
-#   - the Rust code across present crates passes fmt, clippy (-D warnings), and locked tests;
+#   - the Rust code across all 4 crates passes fmt, clippy (-D warnings), and locked tests;
 #   - no tracked file has whitespace errors, conflict markers, or macOS/Python artifacts;
 #   - every tracked shell, Python, JSON, and JavaScript file parses/compiles cleanly;
-#   - WebUI tokens/CSP/JS checks and Chromium patch apply dry-run pass when present;
+#   - WebUI tokens/CSP/JS checks and Chromium patch apply dry-run pass;
 #   - macOS window probe, install script, and process guard pass their offline tests.
 
 name: CI
@@ -42,12 +42,7 @@ jobs:
           rustup run "$RUST_VERSION" rustfmt --version
 
       - name: Rust code is formatted
-        run: |
-          for dir in . crates/ass-sync crates/ass-agent crates/ass-perf; do
-            if [ -f "$dir/Cargo.toml" ]; then
-              (cd "$dir" && cargo "+$RUST_VERSION" fmt --check)
-            fi
-          done
+        run: cargo "+$RUST_VERSION" fmt --check
 
       - name: No whitespace errors, conflict markers, or junk artifacts
         run: |
@@ -79,11 +74,9 @@ jobs:
                     compile(source.read(), path, "exec")
             print(sys.version.split()[0], "compiled", len(sys.argv) - 1, "files")
         run: |
-          if [ -n "$(git ls-files -- '*.py')" ]; then
-            for python in /usr/bin/python3 python3; do
-              git ls-files -z -- '*.py' | xargs -0 "$python" -I -B -W error::SyntaxWarning -c "$COMPILE"
-            done
-          fi
+          for python in /usr/bin/python3 python3; do
+            git ls-files -z -- '*.py' | xargs -0 "$python" -I -B -W error::SyntaxWarning -c "$COMPILE"
+          done
 
       - name: JSON files load
         env:
@@ -93,17 +86,12 @@ jobs:
                 with open(path, "rb") as source:
                     json.load(source)
             print("loaded", len(sys.argv) - 1, "files")
-        run: |
-          if [ -n "$(git ls-files -- '*.json')" ]; then
-            git ls-files -z -- '*.json' | xargs -0 python3 -I -B -c "$LOAD"
-          fi
+        run: git ls-files -z -- '*.json' | xargs -0 python3 -I -B -c "$LOAD"
 
       - name: JavaScript files parse
         run: |
           node --version
-          if [ -n "$(git ls-files -- '*.js' '*.mjs')" ]; then
-            git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
-          fi
+          git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n 1 node --check
 
   macos-checks:
     name: macOS crates, probe, and script tests
@@ -126,10 +114,7 @@ jobs:
                 with open(path, "rb") as source:
                     compile(source.read(), path, "exec")
             print(sys.version.split()[0], "compiled", len(sys.argv) - 1, "files")
-        run: |
-          if [ -n "$(git ls-files -- '*.py')" ]; then
-            git ls-files -z -- '*.py' | xargs -0 /usr/bin/python3 -I -B -W error::SyntaxWarning -c "$COMPILE"
-          fi
+        run: git ls-files -z -- '*.py' | xargs -0 /usr/bin/python3 -I -B -W error::SyntaxWarning -c "$COMPILE"
 
       - name: Rust toolchain
         run: |
@@ -139,10 +124,6 @@ jobs:
       - name: Format, clippy, and tests across all crates
         run: |
           for dir in . crates/ass-sync crates/ass-agent crates/ass-perf; do
-            if [ ! -f "$dir/Cargo.toml" ]; then
-              echo "Skipping $dir (not yet in tree)"
-              continue
-            fi
             echo "::group::Checking $dir"
             (
               set -euo pipefail
@@ -155,30 +136,19 @@ jobs:
           done
 
       - name: Build ass and ass_mcp release binaries
-        run: |
-          if [ -f Cargo.toml ]; then
-            cargo "+$RUST_VERSION" build --release --locked --bins
-          fi
+        run: cargo "+$RUST_VERSION" build --release --locked --bins
 
       - name: Build and test window probe
         run: |
-          if [ -f scripts/appprobe.swift ] && [ -f scripts/appprobe_test.py ]; then
-            swiftc --version
-            swiftc -O -o "$RUNNER_TEMP/appprobe" scripts/appprobe.swift
-            /usr/bin/python3 -I -B scripts/appprobe_test.py "$RUNNER_TEMP/appprobe"
-          fi
+          swiftc --version
+          swiftc -O -o "$RUNNER_TEMP/appprobe" scripts/appprobe.swift
+          /usr/bin/python3 -I -B scripts/appprobe_test.py "$RUNNER_TEMP/appprobe"
 
       - name: Offline install script tests
-        run: |
-          if [ -f scripts/install_test.py ]; then
-            /usr/bin/python3 -I -B scripts/install_test.py
-          fi
+        run: /usr/bin/python3 -I -B scripts/install_test.py
 
       - name: Offline process guard tests
-        run: |
-          if [ -f scripts/guard_test.py ]; then
-            /usr/bin/python3 -I -B scripts/guard_test.py
-          fi
+        run: /usr/bin/python3 -I -B scripts/guard_test.py
 
   rust-crates-ubuntu:
     name: Rust crates (ubuntu-latest, ${{ matrix.target.name }})
@@ -211,35 +181,21 @@ jobs:
           rustup run "$RUST_VERSION" rustc --version
 
       - name: Format check
-        run: |
-          if [ -f "${{ matrix.target.dir }}/Cargo.toml" ]; then
-            cd "${{ matrix.target.dir }}"
-            cargo "+$RUST_VERSION" fmt --check
-          else
-            echo "Skipping ${{ matrix.target.name }} (not yet in tree)"
-          fi
+        working-directory: ${{ matrix.target.dir }}
+        run: cargo "+$RUST_VERSION" fmt --check
 
       - name: Clippy
-        run: |
-          if [ -f "${{ matrix.target.dir }}/Cargo.toml" ]; then
-            cd "${{ matrix.target.dir }}"
-            cargo "+$RUST_VERSION" clippy --all-targets -- -D warnings
-          fi
+        working-directory: ${{ matrix.target.dir }}
+        run: cargo "+$RUST_VERSION" clippy --all-targets -- -D warnings
 
       - name: Tests
-        run: |
-          if [ -f "${{ matrix.target.dir }}/Cargo.toml" ]; then
-            cd "${{ matrix.target.dir }}"
-            cargo "+$RUST_VERSION" test --locked
-          fi
+        working-directory: ${{ matrix.target.dir }}
+        run: cargo "+$RUST_VERSION" test --locked
 
       - name: Build ass and ass_mcp release binaries
         if: matrix.target.name == 'ass-mcp'
-        run: |
-          if [ -f "${{ matrix.target.dir }}/Cargo.toml" ]; then
-            cd "${{ matrix.target.dir }}"
-            cargo "+$RUST_VERSION" build --release --locked --bins
-          fi
+        working-directory: ${{ matrix.target.dir }}
+        run: cargo "+$RUST_VERSION" build --release --locked --bins
 
   webui-and-patches:
     name: WebUI tokens and Chromium patch dry-run
@@ -255,17 +211,7 @@ jobs:
           persist-credentials: false
 
       - name: WebUI tokens and CSP/JS checks
-        run: |
-          if [ -f scripts/check-webui-tokens.py ] && [ -d webui ]; then
-            python3 -I -B scripts/check-webui-tokens.py
-          else
-            echo "Skipping WebUI checks (not yet in tree)"
-          fi
+        run: python3 -I -B scripts/check-webui-tokens.py
 
       - name: Chromium patches apply dry-run
-        run: |
-          if [ -f chromium/patches/apply.sh ]; then
-            sh chromium/patches/apply.sh --dry-run "$RUNNER_TEMP/chromium-src"
-          else
-            echo "Skipping Chromium patch dry-run (not yet in tree)"
-          fi
+        run: sh chromium/patches/apply.sh --dry-run "$RUNNER_TEMP/chromium-src"
