@@ -366,6 +366,9 @@ void AssExtensionMenuSession::ScheduleEraseSession(
             if (auto it = sessions.find(b);
                 it != sessions.end() && it->second.get() == exp) {
               sessions.erase(it);
+              if (AssSidebarView* sidebar = AssSidebarView::FromBrowser(b)) {
+                sidebar->SetExtensionMenuOpen(false);
+              }
             }
           },
           browser, expected));
@@ -394,6 +397,9 @@ void RegisterExtensionActionHandler(BrowserWindowInterface* browser) {
 void CloseExtensionMenusForBrowser(BrowserWindowInterface* browser) {
   if (browser) {
     ActiveMenuSessions().erase(browser);
+    if (AssSidebarView* sidebar = AssSidebarView::FromBrowser(browser)) {
+      sidebar->SetExtensionMenuOpen(false);
+    }
   }
 }
 
@@ -439,6 +445,7 @@ void OpenExtensionContextMenuForBrowser(BrowserWindowInterface* browser,
       browser, ext, is_pinned, rel_x, rel_y);
   AssExtensionMenuSession* session_ptr = session.get();
   ActiveMenuSessions()[browser] = std::move(session);
+  sidebar->SetExtensionMenuOpen(true);
   session_ptr->Run(sidebar->GetWidget(), screen_pt);
 }
 

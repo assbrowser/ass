@@ -153,6 +153,12 @@ AssPopoverWidget::~AssPopoverWidget() {
     widget_->CloseNow();
     widget_.reset();
   }
+  if (AssSidebarView *sidebar = AssSidebarView::FromBrowser(browser_)) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&AssSidebarView::OnBlockingOverlayClosed,
+                       sidebar->GetWeakPtr()));
+  }
 }
 
 gfx::Rect AssPopoverWidget::ComputeBoundsForSize(int width, int height) const {

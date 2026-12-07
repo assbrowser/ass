@@ -174,6 +174,11 @@ public:
   bool IsOnFirstSpace() const;
   bool HasBlockingOverlay() const;
   double SwipeSensitivity() const;
+  void SetExtensionMenuOpen(bool open);
+  void OnBlockingOverlayClosed();
+  base::WeakPtr<AssSidebarView> GetWeakPtr() {
+    return weak_factory_.GetWeakPtr();
+  }
 
 private:
   class ResizeHandleView;
@@ -192,6 +197,7 @@ private:
   void SetHoverOverlayVisible(bool show);
   void ScheduleHoverHide();
   void OnHoverCollapseTimeout();
+  bool IsCursorInHoverRegion() const;
   void HandleCompactHoverEvent(const ui::Event &event);
 
   raw_ptr<BrowserWindowInterface> browser_;
@@ -207,6 +213,7 @@ private:
   bool right_side_ = false;
   bool compact_hover_ = false;
   bool hover_expanded_ = false;
+  bool extension_menu_open_ = false;
   bool welcome_prompted_ = false;
   bool refreshing_widget_theme_ = false;
   bool is_on_first_space_ = true;

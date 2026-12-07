@@ -223,4 +223,14 @@ bool IsLeftMouseButtonPressedMac() {
   }
 }
 
+void EnableInactiveMouseTrackingMac(gfx::NativeWindow window) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setAcceptsMouseMovedEvents:YES];
+  }
+}
+
 }  // namespace ass_sidebar

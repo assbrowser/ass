@@ -4242,21 +4242,25 @@ function sidebarMenuSpec(spaceId) {
 
 function barMenuSpec() {
   const top = state.chromeMode === 'top';
-  return {
-    shape: null,
-    items: [
-      cmd('New Tab', 'new_tab'),
-      cmd('Reopen Closed Tab', 'reopen_closed_tab'),
-      SEP,
-      top ? cmd('Switch to Sidebar', 'layout_sidebar') : cmd('Show Sidebar', 'toggle_collapse'),
-      cmd('Theme…', 'open_theme'),
-      cmd('Library…', 'open_library', { arg: libraryArg() }),
-      cmd('Settings…', 'open_settings'),
-      SEP,
-      cmd('New Private Window', 'new_private_window'),
-      cmd('Toggle Full Screen', 'toggle_fullscreen'),
-    ],
-  };
+  const items = [
+    cmd('New Tab', 'new_tab'),
+    cmd('Reopen Closed Tab', 'reopen_closed_tab'),
+    SEP,
+  ];
+  if (top) {
+    items.push(cmd('Switch to Sidebar', 'layout_sidebar'));
+  } else if (!state.isCompactHover) {
+    items.push(cmd('Show Sidebar', 'toggle_collapse'));
+  }
+  items.push(
+    cmd('Theme…', 'open_theme'),
+    cmd('Library…', 'open_library', { arg: libraryArg() }),
+    cmd('Settings…', 'open_settings'),
+    SEP,
+    cmd('New Private Window', 'new_private_window'),
+    cmd('Toggle Full Screen', 'toggle_fullscreen'),
+  );
+  return { shape: null, items };
 }
 
 // Draws a spec into the in-page menu. Every pick re-checks the shape.

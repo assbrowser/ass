@@ -498,8 +498,10 @@ public:
         widget_->LayoutRootViewIfNecessary();
         SyncGlass();
         widget_->ShowInactive();
+        EnableInactiveMouseTrackingMac(widget_->GetNativeWindow());
       } else {
         SyncGlass();
+        EnableInactiveMouseTrackingMac(widget_->GetNativeWindow());
       }
       SetWindowFrameAndAlphaMac(widget_->GetNativeWindow(), target_win, 1.0f,
                                 rich ? 200 : 0);
@@ -1008,6 +1010,11 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
       }
       if (prefs->FindPreference(kPrefSidebarCompact)) {
         compact_hover_ = prefs->GetBoolean(kPrefSidebarCompact);
+        if (compact_hover_ && collapsed_) {
+          collapsed_ = false;
+          was_collapsed_ = false;
+          prefs->SetBoolean(kPrefSidebarCollapsed, false);
+        }
       }
 
       pref_registrar_.Init(prefs);
@@ -1097,6 +1104,11 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                   self->compact_hover_ =
                       self->browser_->GetProfile()->GetPrefs()->GetBoolean(
                           kPrefSidebarCompact);
+                  if (self->compact_hover_ && self->collapsed_) {
+                    self->collapsed_ = false;
+                    self->browser_->GetProfile()->GetPrefs()->SetBoolean(
+                        kPrefSidebarCollapsed, false);
+                  }
                   self->hover_expanded_ = false;
                   self->hover_collapse_timer_.Stop();
                   self->UpdateHoverMonitor();
@@ -1260,10 +1272,13 @@ void AssSidebarView::OpenPopover(const std::string &kind,
   }
   views::WebView *source_wv = web_view_;
   gfx::Point pt;
+  const bool from_overlay =
+      hover_expanded_ && hover_overlay_ && hover_overlay_->IsVisible();
   const bool top_bar_mode =
-      horizontal_layout_ || collapsed_ || (compact_hover_ && !hover_expanded_);
+      horizontal_layout_ || (!compact_hover_ && collapsed_) ||
+      (compact_hover_ && !hover_expanded_);
   if (kind == "menu") {
-    if (hover_expanded_ && hover_overlay_ && hover_overlay_->IsVisible()) {
+    if (from_overlay) {
       const gfx::Rect ob = hover_overlay_->GetBoundsInScreen();
       pt = gfx::Point(ob.x() + rel_x, ob.y() + rel_y);
     } else {
@@ -1278,7 +1293,7 @@ void AssSidebarView::OpenPopover(const std::string &kind,
   } else {
     const int eff_x = right_side_ ? 0 : rel_x;
     pt = gfx::Point(eff_x, rel_y);
-    if (hover_expanded_ && hover_overlay_ && hover_overlay_->IsVisible()) {
+    if (from_overlay) {
       const gfx::Rect ob = hover_overlay_->GetBoundsInScreen();
       pt.set_x(right_side_ ? ob.x() : ob.right());
       pt.set_y(ob.y() + std::clamp(rel_y, 24, std::max(24, ob.height() - 48)));
@@ -1286,7 +1301,12 @@ void AssSidebarView::OpenPopover(const std::string &kind,
       views::View::ConvertPointToScreen(source_wv, &pt);
     }
   }
-  SetHoverOverlayVisible(false);
+  if (from_overlay) {
+    hover_enter_timer_.Stop();
+    hover_collapse_timer_.Stop();
+  } else {
+    SetHoverOverlayVisible(false);
+  }
   views::View *anchor = parent() ? parent() : this;
   AssPopoverWidget::ShowForBrowser(browser_, anchor, pt, right_side_, kind,
                                    param, top_bar_mode);
@@ -1294,7 +1314,8 @@ void AssSidebarView::OpenPopover(const std::string &kind,
 
 void AssSidebarView::OpenSpaceStudio(const std::string &kind,
                                      const std::string &param) {
-  if (horizontal_layout_ || collapsed_) {
+  if (horizontal_layout_ || (!compact_hover_ && collapsed_) ||
+      (compact_hover_ && !hover_expanded_)) {
     const int anchor_x = std::max(140, width() - 150);
     OpenPopover(kind, param, anchor_x, height() + 6);
     return;
@@ -1419,6 +1440,18 @@ void AssSidebarView::ToggleCollapsed() {
         browser_->GetProfile()->GetPrefs()) {
       PrefService *prefs = browser_->GetProfile()->GetPrefs();
       prefs->SetString(kPrefTabLayout, kTabLayoutSidebar);
+      prefs->SetBoolean(kPrefSidebarCollapsed, false);
+    }
+    ApplyCollapsedState();
+    return;
+  }
+  if (compact_hover_) {
+    compact_hover_ = false;
+    collapsed_ = false;
+    if (browser_ && browser_->GetProfile() &&
+        browser_->GetProfile()->GetPrefs()) {
+      PrefService *prefs = browser_->GetProfile()->GetPrefs();
+      prefs->SetBoolean(kPrefSidebarCompact, false);
       prefs->SetBoolean(kPrefSidebarCollapsed, false);
     }
     ApplyCollapsedState();
@@ -1642,7 +1675,7 @@ void AssSidebarView::OnMouseExited(const ui::MouseEvent &event) {
 
 void AssSidebarView::UpdateHoverMonitor() {
   const bool want_hover =
-      compact_hover_ && !horizontal_layout_ && !collapsed_ && GetWidget();
+      compact_hover_ && !horizontal_layout_ && GetWidget();
   if (!want_hover) {
     hover_enter_timer_.Stop();
     hover_collapse_timer_.Stop();
@@ -1688,7 +1721,7 @@ gfx::Rect AssSidebarView::ComputeHoverCardBounds() const {
 }
 
 void AssSidebarView::SetHoverOverlayVisible(bool show) {
-  if (!compact_hover_ || horizontal_layout_ || collapsed_ || !GetWidget()) {
+  if (!compact_hover_ || horizontal_layout_ || !GetWidget()) {
     return;
   }
   if (show) {
@@ -1713,7 +1746,8 @@ void AssSidebarView::ScheduleHoverHide() {
   if (!compact_hover_ || !hover_expanded_) {
     return;
   }
-  if (hover_overlay_ && hover_overlay_->IsResizing()) {
+  if ((hover_overlay_ && hover_overlay_->IsResizing()) ||
+      AssPopoverWidget::IsOpenForBrowser(browser_) || extension_menu_open_) {
     hover_collapse_timer_.Stop();
     return;
   }
@@ -1729,11 +1763,30 @@ void AssSidebarView::ScheduleHoverHide() {
                      weak_factory_.GetWeakPtr()));
 }
 
+bool AssSidebarView::IsCursorInHoverRegion() const {
+  if (!GetWidget() || !hover_overlay_ || !hover_overlay_->IsVisible()) {
+    return false;
+  }
+  const gfx::Point cursor = display::Screen::Get()->GetCursorScreenPoint();
+  gfx::Rect card_tol = hover_overlay_->GetBoundsInScreen();
+  card_tol.Inset(-14);
+  const gfx::Rect win = GetWidget()->GetWindowBoundsInScreen();
+  const bool in_edge =
+      cursor.y() >= win.y() + kCollapsedBarHeight &&
+      cursor.y() <= win.bottom() &&
+      (right_side_
+           ? (cursor.x() >= win.right() - 14 && cursor.x() <= win.right())
+           : (cursor.x() >= win.x() && cursor.x() <= win.x() + 14));
+  return card_tol.Contains(cursor) || in_edge;
+}
+
 void AssSidebarView::OnHoverCollapseTimeout() {
   if (!compact_hover_ || !hover_expanded_) {
     return;
   }
-  if (hover_overlay_ && hover_overlay_->IsResizing()) {
+  if ((hover_overlay_ && hover_overlay_->IsResizing()) ||
+      AssPopoverWidget::IsOpenForBrowser(browser_) || extension_menu_open_) {
+    hover_collapse_timer_.Stop();
     return;
   }
 #if BUILDFLAG(IS_MAC)
@@ -1745,26 +1798,37 @@ void AssSidebarView::OnHoverCollapseTimeout() {
     return;
   }
 #endif
-  if (GetWidget() && hover_overlay_ && hover_overlay_->IsVisible()) {
-    const gfx::Point cursor = display::Screen::Get()->GetCursorScreenPoint();
-    gfx::Rect card_tol = hover_overlay_->GetBoundsInScreen();
-    card_tol.Inset(-14);
-    const gfx::Rect win = GetWidget()->GetWindowBoundsInScreen();
-    const bool in_edge =
-        cursor.y() >= win.y() + kCollapsedBarHeight &&
-        cursor.y() <= win.bottom() &&
-        (right_side_
-             ? (cursor.x() >= win.right() - 14 && cursor.x() <= win.right())
-             : (cursor.x() >= win.x() && cursor.x() <= win.x() + 14));
-    if (card_tol.Contains(cursor) || in_edge) {
-      return;
-    }
+  if (IsCursorInHoverRegion()) {
+    return;
   }
   SetHoverOverlayVisible(false);
 }
 
+void AssSidebarView::SetExtensionMenuOpen(bool open) {
+  extension_menu_open_ = open;
+  if (open) {
+    hover_enter_timer_.Stop();
+    hover_collapse_timer_.Stop();
+  } else {
+    OnBlockingOverlayClosed();
+  }
+}
+
+void AssSidebarView::OnBlockingOverlayClosed() {
+  if (!compact_hover_ || !hover_expanded_) {
+    return;
+  }
+  if (AssPopoverWidget::IsOpenForBrowser(browser_) || extension_menu_open_) {
+    hover_collapse_timer_.Stop();
+    return;
+  }
+  if (!IsCursorInHoverRegion()) {
+    ScheduleHoverHide();
+  }
+}
+
 void AssSidebarView::OnHoverOverlayMouseInside(bool inside) {
-  if (!compact_hover_ || horizontal_layout_ || collapsed_) {
+  if (!compact_hover_ || horizontal_layout_) {
     return;
   }
   if (inside) {
@@ -1775,7 +1839,7 @@ void AssSidebarView::OnHoverOverlayMouseInside(bool inside) {
 }
 
 void AssSidebarView::HandleCompactHoverEvent(const ui::Event &event) {
-  if (!compact_hover_ || horizontal_layout_ || collapsed_ || !GetWidget() ||
+  if (!compact_hover_ || horizontal_layout_ || !GetWidget() ||
       !hover_event_monitor_) {
     return;
   }
@@ -1792,9 +1856,12 @@ void AssSidebarView::HandleCompactHoverEvent(const ui::Event &event) {
   if (AssCommandBarWidget::IsOpenForBrowser(browser_) ||
       AssModalWidget::IsOpenForBrowser(browser_) ||
       AssPopoverWidget::IsOpenForBrowser(browser_) ||
-      AssPeekWidget::IsOpenForBrowser(browser_) ||
+      AssPeekWidget::IsOpenForBrowser(browser_) || extension_menu_open_ ||
       (library_view_ && (library_view_->GetVisible() || library_view_->IsOpen()))) {
     hover_enter_timer_.Stop();
+    if (AssPopoverWidget::IsOpenForBrowser(browser_) || extension_menu_open_) {
+      hover_collapse_timer_.Stop();
+    }
     return;
   }
   const gfx::Point screen_pt = display::Screen::Get()->GetCursorScreenPoint();

@@ -8454,6 +8454,77 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
             if updated != raw:
                 write_text(grd_path, updated)
 
+    # Allow Ass floating chrome/popover WebUIs (`chrome://ass-chrome`,
+    # `chrome://ass-popover`) to receive hover/mousemove, tooltips, and
+    # click-through first mouse events while their popup NSWindow is inactive.
+    rwhv_mac_delegate_mm = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "renderer_host",
+        "chrome_render_widget_host_view_mac_delegate.mm",
+    )
+    patch_once(
+        rwhv_mac_delegate_mm,
+        "IsAssChromeWebUIURL(",
+        """  // For Top Chrome WebUIs, allows inactive windows to accept
+  // mouse events as long as the application is active. This
+  // mimics the behavior of views UI.
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL())) {
+    return AcceptMouseEvents::kWhenInActiveApp;
+  }""",
+        """  // For Top Chrome WebUIs and Ass floating chrome/popover overlays, allow
+  // inactive windows to accept hover and first-click mouse events as long as
+  // the application is active.
+  auto IsAssChromeWebUIURL = [](const GURL& url) {
+    return url.SchemeIs("chrome") &&
+           (url.host() == "ass-chrome" || url.host() == "ass-popover");
+  };
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL()) ||
+      IsAssChromeWebUIURL(webContents->GetVisibleURL())) {
+    return AcceptMouseEvents::kWhenInActiveApp;
+  }""",
+    )
+    patch_once(
+        rwhv_mac_delegate_mm,
+        'webContents->GetVisibleURL().host() == "ass-chrome"',
+        """  // For Top Chrome WebUIs, allows non-key windows to accept
+  // tooltip events.
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL())) {
+    return AcceptTooltipEvents::kWhenInActiveApp;
+  }""",
+        """  // For Top Chrome WebUIs and Ass chrome overlays, allow non-key windows to
+  // accept tooltip events.
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL()) ||
+      (webContents->GetVisibleURL().SchemeIs("chrome") &&
+       (webContents->GetVisibleURL().host() == "ass-chrome" ||
+        webContents->GetVisibleURL().host() == "ass-popover"))) {
+    return AcceptTooltipEvents::kWhenInActiveApp;
+  }""",
+    )
+    patch_once(
+        rwhv_mac_delegate_mm,
+        "// Ass: allow right click on inactive chrome overlay to focus.",
+        """  // For Top Chrome WebUIs, allow right click to make the view first responder.
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL())) {
+    return YES;
+  }""",
+        """  // For Top Chrome WebUIs, allow right click to make the view first responder.
+  // Ass: allow right click on inactive chrome overlay to focus.
+  if (IsTopChromeWebUIURL(webContents->GetVisibleURL()) ||
+      IsTopChromeUntrustedWebUIURL(webContents->GetVisibleURL()) ||
+      (webContents->GetVisibleURL().SchemeIs("chrome") &&
+       (webContents->GetVisibleURL().host() == "ass-chrome" ||
+        webContents->GetVisibleURL().host() == "ass-popover"))) {
+    return YES;
+  }""",
+    )
+
     if _DRY_RUN:
         print(
             f"wire_chromium.py: DRY-RUN OK — all Chromium 158 Ass hooks matched cleanly ({len(_DRY_RUN_TOUCHED)} target writes simulated, 0 disk changes)."

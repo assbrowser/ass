@@ -2050,6 +2050,11 @@ void AssChromeMessageHandler::HandleToggleSidebar(const base::ListValue &) {
     prefs->SetBoolean(kPrefSidebarCollapsed, false);
     return;
   }
+  if (prefs->GetBoolean(kPrefTabsCompactHover)) {
+    prefs->SetBoolean(kPrefTabsCompactHover, false);
+    prefs->SetBoolean(kPrefSidebarCollapsed, false);
+    return;
+  }
   prefs->SetBoolean(kPrefSidebarCollapsed,
                     !prefs->GetBoolean(kPrefSidebarCollapsed));
 }
@@ -3834,11 +3839,19 @@ void AssChromeMessageHandler::HandleRunCommand(const base::ListValue &args) {
     const std::string cur = prefs->GetString(kPrefTabsSidebarSide);
     prefs->SetString(kPrefTabsSidebarSide, cur == "right" ? "left" : "right");
   } else if (*cmd == "toggle_compact" && prefs) {
-    prefs->SetBoolean(kPrefTabsCompactHover,
-                      !prefs->GetBoolean(kPrefTabsCompactHover));
+    const bool next_compact = !prefs->GetBoolean(kPrefTabsCompactHover);
+    prefs->SetBoolean(kPrefTabsCompactHover, next_compact);
+    if (next_compact) {
+      prefs->SetBoolean(kPrefSidebarCollapsed, false);
+    }
   } else if (*cmd == "toggle_collapse" && prefs) {
-    prefs->SetBoolean(kPrefSidebarCollapsed,
-                      !prefs->GetBoolean(kPrefSidebarCollapsed));
+    if (prefs->GetBoolean(kPrefTabsCompactHover)) {
+      prefs->SetBoolean(kPrefTabsCompactHover, false);
+      prefs->SetBoolean(kPrefSidebarCollapsed, false);
+    } else {
+      prefs->SetBoolean(kPrefSidebarCollapsed,
+                        !prefs->GetBoolean(kPrefSidebarCollapsed));
+    }
   } else if (*cmd == "open_theme") {
     OpenOrFocusAssPage(b, "theme");
   } else if (*cmd == "open_space_edit") {
@@ -3968,8 +3981,13 @@ void AssChromeMessageHandler::HandleCmdkRunAction(const base::ListValue &args) {
     OpenOrFocusAssPage(b, "extensions");
   } else if (action == "toggle_sidebar") {
     if (PrefService *prefs = profile->GetPrefs()) {
-      prefs->SetBoolean(kPrefSidebarCollapsed,
-                        !prefs->GetBoolean(kPrefSidebarCollapsed));
+      if (prefs->GetBoolean(kPrefTabsCompactHover)) {
+        prefs->SetBoolean(kPrefTabsCompactHover, false);
+        prefs->SetBoolean(kPrefSidebarCollapsed, false);
+      } else {
+        prefs->SetBoolean(kPrefSidebarCollapsed,
+                          !prefs->GetBoolean(kPrefSidebarCollapsed));
+      }
     }
   } else if (action == "layout_top") {
     if (PrefService *prefs = profile->GetPrefs()) {

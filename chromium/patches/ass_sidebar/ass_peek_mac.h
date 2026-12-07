@@ -48,6 +48,10 @@ void SetWindowFrameAndAlphaMac(gfx::NativeWindow window,
 // overlays never auto-hide mid-drag (tabs, pins, extensions, spaces, resize).
 bool IsLeftMouseButtonPressedMac();
 
+// Ensures a non-key floating NSWindow still receives mouse-moved events from
+// AppKit while the application is active (e.g., Compact Hover sidebar overlay).
+void EnableInactiveMouseTrackingMac(gfx::NativeWindow window);
+
 }  // namespace ass_sidebar
 
 #endif  // CHROME_BROWSER_ASS_SIDEBAR_ASS_PEEK_MAC_H_
