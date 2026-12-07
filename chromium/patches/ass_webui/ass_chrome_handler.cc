@@ -4136,7 +4136,7 @@ void AssChromeMessageHandler::HandleCmdkQuery(const base::ListValue &args) {
 
   query_tracker_.TryCancelAll();
   history::QueryOptions opts;
-  opts.max_count = raw_query.empty() ? 12 : 64;
+  opts.max_count = raw_query.empty() ? 48 : 160;
   opts.duplicate_policy = history::QueryOptions::REMOVE_ALL_DUPLICATES;
   hs->QueryHistory(
       base::UTF8ToUTF16(raw_query), opts,
@@ -4157,9 +4157,15 @@ void AssChromeMessageHandler::OnHistoryQueryComplete(
   const bool allow_history =
       !prefs || !prefs->FindPreference(kPrefOmniboxHistory) ||
       prefs->GetBoolean(kPrefOmniboxHistory);
+  const std::string active_profile_id =
+      (profile && !profile->IsOffTheRecord() && prefs)
+          ? ResolveActiveSpaceProfileId(prefs)
+          : "personal";
+  ProfileHistoryFilter history_filter =
+      ProfileHistoryFilter::Build(prefs, active_profile_id);
   base::DictValue out = BuildRankedQueryPayload(
       raw_query, active_space, std::move(candidates),
-      allow_history ? &results : nullptr, 6, 6, 8);
+      allow_history ? &results : nullptr, 6, 6, 8, &history_filter);
   ReconcileCustomEngineBang(profile, raw_query, &out);
   ResolveJavascriptCallback(base::Value(callback_id),
                             base::Value(std::move(out)));
@@ -4205,10 +4211,14 @@ void AssChromeMessageHandler::HandleBookmarkGetState(
   }
 
   base::ListValue folders;
+  const std::string active_profile_id =
+      (profile && !profile->IsOffTheRecord() && profile->GetPrefs())
+          ? ResolveActiveSpaceProfileId(profile->GetPrefs())
+          : "personal";
   if (bm && bm->loaded()) {
     const bookmarks::BookmarkNode *node =
         target_url.is_valid()
-            ? bm->GetMostRecentlyAddedUserNodeForURL(target_url)
+            ? FindBookmarkNodeForUrlInProfile(bm, target_url, active_profile_id)
             : nullptr;
     if (node) {
       out.Set("id", base::NumberToString(node->id()));
@@ -4221,6 +4231,10 @@ void AssChromeMessageHandler::HandleBookmarkGetState(
                               const std::string &fallback_name,
                               int depth) -> void {
       if (!folder || !folder->is_folder()) {
+        return;
+      }
+      if (!bm->is_permanent_node(folder) &&
+          !IsBookmarkVisibleInProfile(folder, active_profile_id)) {
         return;
       }
       base::DictValue f;
@@ -4272,16 +4286,23 @@ void AssChromeMessageHandler::HandleBookmarkSave(const base::ListValue &args) {
   if (!node || !node->is_url()) {
     return;
   }
+  const std::string active_profile_id =
+      (profile && !profile->IsOffTheRecord() && profile->GetPrefs())
+          ? ResolveActiveSpaceProfileId(profile->GetPrefs())
+          : "personal";
   if (title_str) {
     bm->SetTitle(node, base::UTF8ToUTF16(*title_str),
                  bookmarks::metrics::BookmarkEditSource::kUser);
   }
+  SetBookmarkNodeProfileId(bm, node, active_profile_id);
   int64_t target_folder_id = 0;
   if (folder_id_str && base::StringToInt64(*folder_id_str, &target_folder_id)) {
     const bookmarks::BookmarkNode *target_folder =
         bookmarks::GetBookmarkNodeByID(bm, target_folder_id);
     if (target_folder && target_folder->is_folder() &&
-        target_folder != node->parent()) {
+        target_folder != node->parent() &&
+        (bm->is_permanent_node(target_folder) ||
+         IsBookmarkVisibleInProfile(target_folder, active_profile_id))) {
       bm->Move(node, target_folder, target_folder->children().size());
     }
   }
@@ -4306,7 +4327,12 @@ void AssChromeMessageHandler::HandleBookmarkRemove(
   }
   const bookmarks::BookmarkNode *node =
       bookmarks::GetBookmarkNodeByID(bm, node_id);
-  if (!node || !node->is_url()) {
+  const std::string active_profile_id =
+      (profile && !profile->IsOffTheRecord() && profile->GetPrefs())
+          ? ResolveActiveSpaceProfileId(profile->GetPrefs())
+          : "personal";
+  if (!node || !node->is_url() ||
+      !IsBookmarkVisibleInProfile(node, active_profile_id)) {
     return;
   }
   bm->Remove(node, bookmarks::metrics::BookmarkEditSource::kUser, FROM_HERE);

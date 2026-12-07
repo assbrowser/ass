@@ -3,7 +3,9 @@
 
 #include "chrome/browser/ass_webui/ass_importer.h"
 
+#include <algorithm>
 #include <fcntl.h>
+#include <map>
 #include <set>
 #include <string_view>
 #include <sys/stat.h>
@@ -215,33 +217,194 @@ void ImportChromiumHistoryDb(const base::FilePath& db_path,
   }
 }
 
-void ImportChromiumUserDataDir(const base::FilePath& user_data_dir,
-                               std::string_view browser_id,
-                               BrowserImportData* data) {
-  if (!base::DirectoryExists(user_data_dir)) {
-    return;
-  }
-  std::set<std::string> seen_urls;
-  std::set<std::string> seen_history;
+bool IsRegularNonSymlink(const base::FilePath& path) {
+  struct stat st {};
+  return lstat(path.value().c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
 
-  std::vector<base::FilePath> profiles;
-  base::FilePath def = user_data_dir.AppendASCII("Default");
-  if (base::DirectoryExists(def)) {
-    profiles.push_back(def);
+bool IsDirectoryNonSymlink(const base::FilePath& path) {
+  struct stat st {};
+  return lstat(path.value().c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+base::FilePath ResolveChromiumUserDataDir(const base::FilePath& app_sup,
+                                          std::string_view source) {
+  if (source == "chrome") {
+    return app_sup.AppendASCII("Google").AppendASCII("Chrome");
+  }
+  if (source == "brave") {
+    return app_sup.AppendASCII("BraveSoftware").AppendASCII("Brave-Browser");
+  }
+  if (source == "edge") {
+    return app_sup.AppendASCII("Microsoft Edge");
+  }
+  if (source == "dia") {
+    base::FilePath dia_root = app_sup.AppendASCII("Dia");
+    if (IsDirectoryNonSymlink(dia_root.AppendASCII("User Data"))) {
+      return dia_root.AppendASCII("User Data");
+    }
+    return dia_root;
+  }
+  if (source == "arc") {
+    return app_sup.AppendASCII("Arc").AppendASCII("User Data");
+  }
+  return base::FilePath();
+}
+
+std::vector<SourceBrowserProfileInfo> EnumerateChromiumProfiles(
+    const base::FilePath& user_data_dir) {
+  std::vector<SourceBrowserProfileInfo> out;
+  if (user_data_dir.empty() || !IsDirectoryNonSymlink(user_data_dir)) {
+    return out;
+  }
+
+  std::map<std::string, std::string> names_from_local_state;
+  base::FilePath local_state_path = user_data_dir.AppendASCII("Local State");
+  std::string ls_raw;
+  if (IsRegularNonSymlink(local_state_path) &&
+      base::ReadFileToStringWithMaxSize(local_state_path, &ls_raw,
+                                        kMaxImportBytes)) {
+    if (auto parsed = base::JSONReader::Read(ls_raw, base::JSON_PARSE_RFC);
+        parsed && parsed->is_dict()) {
+      if (const base::DictValue* prof_dict =
+              parsed->GetDict().FindDict("profile")) {
+        if (const base::DictValue* cache = prof_dict->FindDict("info_cache")) {
+          for (const auto [dir_key, val] : *cache) {
+            if (!IsSafeChromiumProfileDirName(dir_key)) {
+              continue;
+            }
+            const base::DictValue* info = val.GetIfDict();
+            if (!info) {
+              continue;
+            }
+            std::string chosen;
+            for (const char* field : {"name", "shortcut_name", "gaia_name"}) {
+              if (const std::string* s = info->FindString(field)) {
+                std::string clean = SanitizeSpaceLabel(*s, 24);
+                if (!clean.empty()) {
+                  chosen = std::move(clean);
+                  break;
+                }
+              }
+            }
+            if (chosen.empty()) {
+              chosen = dir_key;
+            }
+            names_from_local_state[dir_key] = std::move(chosen);
+          }
+        }
+      }
+    }
+  }
+
+  std::set<std::string> dir_names;
+  for (const auto& [dir_key, _] : names_from_local_state) {
+    if (IsDirectoryNonSymlink(user_data_dir.AppendASCII(dir_key))) {
+      dir_names.insert(dir_key);
+    }
+  }
+  if (IsDirectoryNonSymlink(user_data_dir.AppendASCII("Default"))) {
+    dir_names.insert("Default");
   }
   base::FileEnumerator prof_enum(
       user_data_dir, false, base::FileEnumerator::DIRECTORIES, "Profile *");
   for (base::FilePath p = prof_enum.Next(); !p.empty(); p = prof_enum.Next()) {
-    profiles.push_back(p);
+    std::string base_name = p.BaseName().AsUTF8Unsafe();
+    if (IsSafeChromiumProfileDirName(base_name) && IsDirectoryNonSymlink(p)) {
+      dir_names.insert(std::move(base_name));
+    }
   }
-  if (profiles.empty() &&
-      base::PathExists(user_data_dir.AppendASCII("Bookmarks"))) {
-    profiles.push_back(user_data_dir);
+
+  std::vector<std::string> ordered(dir_names.begin(), dir_names.end());
+  auto profile_sort_key = [](const std::string& name) -> std::pair<int, int> {
+    if (name == "Default") {
+      return {0, 0};
+    }
+    int num = 999999;
+    if (base::StartsWith(name, "Profile ", base::CompareCase::SENSITIVE)) {
+      base::StringToInt(name.substr(8), &num);
+    }
+    return {1, num};
+  };
+  std::sort(ordered.begin(), ordered.end(),
+            [&](const std::string& a, const std::string& b) {
+              return profile_sort_key(a) < profile_sort_key(b);
+            });
+
+  for (const std::string& dir_name : ordered) {
+    if (out.size() >= 12) {
+      break;
+    }
+    base::FilePath prof_dir = user_data_dir.AppendASCII(dir_name);
+    SourceBrowserProfileInfo info;
+    info.dir_name = dir_name;
+    auto it = names_from_local_state.find(dir_name);
+    info.display_name =
+        (it != names_from_local_state.end() && !it->second.empty())
+            ? it->second
+            : dir_name;
+    info.has_bookmarks =
+        IsRegularNonSymlink(prof_dir.AppendASCII("Bookmarks"));
+    info.has_history = IsRegularNonSymlink(prof_dir.AppendASCII("History"));
+    out.push_back(std::move(info));
   }
-  for (const auto& prof : profiles) {
-    ImportChromiumBookmarksFile(prof.AppendASCII("Bookmarks"), browser_id, data,
-                                &seen_urls);
-    ImportChromiumHistoryDb(prof.AppendASCII("History"), data, &seen_history);
+  return out;
+}
+
+void ImportChromiumUserDataDir(const base::FilePath& user_data_dir,
+                               std::string_view browser_id,
+                               const std::vector<std::string>& selected_dirs,
+                               BrowserImportData* data) {
+  if (!IsDirectoryNonSymlink(user_data_dir)) {
+    return;
+  }
+  std::vector<SourceBrowserProfileInfo> discovered =
+      EnumerateChromiumProfiles(user_data_dir);
+  if (discovered.empty()) {
+    if (IsRegularNonSymlink(user_data_dir.AppendASCII("Bookmarks")) ||
+        IsRegularNonSymlink(user_data_dir.AppendASCII("History"))) {
+      std::set<std::string> seen_urls;
+      std::set<std::string> seen_history;
+      ImportChromiumBookmarksFile(user_data_dir.AppendASCII("Bookmarks"),
+                                  browser_id, data, &seen_urls);
+      ImportChromiumHistoryDb(user_data_dir.AppendASCII("History"), data,
+                              &seen_history);
+    }
+    return;
+  }
+
+  std::set<std::string> filter;
+  for (const std::string& s : selected_dirs) {
+    if (IsSafeChromiumProfileDirName(s)) {
+      filter.insert(s);
+    }
+  }
+
+  for (const SourceBrowserProfileInfo& prof_info : discovered) {
+    if (!filter.empty() && !filter.contains(prof_info.dir_name)) {
+      continue;
+    }
+    base::FilePath prof_dir = user_data_dir.AppendASCII(prof_info.dir_name);
+    if (!IsDirectoryNonSymlink(prof_dir)) {
+      continue;
+    }
+    BrowserImportData bucket_tmp;
+    std::set<std::string> seen_urls;
+    std::set<std::string> seen_history;
+    if (IsRegularNonSymlink(prof_dir.AppendASCII("Bookmarks"))) {
+      ImportChromiumBookmarksFile(prof_dir.AppendASCII("Bookmarks"), browser_id,
+                                  &bucket_tmp, &seen_urls);
+    }
+    if (IsRegularNonSymlink(prof_dir.AppendASCII("History"))) {
+      ImportChromiumHistoryDb(prof_dir.AppendASCII("History"), &bucket_tmp,
+                              &seen_history);
+    }
+    ImportedProfileBucket bucket;
+    bucket.dir_name = prof_info.dir_name;
+    bucket.display_name = prof_info.display_name;
+    bucket.bookmarks = std::move(bucket_tmp.bookmarks);
+    bucket.history = std::move(bucket_tmp.history);
+    data->profiles.push_back(std::move(bucket));
   }
 }
 
@@ -487,12 +650,51 @@ void ImportAssHandoverBundle(const base::FilePath& home,
 
 }  // namespace
 
+ImportedProfileBucket::ImportedProfileBucket() = default;
+ImportedProfileBucket::ImportedProfileBucket(ImportedProfileBucket&&) = default;
+ImportedProfileBucket& ImportedProfileBucket::operator=(
+    ImportedProfileBucket&&) = default;
+ImportedProfileBucket::~ImportedProfileBucket() = default;
+
 BrowserImportData::BrowserImportData() = default;
 BrowserImportData::BrowserImportData(BrowserImportData&&) = default;
 BrowserImportData& BrowserImportData::operator=(BrowserImportData&&) = default;
 BrowserImportData::~BrowserImportData() = default;
 
-BrowserImportData ReadExternalBrowserDataOnWorker(const std::string& source) {
+bool IsSafeChromiumProfileDirName(std::string_view name) {
+  if (name == "Default") {
+    return true;
+  }
+  if (name.size() <= 8 || name.size() > 24 ||
+      !base::StartsWith(name, "Profile ", base::CompareCase::SENSITIVE)) {
+    return false;
+  }
+  for (size_t i = 8; i < name.size(); ++i) {
+    if (name[i] < '0' || name[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::vector<SourceBrowserProfileInfo> ListExternalBrowserProfilesOnWorker(
+    const std::string& source) {
+  base::FilePath home = ResolveHomeDir();
+  if (home.empty()) {
+    return {};
+  }
+  base::FilePath app_sup =
+      home.AppendASCII("Library").AppendASCII("Application Support");
+  base::FilePath user_data_dir = ResolveChromiumUserDataDir(app_sup, source);
+  if (user_data_dir.empty()) {
+    return {};
+  }
+  return EnumerateChromiumProfiles(user_data_dir);
+}
+
+BrowserImportData ReadExternalBrowserDataOnWorker(
+    const std::string& source,
+    std::vector<std::string> selected_profiles) {
   BrowserImportData out;
   out.source = source;
   base::FilePath home = ResolveHomeDir();
@@ -506,32 +708,35 @@ BrowserImportData ReadExternalBrowserDataOnWorker(const std::string& source) {
   if (source == "chrome") {
     out.display_name = "Google Chrome";
     ImportChromiumUserDataDir(
-        app_sup.AppendASCII("Google").AppendASCII("Chrome"), "chrome", &out);
+        app_sup.AppendASCII("Google").AppendASCII("Chrome"), "chrome",
+        selected_profiles, &out);
     out.ok = true;
   } else if (source == "brave") {
     out.display_name = "Brave";
     ImportChromiumUserDataDir(
         app_sup.AppendASCII("BraveSoftware").AppendASCII("Brave-Browser"),
-        "brave", &out);
+        "brave", selected_profiles, &out);
     out.ok = true;
   } else if (source == "edge") {
     out.display_name = "Microsoft Edge";
     ImportChromiumUserDataDir(app_sup.AppendASCII("Microsoft Edge"), "edge",
-                              &out);
+                              selected_profiles, &out);
     out.ok = true;
   } else if (source == "dia") {
     out.display_name = "Dia";
     base::FilePath dia_root = app_sup.AppendASCII("Dia");
-    if (base::DirectoryExists(dia_root.AppendASCII("User Data"))) {
-      ImportChromiumUserDataDir(dia_root.AppendASCII("User Data"), "dia", &out);
+    if (IsDirectoryNonSymlink(dia_root.AppendASCII("User Data"))) {
+      ImportChromiumUserDataDir(dia_root.AppendASCII("User Data"), "dia",
+                                selected_profiles, &out);
     } else {
-      ImportChromiumUserDataDir(dia_root, "dia", &out);
+      ImportChromiumUserDataDir(dia_root, "dia", selected_profiles, &out);
     }
     out.ok = true;
   } else if (source == "arc") {
     out.display_name = "Arc";
     base::FilePath arc_root = app_sup.AppendASCII("Arc");
-    ImportChromiumUserDataDir(arc_root.AppendASCII("User Data"), "arc", &out);
+    ImportChromiumUserDataDir(arc_root.AppendASCII("User Data"), "arc",
+                              selected_profiles, &out);
     ImportArcSidebar(arc_root, &out);
     out.ok = true;
   } else if (source == "zen") {

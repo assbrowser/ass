@@ -162,7 +162,13 @@ class AssWebUIMessageHandler
   void HandleImportBrowser(const base::ListValue& args);
   void OnImportBrowserDataReady(std::string callback_id,
                                 BrowserImportData data);
+  void HandleImportListProfiles(const base::ListValue& args);
+  void OnImportListProfilesReady(
+      std::string callback_id,
+      std::string source,
+      std::vector<SourceBrowserProfileInfo> profiles);
   void HandleGetInstalledBrowsers(const base::ListValue& args);
+  void HandleOpenNewProfileWindow(const base::ListValue& args);
   void HandleGetAboutInfo(const base::ListValue& args);
   void HandleAboutOpenSettings(const base::ListValue& args);
   void HandleClearBrowsingData(const base::ListValue& args);

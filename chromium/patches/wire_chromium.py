@@ -1823,6 +1823,60 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
     )
     patch_once(
         app_controller_mm,
+        "case IDC_ASS_NEW_PROFILE_WINDOW:",
+        """    case IDC_NEW_WINDOW: {
+      BrowserWindowInterface* browser =
+          CreateBrowser(profile->GetOriginalProfile());
+      ass_webui::ReconcileSessionOnReopen(profile->GetOriginalProfile(),
+                                          browser);
+      break;
+    }""",
+        """    case IDC_NEW_WINDOW: {
+      BrowserWindowInterface* browser =
+          CreateBrowser(profile->GetOriginalProfile());
+      ass_webui::ReconcileSessionOnReopen(profile->GetOriginalProfile(),
+                                          browser);
+      break;
+    }
+    case IDC_ASS_NEW_PROFILE_WINDOW: {
+      if (ProfileManager* pm = g_browser_process->profile_manager()) {
+        const std::u16string name =
+            pm->GetProfileAttributesStorage().ChooseNameForNewProfile();
+        ProfileManager::CreateMultiProfileAsync(
+            name, /*icon_index=*/0, /*is_hidden=*/false,
+            base::BindOnce([](Profile* new_profile) {
+              if (!new_profile) {
+                return;
+              }
+              if (PrefService* prefs = new_profile->GetPrefs()) {
+                prefs->SetBoolean(ass_webui::kPrefWelcomeCompleted, true);
+              }
+              CreateBrowser(new_profile);
+            }));
+      }
+      break;
+    }""",
+    )
+    patch_once(
+        app_controller_mm,
+        "_menuState->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW, true);",
+        "  _menuState->UpdateCommandEnabled(IDC_NEW_INCOGNITO_WINDOW, true);",
+        """  _menuState->UpdateCommandEnabled(IDC_NEW_INCOGNITO_WINDOW, true);
+  _menuState->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW, true);""",
+    )
+    patch_once(
+        app_controller_mm,
+        "case IDC_ASS_NEW_PROFILE_WINDOW:\n          enable = canOpenNewBrowser;",
+        """        case IDC_NEW_WINDOW:
+          enable = canOpenNewBrowser;
+          break;""",
+        """        case IDC_NEW_WINDOW:
+        case IDC_ASS_NEW_PROFILE_WINDOW:
+          enable = canOpenNewBrowser;
+          break;""",
+    )
+    patch_once(
+        app_controller_mm,
         "ass_webui::RefreshSpacesMenu();",
         """  _lastActiveBrowser = browser->GetWeakPtr();
   [self setLastProfile:profile];
@@ -2451,6 +2505,13 @@ void ShowBookmarkManagerForNode(BrowserWindowInterface* browser,
   E(kActionAssSpaceSelect11, IDC_ASS_SPACE_SELECT_11) \\""",
     )
     patch_once(
+        action_id_h,
+        "kActionAssNewProfileWindow",
+        "  E(kActionAssSpaceSelect11, IDC_ASS_SPACE_SELECT_11) \\",
+        """  E(kActionAssSpaceSelect11, IDC_ASS_SPACE_SELECT_11) \\
+  E(kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW) \\""",
+    )
+    patch_once(
         ba_cc,
         "kAssShellActions",
         """              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
@@ -2519,6 +2580,13 @@ void ShowBookmarkManagerForNode(BrowserWindowInterface* browser,
             .SetActionId(action_id)
             .Build());
   }""",
+    )
+    patch_once(
+        ba_cc,
+        "kActionAssNewProfileWindow",
+        "      {kActionAssSpaceSelect11, IDC_ASS_SPACE_SELECT_11},",
+        """      {kActionAssSpaceSelect11, IDC_ASS_SPACE_SELECT_11},
+      {kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW},""",
     )
 
     # Wire Option+Click Link Peek (`AssPeekWidget` + `PeekAltClickTracker`) into
@@ -5126,6 +5194,13 @@ void VerticalTabStripStateControllerImpl::SetVerticalTabsEnabled(bool enabled) {
 #define IDC_ASS_SPACE_SELECT_10 40330
 #define IDC_ASS_SPACE_SELECT_11 40331""",
     )
+    patch_once(
+        cmd_ids_h,
+        "IDC_ASS_NEW_PROFILE_WINDOW",
+        "#define IDC_ASS_SPACE_SELECT_11 40331",
+        """#define IDC_ASS_SPACE_SELECT_11 40331
+#define IDC_ASS_NEW_PROFILE_WINDOW 40332""",
+    )
 
     accel_cocoa_mm = os.path.join(
         src, "chrome", "browser", "ui", "cocoa", "accelerators_cocoa.mm"
@@ -5280,6 +5355,21 @@ void VerticalTabStripStateControllerImpl::SetVerticalTabsEnabled(bool enabled) {
         """              // Ass: clean File menu (strip Isolated Window and broken Share placeholder).
               Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
                   .command_id(IDC_NEW_INCOGNITO_WINDOW)
+                  .remove_if(is_pwa),""",
+    )
+    patch_once(
+        main_menu_mm,
+        "IDC_ASS_NEW_PROFILE_WINDOW",
+        """              // Ass: clean File menu (strip Isolated Window and broken Share placeholder).
+              Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+                  .command_id(IDC_NEW_INCOGNITO_WINDOW)
+                  .remove_if(is_pwa),""",
+        """              // Ass: clean File menu (strip Isolated Window and broken Share placeholder).
+              Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+                  .command_id(IDC_NEW_INCOGNITO_WINDOW)
+                  .remove_if(is_pwa),
+              Item().custom_title(@"New Profile Window")
+                  .command_id(IDC_ASS_NEW_PROFILE_WINDOW)
                   .remove_if(is_pwa),""",
     )
     patch_once(
@@ -5622,6 +5712,39 @@ NSMenu* BuildMainMenu(NSApplication* nsapp,
         '#include "chrome/browser/ass_webui/ass_spaces_store.h"',
         '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
         '#include "chrome/browser/ass_webui/ass_spaces_store.h"\n#include "chrome/browser/ass_webui/ass_webui_common.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+    )
+    patch_once(
+        browser_cmds_cc,
+        "// Ass: scope Cmd+D bookmarks strictly to active Ass Profile.",
+        """  bool was_bookmarked_by_user = bookmarks::IsBookmarkedByUser(model, url);
+  bookmarks::AddIfNotBookmarked(model, url, title);
+  bool is_bookmarked_by_user = bookmarks::IsBookmarkedByUser(model, url);""",
+        """  // Ass: scope Cmd+D bookmarks strictly to active Ass Profile.
+  Profile* bm_profile = browser->GetProfile();
+  bool was_bookmarked_by_user = false;
+  bool is_bookmarked_by_user = false;
+  if (bm_profile && !bm_profile->IsOffTheRecord() && bm_profile->GetPrefs() &&
+      model && model->loaded()) {
+    const std::string active_profile_id =
+        ass_webui::ResolveActiveSpaceProfileId(bm_profile->GetPrefs());
+    const bookmarks::BookmarkNode* existing =
+        ass_webui::FindBookmarkNodeForUrlInProfile(model, url,
+                                                   active_profile_id);
+    was_bookmarked_by_user = (existing != nullptr);
+    if (!existing) {
+      const bookmarks::BookmarkNode* parent = model->other_node();
+      const bookmarks::BookmarkNode* added =
+          model->AddNewURL(parent, parent->children().size(), title, url);
+      ass_webui::SetBookmarkNodeProfileId(model, added, active_profile_id);
+      is_bookmarked_by_user = (added != nullptr);
+    } else {
+      is_bookmarked_by_user = true;
+    }
+  } else {
+    was_bookmarked_by_user = bookmarks::IsBookmarkedByUser(model, url);
+    bookmarks::AddIfNotBookmarked(model, url, title);
+    is_bookmarked_by_user = bookmarks::IsBookmarkedByUser(model, url);
+  }""",
     )
     patch_once(
         browser_cmds_cc,
@@ -6038,6 +6161,51 @@ void ToggleCollapseVerticalTabs(BrowserWindowInterface* browser) {
     }
     case IDC_NEW_TAB: {
       // Ass: Cmd+T pops up the floating Command Bar in new_tab mode.""",
+    )
+    patch_once(
+        bcc_cc,
+        "case IDC_ASS_NEW_PROFILE_WINDOW:",
+        """    case IDC_ASS_COPY_FOR_AI: {
+      if (ass_webui::CopyActiveTabForAi(browser_)) {
+        if (BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser_)) {
+          if (bv->ass_sidebar_view()) {
+            bv->ass_sidebar_view()->ShowToast("Copied page for AI");
+          }
+        }
+      }
+      break;
+    }""",
+        """    case IDC_ASS_COPY_FOR_AI: {
+      if (ass_webui::CopyActiveTabForAi(browser_)) {
+        if (BrowserView* bv = BrowserView::GetBrowserViewForBrowser(browser_)) {
+          if (bv->ass_sidebar_view()) {
+            bv->ass_sidebar_view()->ShowToast("Copied page for AI");
+          }
+        }
+      }
+      break;
+    }
+    case IDC_ASS_NEW_PROFILE_WINDOW: {
+      if (ProfileManager* pm = g_browser_process->profile_manager()) {
+        const std::u16string name =
+            pm->GetProfileAttributesStorage().ChooseNameForNewProfile();
+        ProfileManager::CreateMultiProfileAsync(
+            name, /*icon_index=*/0, /*is_hidden=*/false,
+            base::BindOnce([](Profile* new_profile) {
+              if (!new_profile) {
+                return;
+              }
+              if (PrefService* prefs = new_profile->GetPrefs()) {
+                prefs->SetBoolean(ass_webui::kPrefWelcomeCompleted, true);
+              }
+              profiles::OpenBrowserWindowForProfile(
+                  base::DoNothing(), /*always_create=*/true,
+                  /*is_new_profile=*/false, /*open_command_line_urls=*/false,
+                  new_profile);
+            }));
+      }
+      break;
+    }""",
     )
     patch_once(
         bcc_cc,
@@ -6682,6 +6850,20 @@ void ToggleCollapseVerticalTabs(BrowserWindowInterface* browser) {
        ++sid) {
     command_updater_->UpdateCommandEnabled(sid, space_cmds_enabled);
   }""",
+    )
+    patch_once(
+        bcc_cc,
+        "command_updater_->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW,",
+        """  for (int sid = IDC_ASS_SPACE_SELECT_0; sid <= IDC_ASS_SPACE_SELECT_11;
+       ++sid) {
+    command_updater_->UpdateCommandEnabled(sid, space_cmds_enabled);
+  }""",
+        """  for (int sid = IDC_ASS_SPACE_SELECT_0; sid <= IDC_ASS_SPACE_SELECT_11;
+       ++sid) {
+    command_updater_->UpdateCommandEnabled(sid, space_cmds_enabled);
+  }
+  command_updater_->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW,
+                                         normal_window);""",
     )
     patch_once(
         bcc_cc,

@@ -1288,8 +1288,11 @@ content::WebContents *MoveOrAssignTabToSpaceInternal(
     }
     const bool was_active = (model->active_index() == tab_index);
     const bool was_pinned = model->IsTabPinned(tab_index);
+    const bool keep_active =
+        was_active && (switch_space || override_navigate_url != nullptr ||
+                       prev_space == normalized_target);
     const int add_flags =
-        ((was_active && switch_space) ? AddTabTypes::ADD_ACTIVE : 0) |
+        (keep_active ? AddTabTypes::ADD_ACTIVE : 0) |
         (was_pinned ? AddTabTypes::ADD_PINNED : 0);
     const int inserted_idx =
         model->InsertWebContentsAt(tab_index, std::move(fresh), add_flags);
@@ -2611,16 +2614,29 @@ void QueryHistoryForAgent(Profile *profile,
     std::move(done).Run(base::ListValue());
     return;
   }
+  const std::string active_profile_id =
+      ResolveActiveSpaceProfileId(profile->GetPrefs());
+  ProfileHistoryFilter filter =
+      ProfileHistoryFilter::Build(profile->GetPrefs(), active_profile_id);
   history::QueryOptions opts;
-  opts.max_count = static_cast<int>(std::clamp<size_t>(limit, 1, 200));
+  const size_t cap = std::clamp<size_t>(limit, 1, 200);
+  opts.max_count = static_cast<int>(std::min<size_t>(cap * 4, 800));
   opts.duplicate_policy = history::QueryOptions::REMOVE_DUPLICATES_PER_DAY;
   hs->QueryHistory(
       base::UTF8ToUTF16(query), opts,
       base::BindOnce(
           [](base::OnceCallback<void(base::ListValue)> cb,
+             ProfileHistoryFilter history_filter,
+             size_t max_items,
              history::QueryResults results) {
             base::ListValue items;
             for (const auto &row : results) {
+              if (items.size() >= max_items) {
+                break;
+              }
+              if (!history_filter.Allows(row.url())) {
+                continue;
+              }
               std::string clean_url = StripUrlSensitiveParts(row.url());
               if (clean_url.empty()) {
                 continue;
@@ -2638,7 +2654,7 @@ void QueryHistoryForAgent(Profile *profile,
             }
             std::move(cb).Run(std::move(items));
           },
-          std::move(done)),
+          std::move(done), std::move(filter), cap),
       tracker);
 }
 
@@ -2655,18 +2671,25 @@ base::ListValue QueryBookmarksForAgent(Profile *profile,
     return out;
   }
   const size_t cap = std::clamp<size_t>(limit, 1, 200);
+  const size_t scan_cap = std::min<size_t>(cap * 4, 800);
+  const std::string active_profile_id =
+      ResolveActiveSpaceProfileId(profile->GetPrefs());
   std::vector<const bookmarks::BookmarkNode *> nodes;
   std::string trimmed(base::TrimWhitespaceASCII(query, base::TRIM_ALL));
   if (trimmed.empty()) {
-    bookmarks::GetMostRecentlyAddedEntries(bm, cap, &nodes);
+    bookmarks::GetMostRecentlyAddedEntries(bm, scan_cap, &nodes);
   } else {
     bookmarks::QueryFields qf;
     qf.word_phrase_query =
         std::make_unique<std::u16string>(base::UTF8ToUTF16(trimmed));
-    nodes = bookmarks::GetBookmarksMatchingProperties(bm, qf, cap);
+    nodes = bookmarks::GetBookmarksMatchingProperties(bm, qf, scan_cap);
   }
   for (const bookmarks::BookmarkNode *node : nodes) {
-    if (!node || !node->is_url()) {
+    if (out.size() >= cap) {
+      break;
+    }
+    if (!node || !node->is_url() ||
+        !IsBookmarkVisibleInProfile(node, active_profile_id)) {
       continue;
     }
     std::string clean_url = StripUrlSensitiveParts(node->url());
@@ -3025,17 +3048,335 @@ void EraseStringFromList(base::ListValue &list, std::string_view target) {
 
 }  // namespace
 
-std::string ResolveActiveSpaceProfileId(const PrefService *prefs) {
+std::string ResolveActiveSpaceProfileLabel(const PrefService *prefs) {
   if (!prefs) {
-    return "personal";
+    return "Personal";
   }
   const std::string active_space =
       prefs->FindPreference(kPrefActiveSpace)
           ? NormalizeSpaceId(prefs->GetString(kPrefActiveSpace))
           : "personal";
-  const std::string label = ResolveSpaceProfileLabel(prefs, active_space);
+  std::string label = ResolveSpaceProfileLabel(prefs, active_space);
+  return label.empty() ? "Personal" : label;
+}
+
+std::string ResolveActiveSpaceProfileId(const PrefService *prefs) {
+  const std::string label = ResolveActiveSpaceProfileLabel(prefs);
   const std::string id = NormalizeProfileId(label);
   return id.empty() ? "personal" : id;
+}
+
+namespace {
+
+constexpr size_t kMaxHistoryUrlsPerProfile = 2000;
+
+base::DictValue LoadProfileHistoryMap(const PrefService *prefs) {
+  if (!prefs || !prefs->FindPreference(kPrefProfileHistoryUrls)) {
+    return {};
+  }
+  const std::string raw = prefs->GetString(kPrefProfileHistoryUrls);
+  if (raw.empty()) {
+    return {};
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  if (!parsed || !parsed->is_dict()) {
+    return {};
+  }
+  return std::move(*parsed).TakeDict();
+}
+
+void SaveProfileHistoryMap(PrefService *prefs, const base::DictValue &map) {
+  if (!prefs || !prefs->FindPreference(kPrefProfileHistoryUrls)) {
+    return;
+  }
+  std::string encoded;
+  if (base::JSONWriter::Write(map, &encoded)) {
+    prefs->SetString(kPrefProfileHistoryUrls, encoded);
+  }
+}
+
+std::string MakePasswordScopeKey(std::string_view signon_realm,
+                                 std::string_view username) {
+  std::string key;
+  key.reserve(signon_realm.size() + 1 + username.size());
+  key.append(signon_realm);
+  key.push_back('\n');
+  key.append(username);
+  return key;
+}
+
+base::DictValue LoadProfilePasswordsMap(const PrefService *prefs) {
+  if (!prefs || !prefs->FindPreference(kPrefProfilePasswordsJson)) {
+    return {};
+  }
+  const std::string raw = prefs->GetString(kPrefProfilePasswordsJson);
+  if (raw.empty()) {
+    return {};
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  if (!parsed || !parsed->is_dict()) {
+    return {};
+  }
+  return std::move(*parsed).TakeDict();
+}
+
+void SaveProfilePasswordsMap(PrefService *prefs, const base::DictValue &map) {
+  if (!prefs || !prefs->FindPreference(kPrefProfilePasswordsJson)) {
+    return;
+  }
+  std::string encoded;
+  if (base::JSONWriter::Write(map, &encoded)) {
+    prefs->SetString(kPrefProfilePasswordsJson, encoded);
+  }
+}
+
+}  // namespace
+
+ProfileHistoryFilter::ProfileHistoryFilter() : profile_id_("personal") {}
+ProfileHistoryFilter::ProfileHistoryFilter(ProfileHistoryFilter &&) = default;
+ProfileHistoryFilter &ProfileHistoryFilter::operator=(ProfileHistoryFilter &&) =
+    default;
+ProfileHistoryFilter::~ProfileHistoryFilter() = default;
+
+// static
+ProfileHistoryFilter ProfileHistoryFilter::Build(const PrefService *prefs,
+                                                 std::string_view profile_id) {
+  ProfileHistoryFilter f;
+  f.profile_id_ = NormalizeProfileId(profile_id);
+  if (f.profile_id_.empty()) {
+    f.profile_id_ = "personal";
+  }
+  base::DictValue map = LoadProfileHistoryMap(prefs);
+  for (const auto [pid, val] : map) {
+    const base::ListValue *urls = val.GetIfList();
+    if (!urls) {
+      continue;
+    }
+    const bool is_own = (NormalizeProfileId(pid) == f.profile_id_);
+    for (const base::Value &entry : *urls) {
+      if (!entry.is_string() || entry.GetString().empty()) {
+        continue;
+      }
+      if (is_own) {
+        f.own_urls_.insert(entry.GetString());
+      } else {
+        f.other_urls_.insert(entry.GetString());
+      }
+    }
+  }
+  return f;
+}
+
+bool ProfileHistoryFilter::Allows(const GURL &url) const {
+  if (!url.is_valid()) {
+    return false;
+  }
+  const std::string &spec = url.spec();
+  if (own_urls_.contains(spec)) {
+    return true;
+  }
+  // Legacy unscoped visits (before Wave 1) belong exclusively to "personal",
+  // while URLs explicitly recorded only in another profile never bleed into
+  // "personal".
+  return profile_id_ == "personal" && !other_urls_.contains(spec);
+}
+
+void RecordProfileHistoryVisit(PrefService *prefs, std::string_view profile_id,
+                               const GURL &url) {
+  if (!prefs || !url.is_valid() ||
+      (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile())) {
+    return;
+  }
+  const std::string pid = NormalizeProfileId(profile_id);
+  if (pid.empty()) {
+    return;
+  }
+  const std::string &spec = url.spec();
+  if (spec.size() > 2048) {
+    return;
+  }
+  base::DictValue map = LoadProfileHistoryMap(prefs);
+  base::ListValue *list = map.FindList(pid);
+  if (!list) {
+    map.Set(pid, base::ListValue());
+    list = map.FindList(pid);
+  }
+  if (!list->empty() && list->back().is_string() &&
+      list->back().GetString() == spec) {
+    return;
+  }
+  EraseStringFromList(*list, spec);
+  list->Append(spec);
+  while (list->size() > kMaxHistoryUrlsPerProfile) {
+    list->erase(list->begin());
+  }
+  SaveProfileHistoryMap(prefs, map);
+}
+
+void RemoveHistoryUrlFromProfile(PrefService *prefs,
+                                 std::string_view profile_id, const GURL &url,
+                                 bool *owned_elsewhere_out) {
+  if (owned_elsewhere_out) {
+    *owned_elsewhere_out = false;
+  }
+  if (!prefs || !url.is_valid()) {
+    return;
+  }
+  const std::string pid = NormalizeProfileId(profile_id);
+  const std::string &spec = url.spec();
+  base::DictValue map = LoadProfileHistoryMap(prefs);
+  if (base::ListValue *list = map.FindList(pid)) {
+    EraseStringFromList(*list, spec);
+  }
+  bool elsewhere = false;
+  for (const auto [other_pid, val] : map) {
+    if (NormalizeProfileId(other_pid) == pid) {
+      continue;
+    }
+    if (const base::ListValue *other_list = val.GetIfList();
+        other_list && ListContainsString(*other_list, spec)) {
+      elsewhere = true;
+      break;
+    }
+  }
+  if (owned_elsewhere_out) {
+    *owned_elsewhere_out = elsewhere;
+  }
+  SaveProfileHistoryMap(prefs, map);
+}
+
+std::vector<GURL> ClearProfileHistoryIndex(PrefService *prefs,
+                                           std::string_view profile_id) {
+  std::vector<GURL> exclusive_urls;
+  if (!prefs) {
+    return exclusive_urls;
+  }
+  const std::string pid = NormalizeProfileId(profile_id);
+  base::DictValue map = LoadProfileHistoryMap(prefs);
+  std::set<std::string> other_urls;
+  for (const auto [other_pid, val] : map) {
+    if (NormalizeProfileId(other_pid) == pid) {
+      continue;
+    }
+    if (const base::ListValue *other_list = val.GetIfList()) {
+      for (const base::Value &v : *other_list) {
+        if (v.is_string()) {
+          other_urls.insert(v.GetString());
+        }
+      }
+    }
+  }
+  if (const base::ListValue *own = map.FindList(pid)) {
+    for (const base::Value &v : *own) {
+      if (v.is_string() && !other_urls.contains(v.GetString())) {
+        GURL g(v.GetString());
+        if (g.is_valid()) {
+          exclusive_urls.push_back(std::move(g));
+        }
+      }
+    }
+  }
+  map.Remove(pid);
+  SaveProfileHistoryMap(prefs, map);
+  return exclusive_urls;
+}
+
+std::string GetBookmarkNodeProfileId(const bookmarks::BookmarkNode *node) {
+  const bookmarks::BookmarkNode *cur = node;
+  while (cur) {
+    std::string val;
+    if (cur->GetMetaInfo(kBookmarkProfileMetaKey, &val) && !val.empty()) {
+      std::string norm = NormalizeProfileId(val);
+      return norm.empty() ? "personal" : norm;
+    }
+    cur = cur->parent();
+  }
+  return "personal";
+}
+
+bool IsBookmarkVisibleInProfile(const bookmarks::BookmarkNode *node,
+                                std::string_view profile_id) {
+  if (!node) {
+    return false;
+  }
+  std::string want = NormalizeProfileId(profile_id);
+  if (want.empty()) {
+    want = "personal";
+  }
+  return GetBookmarkNodeProfileId(node) == want;
+}
+
+void SetBookmarkNodeProfileId(bookmarks::BookmarkModel *bm,
+                              const bookmarks::BookmarkNode *node,
+                              std::string_view profile_id) {
+  if (!bm || !node || node->is_root() || bm->is_permanent_node(node)) {
+    return;
+  }
+  std::string norm = NormalizeProfileId(profile_id);
+  if (norm.empty()) {
+    norm = "personal";
+  }
+  bm->SetNodeMetaInfo(node, kBookmarkProfileMetaKey, norm);
+}
+
+const bookmarks::BookmarkNode *FindBookmarkNodeForUrlInProfile(
+    bookmarks::BookmarkModel *bm, const GURL &url,
+    std::string_view profile_id) {
+  if (!bm || !bm->loaded() || !url.is_valid()) {
+    return nullptr;
+  }
+  const auto matches = bm->GetNodesByURL(url);
+  const bookmarks::BookmarkNode *best = nullptr;
+  for (const bookmarks::BookmarkNode *node : matches) {
+    if (!node || !node->is_url() ||
+        !IsBookmarkVisibleInProfile(node, profile_id)) {
+      continue;
+    }
+    if (!best || node->date_added() >= best->date_added()) {
+      best = node;
+    }
+  }
+  return best;
+}
+
+std::string GetPasswordProfileId(const PrefService *prefs,
+                                 std::string_view signon_realm,
+                                 std::string_view username) {
+  base::DictValue map = LoadProfilePasswordsMap(prefs);
+  const std::string key = MakePasswordScopeKey(signon_realm, username);
+  if (const std::string *pid = map.FindString(key); pid && !pid->empty()) {
+    std::string norm = NormalizeProfileId(*pid);
+    return norm.empty() ? "personal" : norm;
+  }
+  return "personal";
+}
+
+void SetPasswordProfileId(PrefService *prefs, std::string_view signon_realm,
+                          std::string_view username,
+                          std::string_view profile_id) {
+  if (!prefs || signon_realm.empty()) {
+    return;
+  }
+  std::string norm = NormalizeProfileId(profile_id);
+  if (norm.empty()) {
+    norm = "personal";
+  }
+  base::DictValue map = LoadProfilePasswordsMap(prefs);
+  map.Set(MakePasswordScopeKey(signon_realm, username), norm);
+  SaveProfilePasswordsMap(prefs, map);
+}
+
+void RemovePasswordProfileId(PrefService *prefs, std::string_view signon_realm,
+                             std::string_view username) {
+  if (!prefs || signon_realm.empty()) {
+    return;
+  }
+  base::DictValue map = LoadProfilePasswordsMap(prefs);
+  if (map.Remove(MakePasswordScopeKey(signon_realm, username))) {
+    SaveProfilePasswordsMap(prefs, map);
+  }
 }
 
 void EnsureProfileExtensionsMigrated(Profile *profile) {

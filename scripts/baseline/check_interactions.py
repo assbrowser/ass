@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import socketserver
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1413,11 +1414,379 @@ def run_core_tab_interactions(app_bin: str) -> None:
     print("PASS [7/8] core_tab_interactions (mute + right-click menu + sidebar cross-Space drag + pinned '-' unload)")
 
 
+def run_multi_profile_isolation(app_bin: str) -> None:
+    """Wave 1 (#242) Gate: prove zero cookie/localStorage/history/bookmark/password/extension-pin bleed across Profiles + multi-Chrome-profile import + New Profile Window + 1-tab RAM <= 175 MB."""
+    common.check_machine_health()
+
+    class _IsoHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            title = self.path.strip("/") or "home"
+            body = (
+                f"<!doctype html><html><head><title>{title}</title></head>"
+                f"<body><h1>{title}</h1></body></html>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), _IsoHandler)
+    hport = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def _write_chrome_bookmarks(path: str, url: str, title: str) -> None:
+        doc = {
+            "checksum": "",
+            "version": 1,
+            "roots": {
+                "bookmark_bar": {
+                    "type": "folder",
+                    "name": "Bookmarks Bar",
+                    "children": [{"type": "url", "name": title, "url": url}],
+                },
+                "other": {"type": "folder", "name": "Other Bookmarks", "children": []},
+                "synced": {"type": "folder", "name": "Mobile Bookmarks", "children": []},
+            },
+        }
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+
+    def _write_chrome_history(path: str, url: str, title: str) -> None:
+        # Windows epoch microseconds for 2026-06-01T00:00:00Z
+        ts = 13424832000000000
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute(
+                "CREATE TABLE urls (id INTEGER PRIMARY KEY, url LONGVARCHAR, "
+                "title LONGVARCHAR, visit_count INTEGER DEFAULT 1, "
+                "typed_count INTEGER DEFAULT 0, last_visit_time INTEGER NOT NULL, "
+                "hidden INTEGER DEFAULT 0)"
+            )
+            conn.execute(
+                "INSERT INTO urls (url, title, visit_count, last_visit_time, hidden) "
+                "VALUES (?, ?, 1, ?, 0)",
+                (url, title, ts),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    seed_prefs = {
+        "ass": {
+            "profile": {
+                "extensions_json": json.dumps({
+                    "personal": {"ids": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "disabled": [], "pinned": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]},
+                    "work": {"ids": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "disabled": [], "pinned": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]},
+                })
+            }
+        }
+    }
+
+    try:
+        with common.isolated_app(app_bin, prefs=seed_prefs) as (proc, port, tmp_root, env):
+            # Seed synthetic multi-profile Chrome directory strictly inside isolated CFFIXED_USER_HOME.
+            fake_home = env["CFFIXED_USER_HOME"]
+            chrome_dir = os.path.join(fake_home, "Library", "Application Support", "Google", "Chrome")
+            os.makedirs(os.path.join(chrome_dir, "Default"), exist_ok=True)
+            os.makedirs(os.path.join(chrome_dir, "Profile 1"), exist_ok=True)
+            with open(os.path.join(chrome_dir, "Local State"), "w", encoding="utf-8") as fh:
+                json.dump({
+                    "profile": {
+                        "info_cache": {
+                            "Default": {"name": "Person 1"},
+                            "Profile 1": {"name": "Acme Corp"},
+                        }
+                    }
+                }, fh)
+            _write_chrome_bookmarks(
+                os.path.join(chrome_dir, "Default", "Bookmarks"),
+                "https://personal-import.example/",
+                "Personal Import Doc",
+            )
+            _write_chrome_history(
+                os.path.join(chrome_dir, "Default", "History"),
+                "https://personal-hist.example/",
+                "Personal Import Hist",
+            )
+            _write_chrome_bookmarks(
+                os.path.join(chrome_dir, "Profile 1", "Bookmarks"),
+                "https://acme-import.example/",
+                "Acme Import Doc",
+            )
+            _write_chrome_history(
+                os.path.join(chrome_dir, "Profile 1", "History"),
+                "https://acme-hist.example/",
+                "Acme Import Hist",
+            )
+
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            try:
+                def wait_ass_theme(conn, label="assTheme"):
+                    for _ in range(50):
+                        if conn.eval("Boolean(window.assTheme && window.assTheme.sendWithPromise)"):
+                            return
+                        time.sleep(0.1)
+                    raise AssertionError(f"Timeout waiting for {label}")
+
+                wait_ass_theme(cdp, "chrome assTheme")
+                def get_state():
+                    return cdp.eval("window.assTheme.sendWithPromise('ass.chrome.getState')")
+
+                def wait_state(pred, label, timeout=8.0):
+                    deadline = time.time() + timeout
+                    last = None
+                    while time.time() < deadline:
+                        last = get_state()
+                        if pred(last):
+                            return last
+                        time.sleep(0.12)
+                    raise AssertionError(f"Timeout waiting for {label}; last={last}")
+
+                # 1. Cookie + localStorage isolation between Personal and Work.
+                p_url = f"http://127.0.0.1:{hport}/personal-secret"
+                w_url = f"http://127.0.0.1:{hport}/work-secret"
+                cdp.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: 'personal' }}]); true;")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "personal active")
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: {json.dumps(p_url)} }}]); true;")
+                def wait_page_ready(conn, path_suffix):
+                    last_info = None
+                    for _ in range(40):
+                        try:
+                            last_info = conn.eval(
+                                "({ ready: document.readyState, href: location.href, path: location.pathname, title: document.title })"
+                            )
+                            if last_info.get("ready") == "complete" and path_suffix in (last_info.get("path") or ""):
+                                return
+                        except Exception as exc:
+                            last_info = str(exc)
+                        time.sleep(0.1)
+                    raise AssertionError(f"Timeout waiting for page ready: {path_suffix}; last={last_info}")
+
+                p_t = common.wait_target(port, lambda t: "/personal-secret" in (t.get("url") or ""), timeout=10.0)
+                p_cdp = common.SimpleCDP(p_t["webSocketDebuggerUrl"])
+                try:
+                    wait_page_ready(p_cdp, "/personal-secret")
+                    p_cdp.eval("document.cookie = 'ass_who=personal; path=/'; localStorage.setItem('ass_ls', 'personal'); true;")
+                    assert "ass_who=personal" in (p_cdp.eval("document.cookie") or "")
+                finally:
+                    p_cdp.close()
+                time.sleep(0.3)
+
+                # Bookmark /personal-secret while in Personal Space.
+                cdp.eval("chrome.send('ass.chrome.bookmarkPage', []); true;")
+                time.sleep(0.4)
+
+                # Switch to Work Space and navigate to /work-secret.
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'work' }]); true;")
+                wait_state(lambda s: s.get("activeSpaceId") == "work", "work active")
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: {json.dumps(w_url)} }}]); true;")
+                w_t = common.wait_target(port, lambda t: "/work-secret" in (t.get("url") or ""), timeout=10.0)
+                w_cdp = common.SimpleCDP(w_t["webSocketDebuggerUrl"])
+                try:
+                    wait_page_ready(w_cdp, "/work-secret")
+                    w_before = w_cdp.eval("({ cookie: document.cookie, ls: localStorage.getItem('ass_ls') })")
+                    assert "ass_who=personal" not in (w_before["cookie"] or ""), f"Cookie bleed into Work: {w_before}"
+                    assert w_before["ls"] is None, f"localStorage bleed into Work: {w_before}"
+                    w_cdp.eval("document.cookie = 'ass_who=work; path=/'; localStorage.setItem('ass_ls', 'work'); true;")
+                finally:
+                    w_cdp.close()
+                time.sleep(0.3)
+
+                # Bookmark /work-secret while in Work Space.
+                cdp.eval("chrome.send('ass.chrome.bookmarkPage', []); true;")
+                time.sleep(0.4)
+
+                # Re-verify Personal still has personal cookie/localStorage and zero Work bleed.
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "back to personal")
+                p_cdp2 = common.SimpleCDP(p_t["webSocketDebuggerUrl"])
+                try:
+                    p_check = p_cdp2.eval("({ cookie: document.cookie, ls: localStorage.getItem('ass_ls') })")
+                    assert "ass_who=personal" in p_check["cookie"] and "ass_who=work" not in p_check["cookie"], p_check
+                    assert p_check["ls"] == "personal", p_check
+                finally:
+                    p_cdp2.close()
+
+                # 2 & 3. History + Bookmark isolation via Library IPC.
+                cdp.eval("chrome.send('ass.chrome.runCommand', [{ command: 'open_library' }]); true;")
+                lib_t = common.wait_target(port, lambda t: "chrome://ass-library" in (t.get("url") or ""), timeout=10.0)
+                lib = common.SimpleCDP(lib_t["webSocketDebuggerUrl"])
+                try:
+                    wait_ass_theme(lib, "library assTheme")
+                    def lib_hist_urls():
+                        res = lib.eval("window.assTheme.sendWithPromise('ass.history.query', { query: '', maxCount: 50 })")
+                        return [e.get("url", "") for e in (res or {}).get("entries", [])]
+
+                    def lib_bm_urls():
+                        res = lib.eval("window.assTheme.sendWithPromise('ass.bookmarks.list', { query: '' })")
+                        return [e.get("url", "") for e in (res or {}).get("items", [])]
+
+                    p_hist = lib_hist_urls()
+                    p_bms = lib_bm_urls()
+                    assert any("/personal-secret" in u for u in p_hist), f"Personal history missing visit: {p_hist}"
+                    assert not any("/work-secret" in u for u in p_hist), f"Work history bled into Personal: {p_hist}"
+                    assert any("/personal-secret" in u for u in p_bms), f"Personal bookmark missing: {p_bms}"
+                    assert not any("/work-secret" in u for u in p_bms), f"Work bookmark bled into Personal: {p_bms}"
+
+                    cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'work' }]); true;")
+                    wait_state(lambda s: s.get("activeSpaceId") == "work", "switch to work for library")
+                    time.sleep(0.25)
+                    w_hist = lib_hist_urls()
+                    w_bms = lib_bm_urls()
+                    assert any("/work-secret" in u for u in w_hist), f"Work history missing visit: {w_hist}"
+                    assert not any("/personal-secret" in u for u in w_hist), f"Personal history bled into Work: {w_hist}"
+                    assert any("/work-secret" in u for u in w_bms), f"Work bookmark missing: {w_bms}"
+                    assert not any("/personal-secret" in u for u in w_bms), f"Personal bookmark bled into Work: {w_bms}"
+                finally:
+                    lib.close()
+
+                # 4, 5, 6 & 7. Password Vault isolation + Multi-Chrome-Profile Import + New Profile Window via Settings IPC.
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "personal for settings")
+                cdp.eval("chrome.send('ass.chrome.openPage', [{ page: 'settings' }]); true;")
+                set_t = common.wait_target(port, lambda t: "chrome://ass-settings/" in (t.get("url") or ""), timeout=10.0)
+                st = common.SimpleCDP(set_t["webSocketDebuggerUrl"])
+                try:
+                    wait_ass_theme(st, "settings assTheme")
+                    # Password Vault isolation (Personal vs Work)
+                    p_added = st.eval(
+                        "window.assTheme.sendWithPromise('ass.passwords.add', "
+                        "{ origin: 'https://personal-vault.example', username: 'alice_p', password: 'test-only-value-1' })"
+                    )
+                    assert any("personal-vault.example" in l.get("origin", "") for l in p_added.get("logins", [])), p_added
+
+                    cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'work' }]); true;")
+                    wait_state(lambda s: s.get("activeSpaceId") == "work", "work for passwords")
+                    w_list0 = st.eval("window.assTheme.sendWithPromise('ass.passwords.list')")
+                    assert not any("personal-vault.example" in l.get("origin", "") for l in w_list0.get("logins", [])), (
+                        f"Personal password bled into Work vault: {w_list0}"
+                    )
+                    w_added = st.eval(
+                        "window.assTheme.sendWithPromise('ass.passwords.add', "
+                        "{ origin: 'https://work-vault.example', username: 'alice_w', password: 'test-only-value-2' })"
+                    )
+                    assert any("work-vault.example" in l.get("origin", "") for l in w_added.get("logins", [])), w_added
+                    assert not any("personal-vault.example" in l.get("origin", "") for l in w_added.get("logins", [])), w_added
+
+                    cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                    wait_state(lambda s: s.get("activeSpaceId") == "personal", "personal password verify")
+                    p_list1 = st.eval("window.assTheme.sendWithPromise('ass.passwords.list')")
+                    assert any("personal-vault.example" in l.get("origin", "") for l in p_list1.get("logins", [])), p_list1
+                    assert not any("work-vault.example" in l.get("origin", "") for l in p_list1.get("logins", [])), (
+                        f"Work password bled into Personal vault: {p_list1}"
+                    )
+
+                    # Multi-Chrome-Profile Discovery + Import
+                    listed = st.eval("window.assTheme.sendWithPromise('ass.import.listProfiles', { source: 'chrome' })")
+                    profs = (listed or {}).get("profiles", [])
+                    assert len(profs) == 2, f"Expected 2 Chrome profiles: {listed}"
+                    assert profs[0]["dirName"] == "Default" and profs[1]["dirName"] == "Profile 1", profs
+                    assert profs[1]["displayName"] == "Acme Corp", profs
+
+                    imp = st.eval(
+                        "window.assTheme.sendWithPromise('ass.importBrowser', "
+                        "{ source: 'chrome', profiles: ['Default', 'Profile 1'] })"
+                    )
+                    assert imp and imp.get("ok") and imp.get("profilesImported") == 2, imp
+                    assert imp.get("bookmarksImported") == 2 and imp.get("historyImported") == 2, imp
+
+                    st_after_imp = wait_state(
+                        lambda s: any(sp.get("profileLabel") == "Acme Corp" for sp in s.get("spaces", [])),
+                        "Acme Corp Space created by multi-profile import",
+                    )
+                    acme_space = [sp for sp in st_after_imp["spaces"] if sp.get("profileLabel") == "Acme Corp"][0]
+
+                    # Verify imported bookmarks/history stay strictly isolated between Personal and Acme Corp!
+                    cdp.eval("chrome.send('ass.chrome.runCommand', [{ command: 'open_library' }]); true;")
+                    lib_t2 = common.wait_target(port, lambda t: "chrome://ass-library" in (t.get("url") or ""), timeout=10.0)
+                    lib2 = common.SimpleCDP(lib_t2["webSocketDebuggerUrl"])
+                    try:
+                        wait_ass_theme(lib2, "library2 assTheme")
+                        cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                        wait_state(lambda s: s.get("activeSpaceId") == "personal", "personal post-import")
+                        p_imp_bm = [e["url"] for e in lib2.eval("window.assTheme.sendWithPromise('ass.bookmarks.list', { query: '' })").get("items", [])]
+                        p_imp_hist = [e["url"] for e in lib2.eval("window.assTheme.sendWithPromise('ass.history.query', { query: '', maxCount: 50 })").get("entries", [])]
+                        assert any("personal-import.example" in u for u in p_imp_bm), p_imp_bm
+                        assert not any("acme-import.example" in u for u in p_imp_bm), f"Acme bookmark bled to Personal: {p_imp_bm}"
+                        assert any("personal-hist.example" in u for u in p_imp_hist), p_imp_hist
+                        assert not any("acme-hist.example" in u for u in p_imp_hist), f"Acme history bled to Personal: {p_imp_hist}"
+
+                        cdp.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(acme_space['id'])} }}]); true;")
+                        wait_state(lambda s: s.get("activeSpaceId") == acme_space["id"], "acme active")
+                        time.sleep(0.25)
+                        a_imp_bm = [e["url"] for e in lib2.eval("window.assTheme.sendWithPromise('ass.bookmarks.list', { query: '' })").get("items", [])]
+                        a_imp_hist = [e["url"] for e in lib2.eval("window.assTheme.sendWithPromise('ass.history.query', { query: '', maxCount: 50 })").get("entries", [])]
+                        assert any("acme-import.example" in u for u in a_imp_bm), a_imp_bm
+                        assert not any("personal-import.example" in u for u in a_imp_bm), f"Personal bookmark bled to Acme: {a_imp_bm}"
+                        assert any("acme-hist.example" in u for u in a_imp_hist), a_imp_hist
+                        assert not any("personal-hist.example" in u for u in a_imp_hist), f"Personal history bled to Acme: {a_imp_hist}"
+                    finally:
+                        lib2.close()
+
+                    # Open OS-level New Profile Window via ass.profiles.openNewWindow and verify 2nd chrome sidebar spawns.
+                    before_chromes = len([t for t in common.list_targets(port) if t.get("url") == "chrome://ass-chrome/"])
+                    cdp.eval("chrome.send('ass.chrome.openPage', [{ page: 'settings' }]); true;")
+                    set_t2 = common.wait_target(port, lambda t: "chrome://ass-settings/" in (t.get("url") or ""), timeout=10.0)
+                    st2 = common.SimpleCDP(set_t2["webSocketDebuggerUrl"])
+                    try:
+                        wait_ass_theme(st2, "settings2 assTheme")
+                        np_res = st2.eval("window.assTheme.sendWithPromise('ass.profiles.openNewWindow')")
+                        assert np_res and np_res.get("ok"), np_res
+                    finally:
+                        st2.close()
+                    deadline = time.time() + 12.0
+                    after_chromes = before_chromes
+                    while time.time() < deadline:
+                        after_chromes = len([t for t in common.list_targets(port) if t.get("url") == "chrome://ass-chrome/"])
+                        if after_chromes >= before_chromes + 1:
+                            break
+                        time.sleep(0.2)
+                    assert after_chromes >= before_chromes + 1, (
+                        f"New Profile Window did not spawn a 2nd browser window (before={before_chromes}, after={after_chromes})"
+                    )
+                finally:
+                    st.close()
+
+                # Verify extension pin prefs remained completely uncorrupted per profile.
+                prefs_disk = json.loads(open(os.path.join(tmp_root, "profile", "Default", "Preferences"), encoding="utf-8").read())
+                ext_map = json.loads(prefs_disk.get("ass", {}).get("profile", {}).get("extensions_json", "{}"))
+                assert ext_map.get("personal", {}).get("pinned") == ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], ext_map
+                assert ext_map.get("work", {}).get("pinned") == ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], ext_map
+            finally:
+                cdp.close()
+
+        # 8. 1-tab browser-process RAM gate (macOS phys_footprint <= 175 MB; RSS <= 220 MB).
+        with common.isolated_app(app_bin) as (proc_ram, port_ram, _tmp_ram, _env_ram):
+            common.wait_target(port_ram, lambda t: t.get("url") == "chrome://ass-chrome/")
+            time.sleep(1.5)
+            rss_kb = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(proc_ram.pid)], text=True).strip())
+            rss_mb = rss_kb / 1024.0
+            fp_out = subprocess.check_output(["footprint", "-p", str(proc_ram.pid)], text=True, stderr=subprocess.STDOUT)
+            import re as _re
+            m_fp = _re.search(r"Footprint:\s*([\d.]+)\s*(MB|KB|GB|B)", fp_out)
+            assert m_fp, f"Could not parse macOS footprint output: {fp_out}"
+            fp_mb = float(m_fp.group(1)) * {"GB": 1024.0, "MB": 1.0, "KB": 1.0 / 1024.0, "B": 1.0 / (1024.0 * 1024.0)}[m_fp.group(2)]
+            assert fp_mb <= 175.0, f"1-tab main process phys_footprint {fp_mb:.1f} MB exceeded 175 MB Wave 1 gate"
+            assert rss_mb <= 220.0, f"1-tab main process RSS {rss_mb:.1f} MB exceeded 220 MB ceiling"
+    finally:
+        srv.shutdown()
+    print("PASS [8/9] multi_profile_isolation (cookies/LS + history + bookmarks + passwords + ext pins + multi-Chrome import + New Profile Window + RAM)")
+
+
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [8/8] agent_e2e (7/7)")
+    print("PASS [9/9] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -1425,7 +1794,7 @@ def main() -> int:
     parser.add_argument("--app", default=None, help="Path to signed ass.app bundle")
     parser.add_argument(
         "--only",
-        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "agent_e2e"),
+        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "multi_profile_isolation", "agent_e2e"),
         default=None,
     )
     args = parser.parse_args()
@@ -1439,6 +1808,7 @@ def main() -> int:
         "zen_parity": lambda: run_zen_parity(app_bin),
         "session_restore": lambda: run_session_restore(app_bin),
         "core_tab_interactions": lambda: run_core_tab_interactions(app_bin),
+        "multi_profile_isolation": lambda: run_multi_profile_isolation(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -1447,7 +1817,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 8 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 9 INTERACTIVE SUITES PASSED.")
     return 0
 
 

@@ -442,6 +442,21 @@ void AssSessionSnapshotTracker::TabObserver::DidFinishNavigation(
       !navigation_handle->HasCommitted()) {
     return;
   }
+  if (!navigation_handle->IsErrorPage() && owner_->profile_ &&
+      !owner_->profile_->IsOffTheRecord()) {
+    if (PrefService* prefs = owner_->profile_->GetPrefs()) {
+      const GURL& url = navigation_handle->GetURL();
+      if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
+        const std::string fallback_space =
+            NormalizeSpaceId(prefs->GetString(kPrefActiveSpace));
+        const std::string tab_space =
+            GetOrAssignTabSpace(web_contents(), fallback_space);
+        const std::string profile_id =
+            NormalizeProfileId(ResolveSpaceProfileLabel(prefs, tab_space));
+        RecordProfileHistoryVisit(prefs, profile_id, url);
+      }
+    }
+  }
   owner_->CaptureAndFlush(/*sync_disk=*/false, /*commit_prefs=*/false);
 }
 

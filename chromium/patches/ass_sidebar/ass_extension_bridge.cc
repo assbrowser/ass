@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ass_sidebar/ass_sidebar_view.h"
+#include "chrome/browser/ass_webui/ass_spaces_store.h"
 #include "chrome/browser/ass_webui/ass_webui_common.h"
 #include "chrome/browser/ass_webui/ass_webui_controller.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
@@ -324,6 +325,17 @@ class AssExtensionMenuSession
     profile_ = nullptr;
     browser_ = nullptr;
     if (profile) {
+      if (!profile->IsOffTheRecord() && profile->GetPrefs()) {
+        if (auto* ext_prefs = extensions::ExtensionPrefs::Get(profile)) {
+          const auto pinned_now = ext_prefs->GetPinnedExtensions();
+          const bool is_pinned_now =
+              std::ranges::contains(pinned_now, extension_id_);
+          const std::string active_pid =
+              ass_webui::ResolveActiveSpaceProfileId(profile->GetPrefs());
+          ass_webui::SetProfileExtensionPinned(profile, active_pid,
+                                               extension_id_, is_pinned_now);
+        }
+      }
       ass_webui::NotifySpacesChanged(profile);
     }
     if (browser) {
@@ -430,7 +442,13 @@ void OpenExtensionContextMenuForBrowser(BrowserWindowInterface* browser,
     return;
   }
   bool is_pinned = false;
-  if (auto* prefs = extensions::ExtensionPrefs::Get(profile)) {
+  if (!profile->IsOffTheRecord() && profile->GetPrefs()) {
+    const std::string active_pid =
+        ass_webui::ResolveActiveSpaceProfileId(profile->GetPrefs());
+    const auto pinned =
+        ass_webui::GetProfilePinnedExtensionIds(profile, active_pid);
+    is_pinned = std::ranges::contains(pinned, extension_id);
+  } else if (auto* prefs = extensions::ExtensionPrefs::Get(profile)) {
     const auto pinned = prefs->GetPinnedExtensions();
     is_pinned = std::ranges::contains(pinned, extension_id);
   }

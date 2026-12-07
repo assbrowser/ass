@@ -159,6 +159,8 @@ void GatherSearchCandidatesFromBrowser(
     std::string_view active_space,
     std::vector<AssSearchCandidate> *out_candidates);
 
+class ProfileHistoryFilter;
+
 // Appends history QueryResults, runs `RankSearchCandidatesWithRust`, and builds
 // ranked `bookmarks`, `history`, `openTabs`, `results`, and optional `bang`.
 base::DictValue
@@ -166,7 +168,8 @@ BuildRankedQueryPayload(std::string_view query, std::string_view active_space,
                         std::vector<AssSearchCandidate> candidates,
                         const history::QueryResults *history_results,
                         size_t max_bookmarks, size_t max_history,
-                        size_t max_tabs);
+                        size_t max_tabs,
+                        const ProfileHistoryFilter *history_filter = nullptr);
 
 // Encodes the highest-resolution representation (2x / 32px+ when available)
 // from the tab's active favicon as a PNG data URI for crisp Retina display.

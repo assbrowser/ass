@@ -20,6 +20,11 @@ class PrefService;
 class Profile;
 class TabStripModel;
 
+namespace bookmarks {
+class BookmarkModel;
+class BookmarkNode;
+}  // namespace bookmarks
+
 namespace content {
 class StoragePartitionConfig;
 class WebContents;
@@ -62,6 +67,59 @@ void UpdateActiveSpaceThemeColors(
 
 // Per-Ass-Profile extension ownership, pin order, and enable/disable sync.
 std::string ResolveActiveSpaceProfileId(const PrefService* prefs);
+std::string ResolveActiveSpaceProfileLabel(const PrefService* prefs);
+
+// Per-Ass-Profile History, Bookmark, and Password scoping.
+inline constexpr char kBookmarkProfileMetaKey[] = "ass_profile";
+
+class ProfileHistoryFilter {
+ public:
+  ProfileHistoryFilter();
+  ProfileHistoryFilter(ProfileHistoryFilter&&);
+  ProfileHistoryFilter& operator=(ProfileHistoryFilter&&);
+  ~ProfileHistoryFilter();
+
+  static ProfileHistoryFilter Build(const PrefService* prefs,
+                                    std::string_view profile_id);
+  bool Allows(const GURL& url) const;
+
+ private:
+  std::string profile_id_;
+  std::set<std::string> own_urls_;
+  std::set<std::string> other_urls_;
+};
+
+void RecordProfileHistoryVisit(PrefService* prefs,
+                               std::string_view profile_id,
+                               const GURL& url);
+void RemoveHistoryUrlFromProfile(PrefService* prefs,
+                                 std::string_view profile_id,
+                                 const GURL& url,
+                                 bool* owned_elsewhere_out = nullptr);
+std::vector<GURL> ClearProfileHistoryIndex(PrefService* prefs,
+                                           std::string_view profile_id);
+
+std::string GetBookmarkNodeProfileId(const bookmarks::BookmarkNode* node);
+bool IsBookmarkVisibleInProfile(const bookmarks::BookmarkNode* node,
+                                std::string_view profile_id);
+void SetBookmarkNodeProfileId(bookmarks::BookmarkModel* bm,
+                              const bookmarks::BookmarkNode* node,
+                              std::string_view profile_id);
+const bookmarks::BookmarkNode* FindBookmarkNodeForUrlInProfile(
+    bookmarks::BookmarkModel* bm,
+    const GURL& url,
+    std::string_view profile_id);
+
+std::string GetPasswordProfileId(const PrefService* prefs,
+                                 std::string_view signon_realm,
+                                 std::string_view username);
+void SetPasswordProfileId(PrefService* prefs,
+                          std::string_view signon_realm,
+                          std::string_view username,
+                          std::string_view profile_id);
+void RemovePasswordProfileId(PrefService* prefs,
+                             std::string_view signon_realm,
+                             std::string_view username);
 void EnsureProfileExtensionsMigrated(Profile* profile);
 std::set<std::string> GetProfileExtensionIds(Profile* profile,
                                              std::string_view profile_id);

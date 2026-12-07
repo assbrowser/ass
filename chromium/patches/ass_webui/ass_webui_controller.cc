@@ -648,6 +648,8 @@ void AssWebUIController::RegisterProfilePrefs(
   registry->RegisterStringPref(kPrefSpacesJson, std::string());
   registry->RegisterStringPref(kPrefProfilesJson, std::string());
   registry->RegisterStringPref(kPrefProfileExtensionsJson, "{}");
+  registry->RegisterStringPref(kPrefProfileHistoryUrls, "{}");
+  registry->RegisterStringPref(kPrefProfilePasswordsJson, "{}");
   registry->RegisterListPref(kPrefPinnedItems);
   registry->RegisterDictionaryPref(kPrefSessionSnapshot);
   registry->RegisterListPref(kPrefSessionCrashTimestamps);

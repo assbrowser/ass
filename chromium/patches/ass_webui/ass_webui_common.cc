@@ -884,6 +884,10 @@ void GatherSearchCandidatesFromBrowser(
   }
 
   if (allow_bookmarks && profile) {
+    const std::string active_profile_id =
+        (!profile->IsOffTheRecord() && profile->GetPrefs())
+            ? ResolveActiveSpaceProfileId(profile->GetPrefs())
+            : "personal";
     if (bookmarks::BookmarkModel *bm =
             BookmarkModelFactory::GetForBrowserContext(profile);
         bm && bm->loaded()) {
@@ -899,6 +903,10 @@ void GatherSearchCandidatesFromBrowser(
         }
         if (node->is_url() && node->url().is_valid() &&
             node->url().SchemeIsHTTPOrHTTPS()) {
+          if (!profile->IsOffTheRecord() &&
+              !IsBookmarkVisibleInProfile(node, active_profile_id)) {
+            continue;
+          }
           AssSearchCandidate c;
           c.id = "bm:" + base::NumberToString(bm_idx++);
           c.kind = "bookmark";
@@ -926,13 +934,17 @@ BuildRankedQueryPayload(std::string_view query, std::string_view active_space,
                         std::vector<AssSearchCandidate> candidates,
                         const history::QueryResults *history_results,
                         size_t max_bookmarks, size_t max_history,
-                        size_t max_tabs) {
+                        size_t max_tabs,
+                        const ProfileHistoryFilter *history_filter) {
   const base::Time now = base::Time::Now();
   if (history_results) {
     size_t hist_idx = 0;
     for (const auto &row : *history_results) {
       if (!row.url().is_valid() || row.url().SchemeIs("chrome") ||
           row.url().SchemeIs(kAssScheme)) {
+        continue;
+      }
+      if (history_filter && !history_filter->Allows(row.url())) {
         continue;
       }
       AssSearchCandidate c;
@@ -1259,7 +1271,10 @@ base::ListValue ReadAgentAuditTail(const Profile *profile) {
 
 base::DictValue DetectInstalledBrowsers() {
   base::DictValue out;
-  const char *home_env = std::getenv("HOME");
+  const char *home_env = std::getenv("CFFIXED_USER_HOME");
+  if (!home_env || !*home_env) {
+    home_env = std::getenv("HOME");
+  }
   base::FilePath home = home_env ? base::FilePath(home_env) : base::FilePath();
   base::FilePath app_sup =
       home.AppendASCII("Library").AppendASCII("Application Support");

@@ -176,6 +176,9 @@ inline constexpr char kPrefSpacesJson[] = "ass.spaces.list";
 inline constexpr char kPrefProfilesJson[] = "ass.profiles.list";
 inline constexpr char kPrefProfileExtensionsJson[] =
     "ass.profile.extensions_json";
+inline constexpr char kPrefProfileHistoryUrls[] = "ass.profile.history_urls";
+inline constexpr char kPrefProfilePasswordsJson[] =
+    "ass.profile.passwords_json";
 inline constexpr char kPrefPinnedItems[] = "ass.tabs.pinned";
 inline constexpr char kPrefSessionSnapshot[] = "ass.session.snapshot";
 inline constexpr char kPrefSessionCrashTimestamps[] =
