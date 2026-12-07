@@ -127,6 +127,7 @@ const SPACE_ICON_ALIASES = { spark: 'sparkle' };
 
 const ICON = {
   close: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]],
+  minus: [['path', { d: 'M4 8h8' }]],
   plus: [['path', { d: 'M8 3.5v9M3.5 8h9' }]],
   pin: [['path', { d: 'M9.6 2.6 13.4 6.4M10.9 3.9 8.2 6.6 5.4 6.9 9.1 10.6l.3-2.8 2.7-2.7M7.2 8.8 3 13' }]],
   unpin: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]],
@@ -638,6 +639,45 @@ function finishExtReorder(commit) {
     send('ass.chrome.reorderPinnedExtensions', { ids });
   }
 
+  // On cross-Space drop: latch `pendingSpace` and discard stale pre-drop
+  // `pendingState` so the sidebar never flashes back to the source Space
+  // while waiting for C++'s `ass-chrome-state` + `ass-theme-changed`.
+  if (switchedSpaceId) {
+    pendingState = null;
+    clearTimeout(pendingSpace && pendingSpace.timer);
+    pendingSpace = {
+      id: switchedSpaceId,
+      timer: setTimeout(() => {
+        pendingSpace = null;
+        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
+          if (isRenderDeferred()) pendingState = lastPushed;
+          else render(lastPushed);
+        }
+      }, PENDING_SPACE_MS),
+    };
+    if (state.activeSpaceId !== switchedSpaceId) {
+      requestSpace(switchedSpaceId, true, null, true);
+    } else {
+      const targetSp = spaceById(switchedSpaceId);
+      if (targetSp) {
+        applyLiveColorBlend(targetSp, targetSp, 1, true);
+        clearTimeout(blendClearTimer);
+        blendClearTimer = setTimeout(() => {
+          blendClearTimer = 0;
+          if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
+            clearLiveColorBlend(true, true);
+          }
+        }, 600);
+      }
+    }
+  } else if (state.activeSpaceId !== d.spaceId) {
+    // User previewed another Space and cancelled/dropped without moving there:
+    // glide smoothly back to the source Space and restore its canonical theme.
+    requestSpace(d.spaceId, true, null, true);
+  } else if (isColorBlending) {
+    clearLiveColorBlend(true, true);
+  }
+
   const completeSettle = () => {
     if (r.settled) return;
     r.settled = true;
@@ -1069,12 +1109,12 @@ function createPinTile() {
   const ico = el('span', 'tab-ico');
   const unpin = el('span', 'pin-unpin');
   unpin.setAttribute('role', 'button');
-  unpin.setAttribute('aria-label', 'Unpin tab');
-  unpin.title = 'Unpin';
-  unpin.append(svg(ICON.unpin));
+  unpin.setAttribute('aria-label', 'Close pinned tab');
+  unpin.title = 'Close tab (keep pinned)';
+  unpin.append(svg(ICON.minus));
   unpin.addEventListener('click', (e) => {
     e.stopPropagation();
-    unpinPinOrTab(tile._d);
+    unloadPinOrTab(tile._d);
   });
   tile.append(ico, unpin);
   tile.addEventListener('click', () => {
@@ -1091,12 +1131,15 @@ function createPinTile() {
 }
 
 function updatePinTile(tile, tab) {
+  const dormant = Boolean(tab.dormant || tab.index < 0);
   tile.classList.toggle('active', Boolean(tab.active));
-  tile.classList.toggle('is-dormant', Boolean(tab.dormant));
+  tile.classList.toggle('is-dormant', dormant);
   tile.setAttribute('aria-selected', String(Boolean(tab.active)));
   tile.setAttribute('aria-label', tab.title || 'Pinned tab');
   tile.title = tab.title || '';
   syncPinIcon(tile.firstElementChild, tab);
+  const closeBtn = $('.pin-unpin', tile);
+  if (closeBtn) closeBtn.hidden = dormant;
 }
 
 function syncPinIcon(holder, tab) {
@@ -1533,17 +1576,106 @@ function wireTabActivation(node) {
   });
 }
 
-// ---- Pointer-capture FLIP drag to reorder (tabs, split-pairs, pins) ------
+// ---- Pointer-capture Zen-grade drag (tabs, split-pairs, pins, Spaces) ----
 let drag = null;
 let dragCandidate = null;
 let clearDraggingTimer = 0;
 let suppressTabClickUntil = 0;
 const DRAG_THRESHOLD_PX = 5;
-const SPACE_DWELL_MS = 280;
+const SPACE_DWELL_MS = 240;
 const EDGE_DWELL_MS = 320;
-const EDGE_ZONE_PX = 16;
-const SPLIT_BAND = [0.24, 0.76];
+const EDGE_ZONE_PX = 28;
 const dragSwitch = { timer: 0, key: '' };
+const edgeHints = { left: null, right: null };
+
+function setDragEdgeHint(dir) {
+  if (!edgeHints.left) {
+    edgeHints.left = el('div', 'drag-edge-hint is-left');
+    edgeHints.left.setAttribute('aria-hidden', 'true');
+    edgeHints.right = el('div', 'drag-edge-hint is-right');
+    edgeHints.right.setAttribute('aria-hidden', 'true');
+    body.append(edgeHints.left, edgeHints.right);
+  }
+  edgeHints.left.classList.toggle('is-visible', dir === -1);
+  edgeHints.right.classList.toggle('is-visible', dir === 1);
+}
+
+function ensureTabDropIndicator(d, listEl) {
+  if (!d || !listEl) return null;
+  if (!d.dropLine) {
+    d.dropLine = el('div', 'tab-drop-indicator');
+    d.dropLine.setAttribute('aria-hidden', 'true');
+  }
+  if (d.dropLine.parentElement !== listEl) {
+    listEl.append(d.dropLine);
+  }
+  return d.dropLine;
+}
+
+function showTabDropIndicator(d, listEl, lineY) {
+  const line = ensureTabDropIndicator(d, listEl);
+  if (!line) return;
+  line.style.transform = `translate3d(0px, ${Math.round(lineY)}px, 0)`;
+  line.classList.add('is-visible');
+}
+
+function hideTabDropIndicator(d) {
+  if (d && d.dropLine) {
+    d.dropLine.classList.remove('is-visible');
+  }
+}
+
+function removeTabDropIndicator(d) {
+  if (d && d.dropLine) {
+    d.dropLine.remove();
+    d.dropLine = null;
+  }
+}
+
+function computeTabDropSlot(listEl, clientY, skipNode, liveTabs, fromIdx, isSameSpace) {
+  const rows = $$('.tab-row, .split-pair', listEl).filter((n) => n !== skipNode);
+  const lr = listEl.getBoundingClientRect();
+  if (!rows.length) {
+    const firstUnpinned = liveTabs.findIndex((t) => !t.pinned);
+    return {
+      domIdx: 0,
+      lineY: 0,
+      modelToIndex: firstUnpinned >= 0 ? firstUnpinned : liveTabs.length,
+      isNoOp: isSameSpace,
+    };
+  }
+  let domIdx = rows.length;
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i].getBoundingClientRect();
+    if (clientY < r.top + r.height * 0.5) {
+      domIdx = i;
+      break;
+    }
+  }
+  let lineY = 0;
+  if (domIdx === 0) {
+    lineY = Math.max(-1, rows[0].getBoundingClientRect().top - lr.top - 1);
+  } else if (domIdx >= rows.length) {
+    lineY = rows[rows.length - 1].getBoundingClientRect().bottom - lr.top;
+  } else {
+    const prevBot = rows[domIdx - 1].getBoundingClientRect().bottom;
+    const nextTop = rows[domIdx].getBoundingClientRect().top;
+    lineY = ((prevBot + nextTop) * 0.5) - lr.top - 1;
+  }
+
+  let modelToIndex = -1;
+  if (domIdx < rows.length) {
+    const next = rows[domIdx];
+    const nextIdx = next._last ? Math.min(next._d.index, next._last.index) : next._d.index;
+    modelToIndex = (isSameSpace && nextIdx > fromIdx) ? nextIdx - 1 : nextIdx;
+  } else {
+    const tail = rows[rows.length - 1];
+    const lastIdx = tail._last ? Math.max(tail._d.index, tail._last.index) : tail._d.index;
+    modelToIndex = (isSameSpace && lastIdx > fromIdx) ? lastIdx : lastIdx + 1;
+  }
+  const isNoOp = isSameSpace && (modelToIndex < 0 || modelToIndex === fromIdx);
+  return { domIdx, lineY, modelToIndex, isNoOp };
+}
 
 function ensureDragGhost(d) {
   if (d.ghost) return d.ghost;
@@ -1569,9 +1701,22 @@ function positionDragGhost(d, target) {
   ghost.classList.toggle('is-unpin-preview', Boolean(isUnpinPreview));
   const gw = isPinPreview ? 60 : (isUnpinPreview ? Math.max(164, d.listWidth || 184) : Math.max(54, Math.min(240, d.itemWidth)));
   const gh = isPinPreview ? 44 : (isUnpinPreview ? 32 : Math.max(32, d.itemHeight));
-  const gx = d.lastClientX - gw * 0.5;
-  const gy = d.lastClientY - gh * 0.5;
-  ghost.style.transform = `translate3d(${gx.toFixed(1)}px, ${gy.toFixed(1)}px, 0) scale(1.03)`;
+  const rawGx = (isPinPreview || d.pinned)
+    ? d.lastClientX - gw * 0.5
+    : d.lastClientX - (d.grabRatioX * gw);
+  const rawGy = (isPinPreview || d.pinned)
+    ? d.lastClientY - gh * 0.5
+    : d.lastClientY - Math.min(gh - 4, Math.max(4, d.grabOffsetY));
+  const viewW = Math.max(gw + 8, window.innerWidth || 256);
+  const minX = 4;
+  const maxX = Math.max(minX, viewW - gw - 4);
+  let gx = rawGx;
+  if (rawGx < minX) gx = minX + (rawGx - minX) * 0.16;
+  else if (rawGx > maxX) gx = maxX + (rawGx - maxX) * 0.16;
+  const gy = Math.max(4, Math.min(Math.max(4, (window.innerHeight || 700) - gh - 4), rawGy));
+  d.lastGhostX = gx;
+  d.lastGhostY = gy;
+  ghost.style.transform = `translate3d(${gx.toFixed(1)}px, ${gy.toFixed(1)}px, 0) scale(1.02)`;
   ghost.hidden = false;
   d.item.classList.add('is-drag-detached');
   d.item.style.removeProperty('transform');
@@ -1582,10 +1727,17 @@ function hideDragGhost(d) {
   if (d && d.item) d.item.classList.remove('is-drag-detached');
 }
 
-function removeDragGhost(d) {
+function removeDragGhost(d, animateSettle = false) {
   if (d && d.ghost) {
-    d.ghost.remove();
+    const ghost = d.ghost;
     d.ghost = null;
+    if (animateSettle && !reducedMotion.matches && !document.hidden) {
+      ghost.classList.add('is-settling-ghost');
+      ghost.style.transform = `translate3d(${(d.lastGhostX || 0).toFixed(1)}px, ${(d.lastGhostY || 0).toFixed(1)}px, 0) scale(0.98)`;
+      setTimeout(() => ghost.remove(), 180);
+    } else {
+      ghost.remove();
+    }
   }
   if (d && d.item) d.item.classList.remove('is-drag-detached');
 }
@@ -1680,13 +1832,32 @@ function stripShape(s) {
   return s.tabs.map((t) => `${t.pinned ? 1 : 0}:${t.index}:${t.pinId || ''}:${t.spaceId}`).join(',');
 }
 
-function dragIsLive(d = drag) {
-  if (!d) return false;
+function resolveLiveDragTab(d = drag) {
+  if (!d) return null;
   const live = pendingState || state;
-  const t = d.pinId
-    ? live.tabs.find((x) => x.pinId === d.pinId)
-    : live.tabs.find((x) => x.index === d.from);
-  return Boolean(t) && Boolean(t.pinned) === d.pinned && t.spaceId === d.spaceId;
+  if (!live || !Array.isArray(live.tabs)) return null;
+  if (d.pinId) {
+    const byPin = live.tabs.find((x) => x.pinId === d.pinId);
+    if (byPin && Boolean(byPin.pinned) === d.pinned && byPin.spaceId === d.spaceId) return byPin;
+    return null;
+  }
+  const exact = live.tabs.find(
+    (x) => x.index === d.from && Boolean(x.pinned) === d.pinned && x.spaceId === d.spaceId
+      && (!d.url || x.url === d.url),
+  );
+  if (exact) return exact;
+  if (d.url) {
+    const shifted = live.tabs.find(
+      (x) => Boolean(x.pinned) === d.pinned && x.spaceId === d.spaceId && x.url === d.url,
+    );
+    if (shifted) return shifted;
+  }
+  const byIdx = live.tabs.find((x) => x.index === d.from);
+  return byIdx && Boolean(byIdx.pinned) === d.pinned && byIdx.spaceId === d.spaceId ? byIdx : null;
+}
+
+function dragIsLive(d = drag) {
+  return Boolean(resolveLiveDragTab(d));
 }
 
 function armDragSwitch(key, ms, fn) {
@@ -1812,12 +1983,15 @@ function resolveExternalDropTarget(d) {
     }
   }
 
-  // Dragging an unpinned tab UP onto the active Space's pinned-grid (live FLIP placeholder!) or empty pin-drop overlay.
-  if (body.dataset.mode === 'sidebar' && !d.pinned && curPane) {
+  // Dragging an unpinned tab UP onto the current visible Space's pinned-grid
+  // (live FLIP placeholder!) or empty pin-drop overlay. Works in BOTH the
+  // source Space AND any target Space you switched into while dragging!
+  let showEmptyPinDrop = false;
+  if (body.dataset.mode === 'sidebar' && !d.pinned && curPane && curPane._d) {
     const activePins = $('.pinned-grid', curPane);
     const activePinDrop = $('.pin-drop', curPane);
     const activeRule = $('.space-rule', curPane);
-    const paneRect = curPane.getBoundingClientRect();
+    const paneRect = (carousel || curPane).getBoundingClientRect();
     const ruleTop = activeRule ? activeRule.getBoundingClientRect().top : paneRect.top + 48;
 
     if (activePins && !activePins.hidden) {
@@ -1825,42 +1999,62 @@ function resolveExternalDropTarget(d) {
       if (
         r.width > 0 &&
         x >= paneRect.left - 6 && x <= paneRect.right + 6 &&
-        y >= Math.min(r.top, paneRect.top) - 8 && y <= Math.max(r.bottom, ruleTop) + 10
+        y >= Math.min(r.top, paneRect.top) - 8 && y <= Math.max(r.bottom, ruleTop) + 8
       ) {
         const toIndex = computePinInsertIndex(activePins, x, y);
         syncPinPlaceholder(d, activePins, toIndex);
-        target = { kind: 'pin', node: activePins, toIndex };
+        target = { kind: 'pin', node: activePins, space: curPane._d, toIndex };
       } else {
         clearPinPlaceholder(d, true);
       }
-    } else if (activePinDrop) {
+    } else if (activePinDrop && curPane._d.id === d.spaceId) {
       clearPinPlaceholder(d, false);
       const dr = activePinDrop.getBoundingClientRect();
       const topEdge = Math.min(paneRect.top, dr.top > 0 ? dr.top : paneRect.top) - 6;
-      const botEdge = Math.max(ruleTop, dr.bottom > 0 ? dr.bottom : ruleTop) + 12;
-      if (x >= paneRect.left - 6 && x <= paneRect.right + 6 && y >= topEdge && y <= botEdge) {
-        target = { kind: 'pin', node: activePinDrop, toIndex: 0 };
+      const botEdge = Math.max(ruleTop, dr.bottom > 0 ? dr.bottom : ruleTop) + 10;
+      const inX = x >= paneRect.left - 6 && x <= paneRect.right + 6;
+      showEmptyPinDrop = inX && y >= topEdge - 24 && y <= botEdge + 18;
+      if (inX && y >= topEdge && y <= botEdge) {
+        target = { kind: 'pin', node: activePinDrop, space: curPane._d, toIndex: 0 };
       }
+    } else {
+      clearPinPlaceholder(d, true);
     }
   } else if (d.pinPlaceholder) {
     clearPinPlaceholder(d, true);
   }
+  if (showEmptyPinDrop) body.dataset.pinIntent = 'true';
+  else delete body.dataset.pinIntent;
 
   // Hovering a Space button in the bottom strip (or top-bar dots) to move/switch.
   if (!target && !state.isPrivate) {
-    const spaceBtns = body.dataset.mode === 'sidebar'
+    const isSidebar = body.dataset.mode === 'sidebar';
+    const stripRect = isSidebar && spaceStrip ? spaceStrip.getBoundingClientRect() : null;
+    const spaceBtns = isSidebar
       ? $$('.space-strip-btn', spaceStrip)
       : body.dataset.mode === 'top'
         ? $$('.space-dot-btn', spaceDots)
         : [];
-    for (const b of spaceBtns) {
-      const r = b.getBoundingClientRect();
-      if (r.width > 0 && x >= r.left - 1.5 && x <= r.right + 1.5 && y >= r.top - 4 && y <= r.bottom + 4) {
-        if (b._d && (d.pinned || b._d.id !== d.spaceId)) {
-          target = { kind: 'space-btn', node: b, space: b._d };
-          armDragSwitch(`space:${b._d.id}`, SPACE_DWELL_MS, () => requestSpace(b._d.id, true));
+    const inStrip = !stripRect || (
+      stripRect.width > 0 &&
+      x >= stripRect.left - 2 && x <= stripRect.right + 2 &&
+      y >= stripRect.top - 6 && y <= stripRect.bottom + 6
+    );
+    if (inStrip) {
+      for (const b of spaceBtns) {
+        const r = b.getBoundingClientRect();
+        const hitLeft = stripRect ? Math.max(stripRect.left, r.left - 1.5) : r.left - 1.5;
+        const hitRight = stripRect ? Math.min(stripRect.right, r.right + 1.5) : r.right + 1.5;
+        if (r.width > 0 && hitRight > hitLeft && x >= hitLeft && x <= hitRight && y >= r.top - 4 && y <= r.bottom + 4) {
+          if (b._d && (d.pinned || b._d.id !== d.spaceId)) {
+            target = { kind: 'space-btn', node: b, space: b._d };
+            armDragSwitch(`space:${b._d.id}`, SPACE_DWELL_MS, () => {
+              requestSpace(b._d.id, true, null, true);
+              if (drag && drag.active) updatePointerDrag(drag);
+            });
+          }
+          break;
         }
-        break;
       }
     }
   }
@@ -1869,10 +2063,11 @@ function resolveExternalDropTarget(d) {
   }
 
   // Dragging a pinned tile DOWN into the current Space's tab area unpins it cleanly;
-  // dragging onto a different Space pane moves it there.
+  // dragging onto a different Space pane moves it there (with exact insertion slot).
+  // Use the fixed carousel viewport rect so dropping mid-Space-slide never misses.
   if (!target && body.dataset.mode === 'sidebar' && curPane && curPane._d) {
-    const r = curPane.getBoundingClientRect();
-    if (r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+    const r = (carousel || curPane).getBoundingClientRect();
+    if (r.width > 0 && x >= r.left - 16 && x <= r.right + 16 && y >= r.top && y <= r.bottom) {
       if (d.pinned && curPane._d.id === d.spaceId) {
         const activeRule = $('.space-rule', curPane);
         const unpinTop = activeRule ? activeRule.getBoundingClientRect().top - 4 : (d.list ? d.list.getBoundingClientRect().bottom + 4 : r.top + 60);
@@ -1881,7 +2076,12 @@ function resolveExternalDropTarget(d) {
           target = { kind: 'unpin-zone', node: tabList, space: curPane._d };
         }
       } else if (curPane._d.id !== d.spaceId) {
-        target = { kind: 'pane', node: curPane, space: curPane._d };
+        const tabList = $('.tab-list', curPane);
+        const live = pendingState || state;
+        const slot = tabList
+          ? computeTabDropSlot(tabList, y, null, live.tabs, d.from, false)
+          : null;
+        target = { kind: 'pane', node: curPane, space: curPane._d, tabList, slot };
       }
     }
   }
@@ -1889,17 +2089,28 @@ function resolveExternalDropTarget(d) {
   if (body.dataset.mode === 'sidebar' && !state.isPrivate) {
     const cr = carousel.getBoundingClientRect();
     const inY = cr.width > 0 && y >= cr.top && y <= cr.bottom;
-    const dir = inY ? (x < cr.left + EDGE_ZONE_PX ? -1 : x > cr.right - EDGE_ZONE_PX ? 1 : 0) : 0;
-    if (!dir) {
-      d.edgeReady = true;
+    const rawDir = inY ? (x < cr.left + EDGE_ZONE_PX ? -1 : x > cr.right - EDGE_ZONE_PX ? 1 : 0) : 0;
+    const list = paneSpaces(state);
+    const curIdx = list.findIndex((s) => s.id === state.activeSpaceId);
+    const hasNeighbor = rawDir !== 0 && Boolean(list[curIdx + rawDir]);
+    const canEdgeSwitch = !target || target.kind === 'pane';
+    if (!rawDir || !canEdgeSwitch || !hasNeighbor) {
+      if (!rawDir) d.edgeReady = true;
+      setDragEdgeHint(0);
       if (dragSwitch.key.startsWith('edge:')) cancelDragSwitch();
-    } else if (d.edgeReady && !target) {
-      armDragSwitch(`edge:${dir}`, EDGE_DWELL_MS, () => {
-        const list = paneSpaces(state);
-        const next = list[list.findIndex((s) => s.id === state.activeSpaceId) + dir];
-        if (next) requestSpace(next.id, true);
+    } else if (d.edgeReady) {
+      setDragEdgeHint(rawDir);
+      armDragSwitch(`edge:${rawDir}`, EDGE_DWELL_MS, () => {
+        const curList = paneSpaces(state);
+        const next = curList[curList.findIndex((s) => s.id === state.activeSpaceId) + rawDir];
+        if (next) {
+          requestSpace(next.id, true, null, true);
+          if (drag && drag.active) updatePointerDrag(drag);
+        }
       });
     }
+  } else {
+    setDragEdgeHint(0);
   }
 
   if (d.dropTarget && d.dropTarget.node !== (target && target.node)) {
@@ -1918,14 +2129,49 @@ function updatePointerDrag(d) {
   const y = d.lastClientY;
   const target = resolveExternalDropTarget(d);
 
+  // Unified Zen-style 1:1 floating ghost for sidebar normal tabs & split halves:
+  // follows X+Y immediately with zero wall/teleport, morphs seamlessly into a
+  // square pin tile over pinned-grid, and drives the crisp drop-line indicator
+  // both in the current Space AND in any target Space you switch into!
+  if (body.dataset.mode === 'sidebar' && (d.kind === 'tab' || d.kind === 'split-half')) {
+    d.reorderSlot = null;
+    if (!target && d.kind === 'tab' && state.activeSpaceId === d.spaceId) {
+      const live = pendingState || state;
+      // Optional Shift+hover split with an adjacent tab row; normal drag always reorders cleanly.
+      let hoverRow = null;
+      if (d.shiftKey) {
+        for (const node of $$('.tab-row', d.list)) {
+          if (node === d.item) continue;
+          const nr = node.getBoundingClientRect();
+          if (y >= nr.top && y <= nr.bottom && canSplitRows(d.item, node)) {
+            hoverRow = node;
+            break;
+          }
+        }
+      }
+      setDragSplitTarget(d, hoverRow);
+      if (!hoverRow) {
+        const slot = computeTabDropSlot(d.list, y, d.item, live.tabs, d.from, true);
+        d.reorderSlot = slot;
+        showTabDropIndicator(d, d.list, slot.lineY);
+      } else {
+        hideTabDropIndicator(d);
+      }
+    } else {
+      setDragSplitTarget(d, null);
+      if (target && target.kind === 'pane' && target.tabList && target.slot) {
+        showTabDropIndicator(d, target.tabList, target.slot.lineY);
+      } else {
+        hideTabDropIndicator(d);
+      }
+    }
+    positionDragGhost(d, target);
+    return;
+  }
+
   let inOwnList = false;
   if (!target && d.reorder) {
-    if (d.kind === 'tab') {
-      const sr = d.scrollEl.getBoundingClientRect();
-      inOwnList = state.activeSpaceId === d.spaceId
-        && x >= sr.left - 16 && x <= sr.right + 16
-        && y >= sr.top - 6 && y <= sr.bottom + 8;
-    } else if (d.kind === 'top-tab') {
+    if (d.kind === 'top-tab') {
       const sr = d.list.getBoundingClientRect();
       inOwnList = x >= sr.left - 16 && x <= sr.right + 16
         && y >= sr.top - 12 && y <= sr.bottom + 12;
@@ -1946,7 +2192,12 @@ function updatePointerDrag(d) {
     } else if (d.pinned) {
       setPinnedItemCollapsed(d, false);
     }
-    if (body.dataset.mode === 'sidebar' && (d.kind === 'tab' || d.kind === 'pinned' || d.kind === 'split-half')) {
+    if (body.dataset.mode === 'sidebar' && d.kind === 'pinned') {
+      if (target && target.kind === 'pane' && target.tabList && target.slot) {
+        showTabDropIndicator(d, target.tabList, target.slot.lineY);
+      } else {
+        hideTabDropIndicator(d);
+      }
       positionDragGhost(d, target);
       return;
     }
@@ -1966,61 +2217,9 @@ function updatePointerDrag(d) {
   }
 
   hideDragGhost(d);
+  hideTabDropIndicator(d);
 
-  if (d.axis === 'y') {
-    const sr = d.scrollEl.getBoundingClientRect();
-    const scrollDeltaY = d.scrollEl.scrollTop - d.startScrollTop;
-    const rawDy = (y - d.startY) + scrollDeltaY;
-    const visTop = Math.max(0, d.scrollEl.scrollTop - d.listTopInScroll);
-    const visBottom = Math.max(
-      visTop,
-      Math.min(d.listHeight - d.itemHeight, d.scrollEl.scrollTop + d.scrollEl.clientHeight - d.listTopInScroll - d.itemHeight),
-    );
-    const visualTop = Math.max(visTop, Math.min(visBottom, d.origTop + rawDy));
-    const pointerListY = y - sr.top + d.scrollEl.scrollTop - d.listTopInScroll;
-
-    const curNodes = $$(d.itemSel, d.list);
-    let hoverRow = null;
-    for (let k = 0; k < d.slotBoxes.length; k += 1) {
-      const sb = d.slotBoxes[k];
-      const node = curNodes[k];
-      if (node && node !== d.item && pointerListY >= sb.top && pointerListY <= sb.top + sb.height) {
-        if (canSplitRows(d.item, node)) {
-          const ratio = (pointerListY - sb.top) / Math.max(1, sb.height);
-          if (d.shiftKey || (ratio >= SPLIT_BAND[0] && ratio <= SPLIT_BAND[1])) {
-            hoverRow = node;
-          }
-        }
-        break;
-      }
-    }
-    setDragSplitTarget(d, hoverRow);
-
-    if (!hoverRow) {
-      let targetIdx = d.curIdx;
-      for (let k = 0; k < d.curIdx; k += 1) {
-        const sb = d.slotBoxes[k];
-        const splittable = canSplitRows(d.item, curNodes[k]);
-        const passY = sb.top + sb.height * (splittable ? SPLIT_BAND[0] : 0.5);
-        if (pointerListY < passY) {
-          targetIdx = k;
-          break;
-        }
-      }
-      if (targetIdx === d.curIdx) {
-        for (let k = d.curIdx + 1; k < d.slotBoxes.length; k += 1) {
-          const sb = d.slotBoxes[k];
-          const splittable = canSplitRows(d.item, curNodes[k]);
-          const passY = sb.top + sb.height * (splittable ? SPLIT_BAND[1] : 0.5);
-          if (pointerListY > passY) targetIdx = k;
-        }
-      }
-      if (targetIdx !== d.curIdx) flipMoveDragItem(d, targetIdx);
-    }
-
-    const localDy = visualTop - d.item.offsetTop;
-    d.item.style.transform = `translate3d(0px, ${localDy.toFixed(2)}px, 0) scale(${d.dragScale})`;
-  } else if (d.axis === 'x') {
+  if (d.axis === 'x') {
     const scrollDeltaX = d.list.scrollLeft - d.startScrollLeft;
     const rawDx = (x - d.startX) + scrollDeltaX;
     const visLeft = Math.max(0, d.list.scrollLeft);
@@ -2075,19 +2274,37 @@ function updatePointerDrag(d) {
 }
 
 function syncDragAutoScroll(d) {
-  if (!d || !d.active || !d.scrollEl || !d.reorder) return;
+  if (!d || !d.active) return;
   let speed = 0;
-  if (!d.dropTarget && !d.splitTarget) {
-    const x = d.lastClientX;
-    const y = d.lastClientY;
+  let scrollTarget = null;
+  const x = d.lastClientX;
+  const y = d.lastClientY;
+
+  if (body.dataset.mode === 'sidebar' && !state.isPrivate && spaceStrip) {
+    const sr = spaceStrip.getBoundingClientRect();
+    const maxStrip = Math.max(0, spaceStrip.scrollWidth - spaceStrip.clientWidth);
+    if (maxStrip > 1 && y >= sr.top - 10 && y <= sr.bottom + 10) {
+      if (x >= sr.left - 8 && x < sr.left + 26 && spaceStrip.scrollLeft > 0) {
+        speed = -Math.ceil(Math.min(1, (sr.left + 26 - x) / 34) * 5);
+        scrollTarget = 'space-strip';
+      } else if (x > sr.right - 26 && x <= sr.right + 8 && spaceStrip.scrollLeft < maxStrip) {
+        speed = Math.ceil(Math.min(1, (x - (sr.right - 26)) / 34) * 5);
+        scrollTarget = 'space-strip';
+      }
+    }
+  }
+
+  if (!scrollTarget && d.scrollEl && d.reorder && !d.dropTarget && !d.splitTarget) {
     if (d.axis === 'y' && state.activeSpaceId === d.spaceId) {
       const sr = d.scrollEl.getBoundingClientRect();
       const maxScroll = Math.max(0, d.scrollEl.scrollHeight - d.scrollEl.clientHeight);
       if (maxScroll > 1 && x >= sr.left - 16 && x <= sr.right + 16) {
         if (y >= sr.top - 8 && y < sr.top + 28 && d.scrollEl.scrollTop > 0) {
           speed = -Math.ceil(Math.min(1, (sr.top + 28 - y) / 36) * 6);
+          scrollTarget = 'y';
         } else if (y > sr.bottom - 28 && y <= sr.bottom + 8 && d.scrollEl.scrollTop < maxScroll) {
           speed = Math.ceil(Math.min(1, (y - (sr.bottom - 28)) / 36) * 6);
+          scrollTarget = 'y';
         }
       }
     } else if (d.axis === 'x') {
@@ -2096,20 +2313,32 @@ function syncDragAutoScroll(d) {
       if (maxScroll > 1 && y >= sr.top - 12 && y <= sr.bottom + 12) {
         if (x >= sr.left - 16 && x < sr.left + 28 && d.scrollEl.scrollLeft > 0) {
           speed = -Math.ceil(Math.min(1, (sr.left + 28 - x) / 44) * 6);
+          scrollTarget = 'x';
         } else if (x > sr.right - 28 && x <= sr.right + 16 && d.scrollEl.scrollLeft < maxScroll) {
           speed = Math.ceil(Math.min(1, (x - (sr.right - 28)) / 44) * 6);
+          scrollTarget = 'x';
         }
       }
     }
   }
   d.scrollSpeed = speed;
+  d.scrollTarget = scrollTarget;
   if (speed !== 0 && !d.scrollRaf) {
     const tick = () => {
-      if (!d.active || d.scrollSpeed === 0) {
+      if (!d.active || d.scrollSpeed === 0 || !d.scrollTarget) {
         d.scrollRaf = 0;
         return;
       }
-      if (d.axis === 'y') {
+      if (d.scrollTarget === 'space-strip' && spaceStrip) {
+        const maxStrip = Math.max(0, spaceStrip.scrollWidth - spaceStrip.clientWidth);
+        const next = Math.max(0, Math.min(maxStrip, spaceStrip.scrollLeft + d.scrollSpeed));
+        if (next === spaceStrip.scrollLeft) {
+          d.scrollRaf = 0;
+          d.scrollSpeed = 0;
+          return;
+        }
+        spaceStrip.scrollLeft = next;
+      } else if (d.scrollTarget === 'y') {
         const maxScroll = Math.max(0, d.scrollEl.scrollHeight - d.scrollEl.clientHeight);
         const next = Math.max(0, Math.min(maxScroll, d.scrollEl.scrollTop + d.scrollSpeed));
         if (next === d.scrollEl.scrollTop) {
@@ -2119,7 +2348,7 @@ function syncDragAutoScroll(d) {
         }
         d.scrollEl.scrollTop = next;
         updateTabsScrollOverflow(d.scrollEl);
-      } else if (d.axis === 'x') {
+      } else if (d.scrollTarget === 'x') {
         const maxScroll = Math.max(0, d.scrollEl.scrollWidth - d.scrollEl.clientWidth);
         const next = Math.max(0, Math.min(maxScroll, d.scrollEl.scrollLeft + d.scrollSpeed));
         if (next === d.scrollEl.scrollLeft) {
@@ -2148,7 +2377,9 @@ function activatePointerDrag(c, e) {
   clearDraggingTimer = 0;
   closeMenu(false);
   resetWheelSwipePreview();
-  const captureEl = c.list || item;
+  // Capture on documentElement so sliding Space panes off-screen never
+  // detaches or fires lostpointercapture mid-drag across Spaces!
+  const captureEl = document.documentElement;
   try {
     captureEl.setPointerCapture(c.pointerId);
   } catch {}
@@ -2180,8 +2411,14 @@ function activatePointerDrag(c, e) {
   const grabOffsetX = c.startX - (listRect.left + item.offsetLeft);
   const grabOffsetY = c.startY - (listRect.top + item.offsetTop);
 
+  const crInit = body.dataset.mode === 'sidebar' && carousel ? carousel.getBoundingClientRect() : null;
+  const startedAtEdge = Boolean(
+    crInit && crInit.width > 0 &&
+    (c.startX < crInit.left + EDGE_ZONE_PX || c.startX > crInit.right - EDGE_ZONE_PX),
+  );
   drag = {
     from: item._d.index,
+    url: item._d.url || '',
     pinId: item._d.pinId || '',
     pinned: Boolean(item._d.pinned),
     dormant: Boolean(item._d.dormant),
@@ -2222,15 +2459,18 @@ function activatePointerDrag(c, e) {
     settleTimer: 0,
     scrollRaf: 0,
     scrollSpeed: 0,
+    scrollTarget: null,
     completeSettle: null,
     splitTarget: null,
     dropTarget: null,
-    edgeReady: false,
+    edgeReady: !startedAtEdge,
   };
 
   if (drag.from >= 0) send('ass.chrome.setDraggingTab', { index: drag.from });
   if (drag.reorder) drag.list.classList.add('is-reordering');
   drag.item.classList.add('is-dragging-item');
+  const srcPane = drag.item.closest && drag.item.closest('.space-pane');
+  if (srcPane) srcPane.classList.add('is-drag-source');
   body.dataset.drag = drag.pinned ? 'pinned' : 'tab';
   updatePointerDrag(drag);
   syncDragAutoScroll(drag);
@@ -2261,53 +2501,81 @@ function finishPointerDrag(commit) {
   }, 250);
 
   const live = pendingState || state;
+  if (commit) resolveExternalDropTarget(d);
   const target = commit ? d.dropTarget : null;
   const splitWith = commit && !target ? d.splitTarget : null;
+  const reorderSlot = commit && !target && !splitWith ? d.reorderSlot : null;
   const okShape = stripShape(live) === d.shape;
-  const isLive = dragIsLive(d);
+  const liveTab = resolveLiveDragTab(d);
+  const liveIdx = liveTab ? liveTab.index : d.from;
+  const isLive = Boolean(liveTab);
 
-  for (const n of $$('.is-drop-target, .is-unpin-target, .is-split-target')) {
-    n.classList.remove('is-drop-target', 'is-unpin-target', 'is-split-target');
+  setDragEdgeHint(0);
+  removeTabDropIndicator(d);
+  for (const n of $$('.is-drop-target, .is-unpin-target, .is-split-target, .is-drag-source')) {
+    n.classList.remove('is-drop-target', 'is-unpin-target', 'is-split-target', 'is-drag-source');
   }
   clearPinPlaceholder(d, false);
   setPinnedItemCollapsed(d, false);
-  removeDragGhost(d);
+  removeDragGhost(d, true);
   delete body.dataset.drag;
+  delete body.dataset.pinIntent;
 
   if ((!commit || target || splitWith) && d.reorder && d.curIdx !== d.origIdx) {
     flipMoveDragItem(d, d.origIdx);
   }
 
   let didExternalOrSplit = false;
+  let switchedSpaceId = '';
   if (commit && target && isLive) {
     didExternalOrSplit = true;
     if (target.kind === 'pin') {
-      const payload = { index: d.from, pinned: true };
-      if (Number.isInteger(target.toIndex) && target.toIndex >= 0) payload.toIndex = target.toIndex;
-      send('ass.chrome.setTabPinned', payload);
-      toast('Tab pinned');
+      const targetSpId = target.space ? target.space.id : d.spaceId;
+      if (targetSpId !== d.spaceId) {
+        switchedSpaceId = targetSpId;
+        const payload = { index: liveIdx, spaceId: targetSpId, pin: true };
+        if (Number.isInteger(target.toIndex) && target.toIndex >= 0) payload.pinToIndex = target.toIndex;
+        send('ass.chrome.moveTabToSpace', payload);
+        toast(`Pinned in ${target.space.name}`);
+      } else {
+        const payload = { index: liveIdx, pinned: true };
+        if (Number.isInteger(target.toIndex) && target.toIndex >= 0) payload.toIndex = target.toIndex;
+        send('ass.chrome.setTabPinned', payload);
+        toast('Tab pinned');
+      }
     } else if (target.kind === 'unpin-zone') {
-      send('ass.chrome.setTabPinned', { id: d.pinId || '', index: d.from, pinned: false });
+      send('ass.chrome.setTabPinned', { id: d.pinId || '', index: liveIdx, pinned: false });
       toast('Tab unpinned');
     } else if (target.kind === 'space-btn') {
-      const payload = { index: d.from, spaceId: target.space.id };
+      switchedSpaceId = target.space.id;
+      const payload = { index: liveIdx, spaceId: target.space.id };
       if (d.pinId) payload.pinId = d.pinId;
       send('ass.chrome.moveTabToSpace', payload);
       toast(`Moved to ${target.space.name}`);
     } else if (target.kind === 'pane') {
-      if (d.pinned && d.spaceId === target.space.id && d.from >= 0) {
-        send('ass.chrome.setTabPinned', { id: d.pinId || '', index: d.from, pinned: false });
+      if (d.pinned && d.spaceId === target.space.id && liveIdx >= 0) {
+        send('ass.chrome.setTabPinned', { id: d.pinId || '', index: liveIdx, pinned: false });
         toast('Tab unpinned');
       } else {
-        const payload = { index: d.from, spaceId: target.space.id };
+        switchedSpaceId = target.space.id;
+        const payload = { index: liveIdx, spaceId: target.space.id };
         if (d.pinId) payload.pinId = d.pinId;
+        if (target.slot && Number.isInteger(target.slot.modelToIndex) && target.slot.modelToIndex >= 0) {
+          payload.toIndex = target.slot.modelToIndex;
+        }
         send('ass.chrome.moveTabToSpace', payload);
-        toast(d.pinned && d.spaceId === target.space.id ? 'Tab unpinned' : `Moved to ${target.space.name}`);
+        toast(`Moved to ${target.space.name}`);
       }
     }
   } else if (commit && splitWith && okShape && splitWith._d) {
     didExternalOrSplit = true;
     send('ass.chrome.splitTabs', { indexA: splitWith._d.index, indexB: d.from });
+  } else if (commit && reorderSlot && !reorderSlot.isNoOp && isLive) {
+    didExternalOrSplit = true;
+    const to = reorderSlot.modelToIndex;
+    if (to >= 0 && to !== liveIdx && to < live.tabs.length) {
+      send('ass.chrome.moveTab', { fromIndex: liveIdx, toIndex: to });
+    }
   } else if (commit && d.reorder && d.curIdx !== d.origIdx) {
     if (d.kind === 'pinned') {
       if (d.pinId) {
@@ -2338,6 +2606,45 @@ function finishPointerDrag(commit) {
         send('ass.chrome.moveTab', { fromIndex: from, toIndex: to });
       }
     }
+  }
+
+  // On cross-Space drop: latch `pendingSpace` and discard stale pre-drop
+  // `pendingState` so the sidebar never flashes back to the source Space
+  // while waiting for C++'s `ass-chrome-state` + `ass-theme-changed`.
+  if (switchedSpaceId) {
+    pendingState = null;
+    clearTimeout(pendingSpace && pendingSpace.timer);
+    pendingSpace = {
+      id: switchedSpaceId,
+      timer: setTimeout(() => {
+        pendingSpace = null;
+        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
+          if (isRenderDeferred()) pendingState = lastPushed;
+          else render(lastPushed);
+        }
+      }, PENDING_SPACE_MS),
+    };
+    if (state.activeSpaceId !== switchedSpaceId) {
+      requestSpace(switchedSpaceId, true, null, true);
+    } else {
+      const targetSp = spaceById(switchedSpaceId);
+      if (targetSp) {
+        applyLiveColorBlend(targetSp, targetSp, 1, true);
+        clearTimeout(blendClearTimer);
+        blendClearTimer = setTimeout(() => {
+          blendClearTimer = 0;
+          if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
+            clearLiveColorBlend(true, true);
+          }
+        }, 600);
+      }
+    }
+  } else if (state.activeSpaceId !== d.spaceId) {
+    // User previewed another Space and cancelled/dropped without moving there:
+    // glide smoothly back to the source Space and restore its canonical theme.
+    requestSpace(d.spaceId, true, null, true);
+  } else if (isColorBlending) {
+    clearLiveColorBlend(true, true);
   }
 
   const completeSettle = () => {
@@ -2389,6 +2696,10 @@ document.addEventListener('pointermove', (e) => {
     return;
   }
   if (drag && drag.active && e.pointerId === drag.pointerId) {
+    if (e.isTrusted && e.buttons === 0) {
+      finishPointerDrag(true);
+      return;
+    }
     drag.lastClientX = e.clientX;
     drag.lastClientY = e.clientY;
     drag.shiftKey = e.shiftKey;
@@ -2689,12 +3000,24 @@ function clearLiveColorBlend(restoreCanonical = true, immediateIpc = false) {
 }
 function settleLiveColorBlendAfterSpring() {
   const activeDirectBlend = spaceSpring.blend;
+  const previewingDrag = Boolean(drag && drag.active);
   if (!isColorBlending && !activeDirectBlend) {
     spaceColorSnapshot = null;
-    if (canonicalThemeDirty && canonicalTheme && window.assTheme) {
+    if (!previewingDrag && canonicalThemeDirty && canonicalTheme && window.assTheme) {
       canonicalThemeDirty = false;
       window.assTheme.apply(canonicalTheme);
     }
+    return;
+  }
+  // While dragging a tab across Spaces (preview-only), keep the previewed
+  // Space's exact OKLab palette locked until drop/cancel — never snap back
+  // to the source Space's `canonicalTheme` after 250ms!
+  if (previewingDrag) {
+    applyColorBlendAtPos(spaceSpring.target, true);
+    spaceSpring.blend = null;
+    spaceColorSnapshot = null;
+    clearTimeout(blendClearTimer);
+    blendClearTimer = 0;
     return;
   }
   if (canonicalThemeDirty || !spaceSpring.switchedSpace) {
@@ -2717,7 +3040,7 @@ function settleLiveColorBlendAfterSpring() {
   clearTimeout(blendClearTimer);
   blendClearTimer = setTimeout(() => {
     blendClearTimer = 0;
-    if (!nativeSwipe.active && !spaceSpring.raf) {
+    if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
       clearLiveColorBlend(true, true);
     }
   }, 250);
@@ -2857,10 +3180,14 @@ function alignCarousel(smooth, initialVel = null, switchedSpace = false, directB
     void track.offsetWidth;
     track.classList.remove('is-instant');
     if (!nativeSwipe.active && !externalBlendActive) {
-      if (canonicalThemeDirty || isColorBlending) {
-        clearLiveColorBlend(true, true);
+      if (drag && drag.active) {
+        applyColorBlendAtPos(i, true);
+      } else {
+        if (canonicalThemeDirty || isColorBlending) {
+          clearLiveColorBlend(true, true);
+        }
+        flushPendingState();
       }
-      flushPendingState();
     }
     return;
   }
@@ -2912,9 +3239,10 @@ function commitWheelSwipe(dir) {
   }
 }
 
-function requestSpace(id, slide = true, initialVel = null) {
+function requestSpace(id, slide = true, initialVel = null, previewOnly = false) {
   const targetSpace = spaceById(id);
   if (!targetSpace) return;
+  const isDragPreview = Boolean(previewOnly || (drag && drag.active));
   if (id === state.activeSpaceId) {
     alignCarousel(slide, initialVel, false);
     return;
@@ -2924,16 +3252,18 @@ function requestSpace(id, slide = true, initialVel = null) {
   const startPos = spaceSpring.raf || nativeSwipe.active ? spaceSpring.pos : fromIdx;
   snapshotSpaceColors();
   clearTimeout(pendingSpace && pendingSpace.timer);
-  pendingSpace = {
-    id,
-    timer: setTimeout(() => {
-      pendingSpace = null;
-      if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
-        if (isRenderDeferred()) pendingState = lastPushed;
-        else render(lastPushed);
-      }
-    }, PENDING_SPACE_MS),
-  };
+  if (!isDragPreview) {
+    pendingSpace = {
+      id,
+      timer: setTimeout(() => {
+        pendingSpace = null;
+        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
+          if (isRenderDeferred()) pendingState = lastPushed;
+          else render(lastPushed);
+        }
+      }, PENDING_SPACE_MS),
+    };
+  }
   state = { ...state, activeSpaceId: id };
   lastJson = '';
   const isSidebarSurface = state.chromeMode === 'sidebar' || body.dataset.compactOverlay === 'true';
@@ -2944,7 +3274,9 @@ function requestSpace(id, slide = true, initialVel = null) {
     : null;
   alignCarousel(slideCarousel, slideCarousel ? initialVel : null, slideCarousel, directBlend);
   renderSpaceSwitchers(slide);
-  send('ass.chrome.selectSpace', { id });
+  if (!isDragPreview) {
+    send('ass.chrome.selectSpace', { id });
+  }
 }
 
 function handleDiscreteWheel(dx) {
@@ -3227,6 +3559,7 @@ function onNativeWheelPhase(ev) {
 
       if (dir !== 0 && list[nextIdx]) {
         requestSpace(list[nextIdx].id, true, releaseVel);
+        if (drag && drag.active) updatePointerDrag(drag);
       } else {
         alignCarousel(true, releaseVel, false);
       }
@@ -3699,6 +4032,45 @@ function finishSpaceReorder(commit) {
       alignCarousel(false);
     }
     send('ass.chrome.reorderSpaces', { ids });
+  }
+
+  // On cross-Space drop: latch `pendingSpace` and discard stale pre-drop
+  // `pendingState` so the sidebar never flashes back to the source Space
+  // while waiting for C++'s `ass-chrome-state` + `ass-theme-changed`.
+  if (switchedSpaceId) {
+    pendingState = null;
+    clearTimeout(pendingSpace && pendingSpace.timer);
+    pendingSpace = {
+      id: switchedSpaceId,
+      timer: setTimeout(() => {
+        pendingSpace = null;
+        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
+          if (isRenderDeferred()) pendingState = lastPushed;
+          else render(lastPushed);
+        }
+      }, PENDING_SPACE_MS),
+    };
+    if (state.activeSpaceId !== switchedSpaceId) {
+      requestSpace(switchedSpaceId, true, null, true);
+    } else {
+      const targetSp = spaceById(switchedSpaceId);
+      if (targetSp) {
+        applyLiveColorBlend(targetSp, targetSp, 1, true);
+        clearTimeout(blendClearTimer);
+        blendClearTimer = setTimeout(() => {
+          blendClearTimer = 0;
+          if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
+            clearLiveColorBlend(true, true);
+          }
+        }, 600);
+      }
+    }
+  } else if (state.activeSpaceId !== d.spaceId) {
+    // User previewed another Space and cancelled/dropped without moving there:
+    // glide smoothly back to the source Space and restore its canonical theme.
+    requestSpace(d.spaceId, true, null, true);
+  } else if (isColorBlending) {
+    clearLiveColorBlend(true, true);
   }
 
   const completeSettle = () => {
@@ -4516,7 +4888,9 @@ document.addEventListener('pointerdown', (e) => {
 window.addEventListener('blur', () => {
   closeMenu(false);
   if (dragCandidate) dragCandidate = null;
-  if (drag && drag.active) finishPointerDrag(false);
+  // Never abort an active pointer drag on sidebar WebView blur (e.g. if web
+  // viewport focus shifts); pointerup / pointercancel / Escape / buttons===0
+  // own drag termination cleanly.
   if (spaceReorder && spaceReorder.active) finishSpaceReorder(false);
   if (extReorder) finishExtReorder(false);
 });
@@ -4910,7 +5284,7 @@ if (hasBridge) {
   };
   api.addWebUIListener('ass-theme-changed', (theme) => {
     canonicalTheme = theme;
-    if (nativeSwipe.active || spaceSpring.raf || externalBlendActive) {
+    if (nativeSwipe.active || spaceSpring.raf || externalBlendActive || (drag && drag.active)) {
       canonicalThemeDirty = true;
       return;
     }

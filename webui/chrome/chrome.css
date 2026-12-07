@@ -554,13 +554,13 @@ body[data-private="true"] .side-private-banner { display: flex; }
 .pin-drop svg { width: 15px; height: 15px; color: var(--muted); }
 .pin-drop-title { font-size: 12.5px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; }
 .pin-drop-sub { font-size: 11px; color: var(--muted); line-height: 1.25; }
-body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop {
+body[data-drag="tab"][data-pin-intent="true"] .space-pane.is-current.is-drag-source[data-has-pins="false"] .pin-drop {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   pointer-events: auto;
 }
 .pin-drop.is-drop-target,
-body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is-drop-target {
+body[data-drag="tab"][data-pin-intent="true"] .space-pane.is-current.is-drag-source[data-has-pins="false"] .pin-drop.is-drop-target {
   border-color: color-mix(in srgb, var(--ink) 56%, transparent);
   background: var(--page);
   transform: translate3d(0, 0, 0) scale(1.01);
@@ -584,7 +584,7 @@ body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is
   display: none !important;
 }
 
-/* Floating 1:1 GPU drag ghost when dragging across containers (tab -> pin, pin -> unpin, Space strip) */
+/* Floating 1:1 GPU drag ghost (Zen-style unified tab pill <-> pin tile morph) */
 .drag-ghost {
   position: fixed;
   top: 0;
@@ -595,12 +595,74 @@ body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is
   align-items: center;
   gap: 8px;
   padding: 0 10px;
+  max-width: calc(100vw - 16px);
   border-radius: max(calc(var(--radius) - 1px), 8px);
   background: var(--raised);
   color: var(--ink);
-  box-shadow: var(--pop), inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent);
+  opacity: 0.94;
+  box-shadow: var(--pop), inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
   will-change: transform;
-  transition: width 150ms var(--ease-out), height 150ms var(--ease-out), padding 150ms var(--ease-out), border-radius 150ms var(--ease-out);
+  transition:
+    width 150ms var(--ease-out),
+    height 150ms var(--ease-out),
+    padding 150ms var(--ease-out),
+    border-radius 150ms var(--ease-out),
+    opacity 140ms ease-out;
+}
+.drag-ghost.is-settling-ghost {
+  transition:
+    transform 170ms var(--ease-out),
+    opacity 150ms ease-out,
+    width 150ms var(--ease-out),
+    height 150ms var(--ease-out);
+  opacity: 0;
+}
+/* Zen-style crisp monochrome drop insertion line with leading dot */
+.tab-drop-indicator {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--ink);
+  pointer-events: none;
+  z-index: 12;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 90ms ease-out;
+}
+.tab-drop-indicator.is-visible { opacity: 0.92; }
+.tab-drop-indicator::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+  transform: translate3d(0, -50%, 0);
+}
+/* Subtle monochrome edge-dwell indicator when dragging toward an adjacent Space */
+.drag-edge-hint {
+  position: fixed;
+  top: 50%;
+  width: 3px;
+  height: 54px;
+  border-radius: 999px;
+  background: var(--ink);
+  pointer-events: none;
+  z-index: 55;
+  opacity: 0;
+  transform: translate3d(0, -50%, 0) scaleY(0.7);
+  transition: opacity 130ms var(--ease-out), transform 150ms var(--ease-out);
+}
+.drag-edge-hint.is-left { left: 3px; }
+.drag-edge-hint.is-right { right: 3px; }
+.drag-edge-hint.is-visible {
+  opacity: 0.58;
+  transform: translate3d(0, -50%, 0) scaleY(1);
 }
 .drag-ghost.is-pin-ghost:not(.is-unpin-preview),
 .drag-ghost.is-pin-preview {
@@ -650,7 +712,7 @@ body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is
   white-space: nowrap;
 }
 .is-drag-detached {
-  opacity: 0.28 !important;
+  opacity: 0.24 !important;
   box-shadow: none !important;
 }
 .tab-list.is-unpin-target {
@@ -925,7 +987,10 @@ body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 2px 0;
+  /* Horizontal breathing room inside overflow-y: auto so active tab shadows
+   * (var(--elev)) are never clipped flat along the left and right edges. */
+  padding: 2px 4px;
+  margin: 0 -4px;
   border-radius: max(calc(var(--radius) - 2px), 4px);
   outline: 1.5px dashed transparent;
   outline-offset: -1.5px;
@@ -946,15 +1011,20 @@ body[data-drag="tab"] .space-pane.is-current[data-has-pins="false"] .pin-drop.is
   mask-image: linear-gradient(to bottom, var(--ink), var(--ink) calc(100% - 14px), transparent);
 }
 .tabs-scroll::-webkit-scrollbar { display: none; }
-/* A dragged pinned tile: the Space's whole tab area takes the drop. */
+/* A dragged pinned tile: the Space's whole tab area takes the unpin drop.
+ * Normal tab drags use the crisp Zen drop-line indicator (.tab-drop-indicator)
+ * without a squashed dashed box over empty Spaces. */
 body[data-drag="pinned"] .tabs-scroll {
   flex-grow: 1;
   outline-color: color-mix(in srgb, var(--ink) 26%, transparent);
 }
-body[data-drag="pinned"] .space-pane.is-drop-target .tabs-scroll,
-body[data-drag="tab"] .space-pane.is-drop-target .tabs-scroll {
+body[data-drag="pinned"] .space-pane.is-drop-target .tabs-scroll {
   outline-color: var(--ink);
   background: var(--hover);
+}
+body[data-drag="tab"] .space-pane.is-drop-target .tabs-scroll {
+  flex-grow: 1;
+  min-height: 24px;
 }
 .tab-list { position: relative; display: flex; flex-direction: column; gap: 2px; flex: none; }
 .tab-list.is-reordering .tab-row:not(.is-dragging-item):not(.is-settling-item),

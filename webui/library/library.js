@@ -223,6 +223,7 @@ function clearScopedTheme(node) {
   }
   const ICON = {
     close: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]],
+    minus: [['path', { d: 'M4 8h8' }]],
     arrow: [['path', { d: 'M6 3.8 10.2 8 6 12.2' }]],
     file: [['path', { d: 'M4 2.6h4.9l3.1 3.1v7.7H4Z' }], ['path', { d: 'M8.8 2.6v3.2H12' }]],
     warn: [['path', { d: 'M8 2.8 13.6 12.6H2.4Z' }], ['path', { d: 'M8 6.6v2.6M8 11h0' }]],
@@ -1184,8 +1185,9 @@ function clearScopedTheme(node) {
       pk.setAttribute('aria-label', 'Peek ' + t.title);
 
       x.dataset.key = 'close:' + keyId;
-      x.title = t.pinned ? 'Unpin & close' : 'Close tab';
-      x.setAttribute('aria-label', (t.pinned ? 'Unpin and close ' : 'Close ') + t.title);
+      x.hidden = Boolean(t.pinned && (t.dormant || t.index < 0));
+      x.title = t.pinned ? 'Close tab (keep pinned)' : 'Close tab';
+      x.setAttribute('aria-label', (t.pinned ? 'Close pinned tab ' : 'Close ') + t.title);
       return row;
     }
 
@@ -1203,7 +1205,7 @@ function clearScopedTheme(node) {
       });
 
       const x = button('lib-pin-close');
-      x.append(svg(ICON.close));
+      x.append(svg(ICON.minus));
       x.addEventListener('click', (e) => {
         e.stopPropagation();
         if (tile._tab) closeTab(tile._tab);
@@ -1243,8 +1245,9 @@ function clearScopedTheme(node) {
       dot.hidden = !isCurrent;
 
       x.dataset.key = 'close:' + keyId;
-      x.title = 'Unpin & close';
-      x.setAttribute('aria-label', 'Unpin and close ' + t.title);
+      x.hidden = Boolean(t.dormant || t.index < 0);
+      x.title = 'Close tab (keep pinned)';
+      x.setAttribute('aria-label', 'Close pinned tab ' + t.title);
       return tile;
     }
 
@@ -2271,17 +2274,24 @@ function clearScopedTheme(node) {
     }
 
     function closeTab(t) {
+      if (t.pinned && (t.dormant || t.index < 0)) return;
       if (!live) {
         const at = previewTab(t);
-        if (at) at.s.tabs.splice(at.i, 1);
+        if (at) {
+          if (t.pinned) {
+            at.s.tabs[at.i] = { ...at.s.tabs[at.i], dormant: true, active: false, index: -1 };
+          } else {
+            at.s.tabs.splice(at.i, 1);
+          }
+        }
         adopt(previewSnap, ++seq);
-        preview('closes “' + t.title + '”');
+        preview((t.pinned ? 'unloads “' : 'closes “') + t.title + '”');
         return;
       }
       const at = ++seq;
       const payload = { index: t.index };
       if (t.pinId) payload.pinId = t.pinId;
-      if (t.pinned) payload.unpin = true;
+      if (t.pinned) payload.unpin = false;
       send('ass.library.closeTab', payload).then(
         (res) => adopt(res, at),
         (reason) => failed('Not closed', reason),

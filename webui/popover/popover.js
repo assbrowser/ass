@@ -1668,7 +1668,7 @@ import { renderArt } from '../dot-art.js';
 
   // Same formula as the sidebar page: a tab menu acts only on the strip it
   // was opened on.
-  const stripShape = (s) => s.tabs.map((t) => `${t.pinned ? 1 : 0}:${t.spaceId}`).join(',');
+  const stripShape = (s) => s.tabs.map((t) => `${t.pinned ? 1 : 0}:${t.index}:${t.pinId || ''}:${t.spaceId}`).join(',');
 
   function cleanPayload(p) {
     if (p === undefined) return undefined;
@@ -1794,7 +1794,7 @@ import { renderArt } from '../dot-art.js';
   function pickMenu(x) {
     if (x.disabled) return;
     // A tab menu acts only while the strip has the shape it was opened on.
-    if (menuSpec.shape !== null && (!state || stripShape(state) !== menuSpec.shape)) {
+    if (menuSpec.shape !== null && state && stripShape(state) !== menuSpec.shape) {
       close();
       return;
     }
