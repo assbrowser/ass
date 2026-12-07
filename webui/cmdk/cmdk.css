@@ -471,3 +471,12 @@ html[data-glass="1"] .palette {
 }
 html[data-glass="1"] .head { border-bottom-color: var(--glass-rim); }
 html[data-glass="1"] .foot { border-top-color: var(--glass-rim); }
+html[data-glass="1"] .row[aria-selected="true"] {
+  background: var(--glass-control);
+  box-shadow: var(--glass-shadow);
+}
+html[data-glass="1"] .hint kbd,
+html[data-glass="1"] .row-kbd {
+  background: var(--glass-control);
+  box-shadow: var(--glass-shadow);
+}

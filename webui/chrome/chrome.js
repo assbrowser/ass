@@ -639,45 +639,6 @@ function finishExtReorder(commit) {
     send('ass.chrome.reorderPinnedExtensions', { ids });
   }
 
-  // On cross-Space drop: latch `pendingSpace` and discard stale pre-drop
-  // `pendingState` so the sidebar never flashes back to the source Space
-  // while waiting for C++'s `ass-chrome-state` + `ass-theme-changed`.
-  if (switchedSpaceId) {
-    pendingState = null;
-    clearTimeout(pendingSpace && pendingSpace.timer);
-    pendingSpace = {
-      id: switchedSpaceId,
-      timer: setTimeout(() => {
-        pendingSpace = null;
-        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
-          if (isRenderDeferred()) pendingState = lastPushed;
-          else render(lastPushed);
-        }
-      }, PENDING_SPACE_MS),
-    };
-    if (state.activeSpaceId !== switchedSpaceId) {
-      requestSpace(switchedSpaceId, true, null, true);
-    } else {
-      const targetSp = spaceById(switchedSpaceId);
-      if (targetSp) {
-        applyLiveColorBlend(targetSp, targetSp, 1, true);
-        clearTimeout(blendClearTimer);
-        blendClearTimer = setTimeout(() => {
-          blendClearTimer = 0;
-          if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
-            clearLiveColorBlend(true, true);
-          }
-        }, 600);
-      }
-    }
-  } else if (state.activeSpaceId !== d.spaceId) {
-    // User previewed another Space and cancelled/dropped without moving there:
-    // glide smoothly back to the source Space and restore its canonical theme.
-    requestSpace(d.spaceId, true, null, true);
-  } else if (isColorBlending) {
-    clearLiveColorBlend(true, true);
-  }
-
   const completeSettle = () => {
     if (r.settled) return;
     r.settled = true;
@@ -4032,45 +3993,6 @@ function finishSpaceReorder(commit) {
       alignCarousel(false);
     }
     send('ass.chrome.reorderSpaces', { ids });
-  }
-
-  // On cross-Space drop: latch `pendingSpace` and discard stale pre-drop
-  // `pendingState` so the sidebar never flashes back to the source Space
-  // while waiting for C++'s `ass-chrome-state` + `ass-theme-changed`.
-  if (switchedSpaceId) {
-    pendingState = null;
-    clearTimeout(pendingSpace && pendingSpace.timer);
-    pendingSpace = {
-      id: switchedSpaceId,
-      timer: setTimeout(() => {
-        pendingSpace = null;
-        if (lastPushed && lastPushed.activeSpaceId !== state.activeSpaceId) {
-          if (isRenderDeferred()) pendingState = lastPushed;
-          else render(lastPushed);
-        }
-      }, PENDING_SPACE_MS),
-    };
-    if (state.activeSpaceId !== switchedSpaceId) {
-      requestSpace(switchedSpaceId, true, null, true);
-    } else {
-      const targetSp = spaceById(switchedSpaceId);
-      if (targetSp) {
-        applyLiveColorBlend(targetSp, targetSp, 1, true);
-        clearTimeout(blendClearTimer);
-        blendClearTimer = setTimeout(() => {
-          blendClearTimer = 0;
-          if (!nativeSwipe.active && !spaceSpring.raf && !(drag && drag.active)) {
-            clearLiveColorBlend(true, true);
-          }
-        }, 600);
-      }
-    }
-  } else if (state.activeSpaceId !== d.spaceId) {
-    // User previewed another Space and cancelled/dropped without moving there:
-    // glide smoothly back to the source Space and restore its canonical theme.
-    requestSpace(d.spaceId, true, null, true);
-  } else if (isColorBlending) {
-    clearLiveColorBlend(true, true);
   }
 
   const completeSettle = () => {

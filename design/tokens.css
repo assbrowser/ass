@@ -186,9 +186,25 @@
     0 10px 28px -10px color-mix(in srgb, var(--sys-ink) 22%, transparent);
   --pop-ring: color-mix(in srgb, var(--sys-ink) 9%, transparent);
   --glass-surface: oklch(1 0 0 / 0.34);
+  --glass-well: oklch(1 0 0 / 0.38);
+  --glass-control: oklch(1 0 0 / 0.44);
+  --glass-control-hover: oklch(1 0 0 / 0.64);
+  --glass-control-active: oklch(1 0 0 / 0.78);
+  --glass-track: oklch(0 0 0 / 0.06);
   --glass-field: oklch(0 0 0 / 0.045);
   --glass-field-hover: oklch(0 0 0 / 0.075);
   --glass-rim: oklch(0 0 0 / 0.09);
+  --glass-specular: oklch(1 0 0 / 0.74);
+  --glass-shadow:
+    inset 0 0.5px 0 oklch(1 0 0 / 0.74),
+    inset 0 0 0 0.5px oklch(0 0 0 / 0.08),
+    0 1px 2px oklch(0 0 0 / 0.05);
+  --glass-well-shadow:
+    inset 0 0.5px 0 oklch(1 0 0 / 0.68),
+    inset 0 0 0 0.5px oklch(0 0 0 / 0.07);
+  --glass-track-shadow:
+    inset 0 0.5px 1.5px oklch(0 0 0 / 0.08),
+    inset 0 0 0 0.5px oklch(0 0 0 / 0.06);
   --glass-orb-ring: oklch(1 0 0 / 0.96);
   --glass-orb-shadow: oklch(0 0 0 / 0.28);
   --highlight: oklch(1 0 0 / 0.55);
@@ -220,9 +236,25 @@
     --pop: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 16%, transparent);
     --pop-ring: color-mix(in srgb, var(--sys-ink) 16%, transparent);
     --glass-surface: oklch(1 0 0 / 0.045);
+    --glass-well: oklch(1 0 0 / 0.065);
+    --glass-control: oklch(1 0 0 / 0.095);
+    --glass-control-hover: oklch(1 0 0 / 0.16);
+    --glass-control-active: oklch(1 0 0 / 0.22);
+    --glass-track: oklch(0 0 0 / 0.24);
     --glass-field: oklch(1 0 0 / 0.065);
     --glass-field-hover: oklch(1 0 0 / 0.105);
-    --glass-rim: oklch(1 0 0 / 0.14);
+    --glass-rim: oklch(1 0 0 / 0.13);
+    --glass-specular: oklch(1 0 0 / 0.22);
+    --glass-shadow:
+      inset 0 0.5px 0 oklch(1 0 0 / 0.22),
+      inset 0 0 0 0.5px oklch(1 0 0 / 0.11),
+      0 1px 2px oklch(0 0 0 / 0.22);
+    --glass-well-shadow:
+      inset 0 0.5px 0 oklch(1 0 0 / 0.16),
+      inset 0 0 0 0.5px oklch(1 0 0 / 0.10);
+    --glass-track-shadow:
+      inset 0 0.5px 1.5px oklch(0 0 0 / 0.34),
+      inset 0 0 0 0.5px oklch(1 0 0 / 0.09);
     --glass-orb-ring: oklch(1 0 0 / 0.96);
     --glass-orb-shadow: oklch(0 0 0 / 0.50);
     --highlight: oklch(1 0 0 / 0.08);
@@ -254,9 +286,25 @@
   --pop: 0 0 0 1px color-mix(in srgb, var(--sys-ink) 16%, transparent);
   --pop-ring: color-mix(in srgb, var(--sys-ink) 16%, transparent);
   --glass-surface: oklch(1 0 0 / 0.045);
+  --glass-well: oklch(1 0 0 / 0.065);
+  --glass-control: oklch(1 0 0 / 0.095);
+  --glass-control-hover: oklch(1 0 0 / 0.16);
+  --glass-control-active: oklch(1 0 0 / 0.22);
+  --glass-track: oklch(0 0 0 / 0.24);
   --glass-field: oklch(1 0 0 / 0.065);
   --glass-field-hover: oklch(1 0 0 / 0.105);
-  --glass-rim: oklch(1 0 0 / 0.14);
+  --glass-rim: oklch(1 0 0 / 0.13);
+  --glass-specular: oklch(1 0 0 / 0.22);
+  --glass-shadow:
+    inset 0 0.5px 0 oklch(1 0 0 / 0.22),
+    inset 0 0 0 0.5px oklch(1 0 0 / 0.11),
+    0 1px 2px oklch(0 0 0 / 0.22);
+  --glass-well-shadow:
+    inset 0 0.5px 0 oklch(1 0 0 / 0.16),
+    inset 0 0 0 0.5px oklch(1 0 0 / 0.10);
+  --glass-track-shadow:
+    inset 0 0.5px 1.5px oklch(0 0 0 / 0.34),
+    inset 0 0 0 0.5px oklch(1 0 0 / 0.09);
   --glass-orb-ring: oklch(1 0 0 / 0.96);
   --glass-orb-shadow: oklch(0 0 0 / 0.50);
   --highlight: oklch(1 0 0 / 0.08);

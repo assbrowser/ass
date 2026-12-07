@@ -1083,8 +1083,8 @@ html[data-glass="1"] .block {
 
 html[data-glass="1"] .scope,
 html[data-glass="1"] .sh-save-pill {
-  background: var(--glass-surface, var(--chrome));
-  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  background: var(--glass-control, var(--chrome));
+  box-shadow: var(--glass-shadow, inset 0 0 0 1px var(--glass-rim, var(--line)));
 }
 
 html[data-glass="1"] .sh-save-pill[data-state="error"] {
@@ -1094,28 +1094,30 @@ html[data-glass="1"] .sh-save-pill[data-state="error"] {
 }
 
 html[data-glass="1"] .sh-seg {
-  background: var(--glass-field, var(--chrome));
-  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  background: var(--glass-track, var(--chrome));
+  box-shadow: var(--glass-track-shadow, inset 0 0 0 1px var(--glass-rim, var(--line)));
 }
 
 html[data-glass="1"] .sh-seg button[aria-pressed="true"] {
-  background: var(--glass-surface, var(--page));
-  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line)), var(--elev);
+  background: var(--glass-control-active, var(--page));
+  box-shadow: var(--glass-shadow, var(--elev));
 }
 
 html[data-glass="1"] .sh-btn {
-  background: var(--glass-surface, var(--raised));
-  border-color: var(--glass-rim, var(--line));
+  background: var(--glass-control, var(--raised));
+  border-color: transparent;
+  box-shadow: var(--glass-shadow, inset 0 0 0 1px var(--glass-rim, var(--line)));
 }
 
 html[data-glass="1"] .sh-btn:hover:not(:disabled) {
-  background: var(--glass-field-hover, var(--hover));
+  background: var(--glass-control-hover, var(--hover));
 }
 
 html[data-glass="1"] .sh-btn.solid {
   background: var(--btn-bg, var(--ink));
   color: var(--btn-ink, var(--ground));
   border-color: var(--btn-bg, var(--ink));
+  box-shadow: none;
 }
 
 html[data-glass="1"] .sh-btn.solid:hover:not(:disabled) {
@@ -1123,30 +1125,30 @@ html[data-glass="1"] .sh-btn.solid:hover:not(:disabled) {
 }
 
 html[data-glass="1"] .sh-btn[aria-pressed="true"] {
-  background: var(--glass-surface, var(--page));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent), var(--elev);
+  background: var(--glass-control-active, var(--page));
+  box-shadow: var(--glass-shadow), inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 
 html[data-glass="1"] .pattern,
 html[data-glass="1"] .art {
-  background: var(--glass-surface, var(--chrome));
-  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  background: var(--glass-control, var(--chrome));
+  box-shadow: var(--glass-shadow, inset 0 0 0 1px var(--glass-rim, var(--line)));
 }
 
 html[data-glass="1"] .pattern:hover,
 html[data-glass="1"] .art:hover {
-  background: var(--glass-field-hover, var(--hover));
+  background: var(--glass-control-hover, var(--hover));
 }
 
 html[data-glass="1"] .pattern[aria-pressed="true"],
 html[data-glass="1"] .art[aria-pressed="true"] {
-  background: var(--glass-surface, var(--page));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent), var(--elev);
+  background: var(--glass-control-active, var(--page));
+  box-shadow: var(--glass-shadow), inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 
 html[data-glass="1"] .switch {
-  background: var(--glass-field, var(--active));
-  box-shadow: inset 0 0 0 1px var(--glass-rim, var(--line));
+  background: var(--glass-track, var(--active));
+  box-shadow: var(--glass-track-shadow, inset 0 0 0 1px var(--glass-rim, var(--line)));
 }
 
 html[data-glass="1"] .switch[aria-checked="true"] {
