@@ -1337,12 +1337,14 @@ def run_core_tab_interactions(app_bin: str) -> None:
                     const tile = document.querySelector('.space-pane.is-current .pin-tile');
                     const btn = tile && tile.querySelector('.pin-unpin');
                     if (btn) {
+                      const ico = btn.querySelector('kubai-icon');
                       const path = btn.querySelector('path');
                       return {
                         exists: true,
                         hidden: btn.hidden,
                         aria: btn.getAttribute('aria-label') || '',
-                        d: path ? path.getAttribute('d') : '',
+                        name: ico ? ico.getAttribute('name') : '',
+                        hasPath: Boolean(path && path.getAttribute('d')),
                       };
                     }
                     await new Promise(r => setTimeout(r, 80));
@@ -1353,7 +1355,13 @@ def run_core_tab_interactions(app_bin: str) -> None:
                     allPins: [...document.querySelectorAll('.pin-tile')].length,
                   };
                 })()""")
-                assert pin_ui == {"exists": True, "hidden": False, "aria": "Close pinned tab", "d": "M4 8h8"}, pin_ui
+                assert pin_ui == {
+                    "exists": True,
+                    "hidden": False,
+                    "aria": "Close pinned tab",
+                    "name": "minus",
+                    "hasPath": True,
+                }, pin_ui
 
                 # Click '-' in sidebar -> must unload (dormant=true, index=-1) and stay pinned!
                 cdp.eval("document.querySelector('.space-pane.is-current .pin-tile .pin-unpin').click(); true;")
@@ -1379,14 +1387,25 @@ def run_core_tab_interactions(app_bin: str) -> None:
                       for (let i = 0; i < 40; i++) {
                         const btn = document.querySelector('.lib-pin-tile .lib-pin-close');
                         if (btn) {
+                          const ico = btn.querySelector('kubai-icon');
                           const p = btn.querySelector('path');
-                          return { hidden: btn.hidden, d: p ? p.getAttribute('d') : '', title: btn.title };
+                          return {
+                            hidden: btn.hidden,
+                            name: ico ? ico.getAttribute('name') : '',
+                            hasPath: Boolean(p && p.getAttribute('d')),
+                            title: btn.title,
+                          };
                         }
                         await new Promise(r => setTimeout(r, 80));
                       }
                       return null;
                     })()""")
-                    assert lib_pin_ui == {"hidden": False, "d": "M4 8h8", "title": "Close tab (keep pinned)"}, lib_pin_ui
+                    assert lib_pin_ui == {
+                        "hidden": False,
+                        "name": "minus",
+                        "hasPath": True,
+                        "title": "Close tab (keep pinned)",
+                    }, lib_pin_ui
 
                     lib.eval("document.querySelector('.lib-pin-tile .lib-pin-close').click(); true;")
                     wait_state(
@@ -2039,11 +2058,295 @@ def run_native_bubbles(app_bin: str) -> None:
     print("PASS [9/10] native_bubbles (Liquid Glass + 170ms enter settle + compact Save PW / Permission / USB Chooser + viewport-clear anchoring)")
 
 
+class _RusageInfoV0(ctypes.Structure):
+    _fields_ = [("ri_uuid", ctypes.c_uint8 * 16)] + [
+        (field, ctypes.c_uint64)
+        for field in (
+            "ri_user_time",
+            "ri_system_time",
+            "ri_pkg_idle_wkups",
+            "ri_interrupt_wkups",
+            "ri_pageins",
+            "ri_wired_size",
+            "ri_resident_size",
+            "ri_phys_footprint",
+            "ri_proc_start_abstime",
+            "ri_proc_exit_abstime",
+        )
+    ]
+
+
+def _tree_idle_wakeups(root_pid: int) -> dict[int, int]:
+    out = subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid="], text=True)
+    children: dict[int, list[int]] = {}
+    alive: set[int] = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            pid, ppid = int(parts[0]), int(parts[1])
+            alive.add(pid)
+            children.setdefault(ppid, []).append(pid)
+    pids: list[int] = []
+    stack = [root_pid]
+    while stack:
+        cur = stack.pop()
+        if cur in alive and cur not in pids:
+            pids.append(cur)
+            stack.extend(children.get(cur, []))
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    fn = libproc.proc_pid_rusage
+    fn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    fn.restype = ctypes.c_int
+    out_map: dict[int, int] = {}
+    for pid in pids:
+        info = _RusageInfoV0()
+        if fn(pid, 0, ctypes.byref(info)) == 0:
+            out_map[pid] = int(info.ri_pkg_idle_wkups)
+    return out_map
+
+
+_WAVE2_AUDIT_JS = """(async () => {
+  for (let i = 0; i < 40; i++) {
+    if (document.readyState === 'complete' && window.customElements && customElements.get('kubai-icon') && window.assMotion) {
+      break;
+    }
+    await new Promise(r => setTimeout(r, 60));
+  }
+  await new Promise(r => setTimeout(r, 120));
+  if (!window.__w2TrapInstalled) {
+    window.__w2TrapInstalled = true;
+    window.__w2Errors = [];
+    window.addEventListener('error', (e) => {
+      window.__w2Errors.push('error: ' + (e.message || String(e.error || e)));
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      window.__w2Errors.push('rejection: ' + String(e.reason || 'unknown'));
+    });
+    const origErr = console.error.bind(console);
+    console.error = (...args) => {
+      window.__w2Errors.push('console.error: ' + args.map(String).join(' '));
+      origErr(...args);
+    };
+  }
+  const icons = [...document.querySelectorAll('kubai-icon')];
+  const bad = [];
+  for (const el of icons) {
+    const svg = el.querySelector('svg.kubai-line');
+    const geo = svg ? svg.querySelector('path, circle, rect, line, polyline, polygon') : null;
+    const valid = Boolean(
+      svg && geo && (geo.getAttribute('d') || geo.getAttribute('r') || geo.getAttribute('x1') || geo.getAttribute('points') || geo.getAttribute('width'))
+    );
+    if (!valid) {
+      bad.push({ name: el.getAttribute('name') || '', hasSvg: Boolean(svg), html: el.outerHTML.slice(0, 120) });
+    }
+  }
+  return {
+    kubaiDefined: Boolean(customElements.get('kubai-icon')),
+    assIconsDefined: Boolean(window.assIcons),
+    assMotionDefined: Boolean(window.assMotion),
+    iconCount: icons.length,
+    badIcons: bad,
+    errors: window.__w2Errors || [],
+  };
+})()"""
+
+
+def run_wave2_icons_and_motion(app_bin: str) -> None:
+    with common.isolated_app(app_bin) as (proc, port, _tmp, _env):
+        ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+        st_t = common.wait_target(
+            port, lambda t: (t.get("url") or "").startswith(("ass://start", "chrome://ass-start"))
+        )
+        ch = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+        st = common.SimpleCDP(st_t["webSocketDebuggerUrl"])
+        try:
+            time.sleep(0.8)
+
+            def check_surface(label: str, cdp: common.SimpleCDP, min_icons: int = 1) -> dict:
+                res = cdp.eval(_WAVE2_AUDIT_JS)
+                assert res and res["kubaiDefined"], f"{label}: kubai-icon custom element missing: {res}"
+                assert res["assIconsDefined"], f"{label}: window.assIcons missing: {res}"
+                assert res["assMotionDefined"], f"{label}: window.assMotion missing: {res}"
+                assert res["iconCount"] >= min_icons, f"{label}: expected >= {min_icons} kubai-icon(s), got {res}"
+                assert not res["badIcons"], f"{label}: unhydrated or empty kubai-icon(s): {res['badIcons'][:5]}"
+                assert not res["errors"], f"{label}: console/uncaught errors: {res['errors']}"
+                return res
+
+            # 1) Chrome shell (sidebar + top bar + collapsed) + interactive WarmTooltip / RubberSegment / GradualBlur
+            ch_res = check_surface("chrome", ch, min_icons=12)
+            ch_motion = ch.eval("""(async () => {
+              // Ensure sidebar tooltips migrated cleanly and tabs-wrap has GradualBlur wrapper if present.
+              const tips = document.querySelectorAll('[data-warm-tip]').length;
+              const blur = document.querySelectorAll('.ass-gradual-wrap, .ass-gradual-mask').length;
+              chrome.send('ass.chrome.runCommand', [{ command: 'layout_top' }]);
+              await new Promise(r => setTimeout(r, 250));
+              chrome.send('ass.chrome.runCommand', [{ command: 'layout_sidebar' }]);
+              await new Promise(r => setTimeout(r, 320));
+              return { tips, blur, errors: window.__w2Errors || [] };
+            })()""")
+            assert ch_motion["tips"] >= 1, f"chrome: WarmTooltip data-warm-tip not attached: {ch_motion}"
+            assert not ch_motion["errors"], f"chrome toggle errors: {ch_motion['errors']}"
+
+            # 2) Start Page + set still art so later idle probe measures true still baseline
+            check_surface("start", st, min_icons=0)
+
+            # 3) Popovers (menu w/ check, space-new w/ 36 Space icons, site, ram)
+            menu_spec = json.dumps({
+                "shape": None,
+                "items": [
+                    {"type": "item", "label": "Sidebar Mode", "checked": True, "method": "ass.chrome.runCommand", "payload": {"command": "new_tab"}},
+                    {"type": "item", "label": "Settings…", "method": "ass.chrome.runCommand", "payload": {"command": "open_settings"}},
+                ],
+            })
+            for kind, param, ax, ay, min_p in (
+                ("menu", menu_spec, 240, 120, 1),
+                ("space-new", "", 240, 120, 36),
+                ("site", "", 240, 90, 1),
+                ("ram", "", 240, 560, 0),
+            ):
+                ch.eval(
+                    f"chrome.send('ass.chrome.openPopover', [{{kind: {json.dumps(kind)}, "
+                    f"param: {json.dumps(param)}, anchorX: {ax}, anchorY: {ay}}}]); true"
+                )
+                pop_t = common.wait_target(port, lambda t: "chrome://ass-popover/" in (t.get("url") or ""))
+                pop = common.SimpleCDP(pop_t["webSocketDebuggerUrl"])
+                try:
+                    check_surface(f"popover-{kind}", pop, min_icons=min_p)
+                finally:
+                    pop.eval("setTimeout(() => chrome.send('ass.popover.close', []), 15); true")
+                    pop.close()
+                    time.sleep(0.35)
+
+            # 4) Command Bar
+            ch.eval("chrome.send('ass.chrome.openCommandBar', [{mode: 'navigate', prefillUrl: false}]); true")
+            k_t = common.wait_target(port, lambda t: "chrome://ass-cmdk/" in (t.get("url") or ""))
+            k_cdp = common.SimpleCDP(k_t["webSocketDebuggerUrl"])
+            try:
+                check_surface("cmdk", k_cdp, min_icons=1)
+            finally:
+                k_cdp.eval("setTimeout(() => chrome.send('ass.cmdk.close', []), 15); true")
+                k_cdp.close()
+                time.sleep(0.35)
+
+            # 5) All 9 Ass WebUI pages (incl. interactive Settings panes + Theme still art)
+            pages = [
+                ("settings", "chrome://ass-settings/", 6),
+                ("library", "chrome://ass-library/", 4),
+                ("agents", "chrome://ass-agents/", 1),
+                ("downloads", "chrome://ass-downloads/", 1),
+                ("extensions", "chrome://ass-extensions/", 1),
+                ("history", "chrome://ass-history/", 1),
+                ("theme", "chrome://ass-theme/", 3),
+                ("welcome", "chrome://ass-welcome/", 1),
+                ("about", "chrome://ass-about/", 1),
+            ]
+            for page, url_sub, min_i in pages:
+                ch.eval(f"chrome.send('ass.chrome.openPage', [{{page: {json.dumps(page)}}}]); true")
+                p_t = common.wait_target(port, lambda t, s=url_sub: s in (t.get("url") or ""), timeout=8.0)
+                p_cdp = common.SimpleCDP(p_t["webSocketDebuggerUrl"])
+                try:
+                    check_surface(page, p_cdp, min_icons=min_i)
+                    if page == "settings":
+                        set_check = p_cdp.eval("""(async () => {
+                          const tabs = [...document.querySelectorAll('.sh-tab')];
+                          for (const t of tabs) {
+                            t.click();
+                            await new Promise(r => setTimeout(r, 90));
+                          }
+                          if (tabs[0]) tabs[0].click();
+                          await new Promise(r => setTimeout(r, 150));
+                          const thumbs = document.querySelectorAll('.ass-rubber-thumb').length;
+                          const bad = [...document.querySelectorAll('kubai-icon')].filter(el => !el.querySelector('svg.kubai-line path, svg.kubai-line circle, svg.kubai-line rect, svg.kubai-line line, svg.kubai-line polyline, svg.kubai-line polygon')).length;
+                          return { tabCount: tabs.length, thumbs, bad, errors: window.__w2Errors || [] };
+                        })()""")
+                        assert set_check["tabCount"] >= 4, f"settings tabs missing: {set_check}"
+                        assert set_check["thumbs"] >= 1, f"settings RubberSegment thumb missing: {set_check}"
+                        assert set_check["bad"] == 0, f"settings icon failed after tab switching: {set_check}"
+                        assert not set_check["errors"], f"settings interaction errors: {set_check}"
+                    elif page == "theme":
+                        p_cdp.eval(
+                            "window.assTheme.sendWithPromise('ass.setArtPrefs', "
+                            "{art: 'mark', motion: 'still', showClock: false, showShortcuts: true})"
+                        )
+                        th_check = p_cdp.eval("""(async () => {
+                          await new Promise(r => setTimeout(r, 120));
+                          return { thumbs: document.querySelectorAll('.ass-rubber-thumb').length, errors: window.__w2Errors || [] };
+                        })()""")
+                        assert th_check["thumbs"] >= 1, f"theme RubberSegment thumb missing: {th_check}"
+                        assert not th_check["errors"], f"theme errors: {th_check}"
+                    elif page == "library":
+                        lib_check = p_cdp.eval("""(async () => {
+                          const btns = [...document.querySelectorAll('.seg button, .lib-nav button')];
+                          for (const b of btns.slice(0, 4)) {
+                            b.click();
+                            await new Promise(r => setTimeout(r, 80));
+                          }
+                          const thumbs = document.querySelectorAll('.ass-rubber-thumb').length;
+                          const bad = [...document.querySelectorAll('kubai-icon')].filter(el => !el.querySelector('svg.kubai-line path, svg.kubai-line circle, svg.kubai-line rect, svg.kubai-line line, svg.kubai-line polyline, svg.kubai-line polygon')).length;
+                          return { thumbs, bad, errors: window.__w2Errors || [] };
+                        })()""")
+                        assert lib_check["bad"] == 0, f"library icon failed after tab click: {lib_check}"
+                        assert not lib_check["errors"], f"library interaction errors: {lib_check}"
+                finally:
+                    p_cdp.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                    p_cdp.close()
+                    time.sleep(0.35)
+
+            # 6) Check chrome runtime stayed clean after all page openings + interactions
+            ch_errs = ch.eval("window.__w2Errors || []")
+            assert not ch_errs, f"chrome runtime errors during wave2 check: {ch_errs}"
+
+            # 7) Measure 0 idle rAF on chrome & start (still art) + 30s idle wakeups <= 2.5/s
+            time.sleep(1.5)
+            raf_probe_js = """(async () => {
+              let count = 0;
+              const orig = window.requestAnimationFrame.bind(window);
+              window.requestAnimationFrame = (cb) => {
+                count += 1;
+                return orig(cb);
+              };
+              try {
+                await new Promise(r => setTimeout(r, 1000));
+              } finally {
+                window.requestAnimationFrame = orig;
+              }
+              return count;
+            })()"""
+            ch_raf = ch.eval(raf_probe_js)
+            st_raf = st.eval(raf_probe_js)
+            assert ch_raf == 0, f"chrome leaked idle rAF callbacks (expected 0, got {ch_raf})"
+            assert st_raf == 0, f"start leaked idle rAF callbacks in still mode (expected 0, got {st_raf})"
+
+            time.sleep(1.5)
+            t0 = time.monotonic()
+            w0 = _tree_idle_wakeups(proc.pid)
+            time.sleep(30.0)
+            w1 = _tree_idle_wakeups(proc.pid)
+            elapsed = max(1.0, time.monotonic() - t0)
+            delta_w = 0
+            for pid, val1 in w1.items():
+                val0 = w0.get(pid, val1)
+                if val1 >= val0:
+                    delta_w += val1 - val0
+            wakeups_per_s = delta_w / elapsed
+            assert wakeups_per_s <= 2.5, (
+                f"30s idle wakeups exceeded 2.5/s budget: {wakeups_per_s:.2f}/s "
+                f"(delta={delta_w} over {elapsed:.1f}s across {len(w1)} pids)"
+            )
+            print(
+                f"PASS [10/11] wave2_icons_and_motion (14 WebUI surfaces, {ch_res['iconCount']}+ chrome Kubai icons, "
+                f"0 console/uncaught errors, 0 idle rAF, 30s idle wakeups={wakeups_per_s:.2f}/s)"
+            )
+        finally:
+            ch.close()
+            st.close()
+
+
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [10/10] agent_e2e (7/7)")
+    print("PASS [11/11] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -2051,7 +2354,19 @@ def main() -> int:
     parser.add_argument("--app", default=None, help="Path to signed ass.app bundle")
     parser.add_argument(
         "--only",
-        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "multi_profile_isolation", "native_bubbles", "agent_e2e"),
+        choices=(
+            "compact_blend_sync",
+            "compact_overlay_geom",
+            "five_baseline_fixes",
+            "real_glass_window",
+            "zen_parity",
+            "session_restore",
+            "core_tab_interactions",
+            "multi_profile_isolation",
+            "native_bubbles",
+            "wave2_icons_and_motion",
+            "agent_e2e",
+        ),
         default=None,
     )
     args = parser.parse_args()
@@ -2067,6 +2382,7 @@ def main() -> int:
         "core_tab_interactions": lambda: run_core_tab_interactions(app_bin),
         "multi_profile_isolation": lambda: run_multi_profile_isolation(app_bin),
         "native_bubbles": lambda: run_native_bubbles(app_bin),
+        "wave2_icons_and_motion": lambda: run_wave2_icons_and_motion(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -2075,7 +2391,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 10 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 11 INTERACTIVE SUITES PASSED.")
     return 0
 
 

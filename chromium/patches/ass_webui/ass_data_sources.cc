@@ -57,6 +57,8 @@ bool IsSharedResourcePath(std::string_view path) {
          path == kDotArtPath || path == kThinkingOrbJsPath ||
          path == kApplyPath ||
          path == kColorPickerCssPath || path == kColorPickerJsPath ||
+         path == kKubaiIconsCssPath || path == kKubaiIconsJsPath ||
+         path == kMotionCssPath || path == kMotionJsPath ||
          path == kIconChromePath || path == kIconSafariPath ||
          path == kIconDiaPath || path == kIconArcPath || path == kIconZenPath ||
          path == kIconClaudePath || path == kIconCursorPath ||
@@ -79,6 +81,14 @@ void ServeSharedResource(std::string_view path,
     bytes = assets::kColorPickerCss;
   } else if (path == kColorPickerJsPath) {
     bytes = assets::kColorPickerJs;
+  } else if (path == kKubaiIconsCssPath) {
+    bytes = assets::kKubaiIconsCss;
+  } else if (path == kKubaiIconsJsPath) {
+    bytes = assets::kKubaiIconsJs;
+  } else if (path == kMotionCssPath) {
+    bytes = assets::kMotionCss;
+  } else if (path == kMotionJsPath) {
+    bytes = assets::kMotionJs;
   } else if (path == kIconChromePath) {
     bytes = assets::kIconChromeSvg;
   } else if (path == kIconSafariPath) {

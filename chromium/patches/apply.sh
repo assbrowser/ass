@@ -137,6 +137,10 @@ EXPECTED_SOURCES="
   $REPO_ROOT/webui/apply.js
   $REPO_ROOT/webui/color-picker.css
   $REPO_ROOT/webui/color-picker.js
+  $REPO_ROOT/webui/kubai-icons.css
+  $REPO_ROOT/webui/kubai-icons.js
+  $REPO_ROOT/webui/motion.css
+  $REPO_ROOT/webui/motion.js
   $REPO_ROOT/webui/icons/chrome.svg
   $REPO_ROOT/webui/icons/safari.svg
   $REPO_ROOT/webui/icons/dia.svg
@@ -338,6 +342,10 @@ EXPECTED_DESTS="
   $CHROMIUM_SRC/chrome/browser/resources/ass/border-beam.css
   $CHROMIUM_SRC/chrome/browser/resources/ass/color-picker.css
   $CHROMIUM_SRC/chrome/browser/resources/ass/color-picker.js
+  $CHROMIUM_SRC/chrome/browser/resources/ass/kubai-icons.css
+  $CHROMIUM_SRC/chrome/browser/resources/ass/kubai-icons.js
+  $CHROMIUM_SRC/chrome/browser/resources/ass/motion.css
+  $CHROMIUM_SRC/chrome/browser/resources/ass/motion.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/dot-art.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/thinking-orb.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/apply.js
