@@ -1407,11 +1407,58 @@ def run_core_tab_interactions(app_bin: str) -> None:
                     assert lib_after == {"exists": True, "dormant": "true", "btnHidden": True}, lib_after
                 finally:
                     lib.close()
+
+                # 6. Bottom-left Space dock (.space-strip) real mouse drag-to-reorder + zero uncaught JS exceptions gate.
+                cdp.eval("""(() => {
+                  window.__assSpaceDragErrs = [];
+                  window.addEventListener('error', (ev) => window.__assSpaceDragErrs.push(String(ev.message || ev.error || ev)));
+                  return true;
+                })()""")
+                dock_before = cdp.eval("""(() => {
+                  const strip = document.querySelector('.space-strip');
+                  const btns = Array.from(strip.querySelectorAll('.space-strip-btn'));
+                  return {
+                    ids: btns.map((b) => b._d && b._d.id),
+                    rects: btns.map((b) => {
+                      const r = b.getBoundingClientRect();
+                      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
+                    }),
+                  };
+                })()""")
+                assert len(dock_before["ids"]) >= 2 and dock_before["rects"][1]["x"] > dock_before["rects"][0]["x"], dock_before
+                r0, r1 = dock_before["rects"][0], dock_before["rects"][1]
+                cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": r0["x"], "y": r0["y"], "button": "left", "clickCount": 1})
+                for step_i in range(1, 8):
+                    cx = r0["x"] + ((r1["x"] + 10) - r0["x"]) * step_i / 7.0
+                    cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx, "y": r0["y"], "button": "left", "buttons": 1})
+                    time.sleep(0.025)
+                cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": r1["x"] + 10, "y": r0["y"], "button": "left", "clickCount": 1})
+                time.sleep(0.38)
+                drag_res = cdp.eval("""(() => {
+                  const strip = document.querySelector('.space-strip');
+                  const afterBtns = Array.from(strip.querySelectorAll('.space-strip-btn'));
+                  return {
+                    errs: window.__assSpaceDragErrs || [],
+                    afterIds: afterBtns.map((b) => b._d && b._d.id),
+                    stuckReordering: strip.classList.contains('is-reordering'),
+                    stuckDragging: Boolean(strip.querySelector('.is-dragging-space')),
+                  };
+                })()""")
+                drag_res["beforeIds"] = dock_before["ids"]
+                assert not drag_res["errs"], f"Uncaught JS exception during Space dock reorder: {drag_res}"
+                assert not drag_res["stuckReordering"] and not drag_res["stuckDragging"], f"Space dock stuck after drag release: {drag_res}"
+                assert drag_res["afterIds"][0] == drag_res["beforeIds"][1] and drag_res["afterIds"][1] == drag_res["beforeIds"][0], (
+                    f"Space dock did not reorder: {drag_res}"
+                )
+                wait_state(
+                    lambda s: [sp["id"] for sp in s["spaces"][:2]] == drag_res["afterIds"][:2],
+                    "reordered space order persisted in C++ state",
+                )
             finally:
                 cdp.close()
     finally:
         srv.shutdown()
-    print("PASS [7/8] core_tab_interactions (mute + right-click menu + sidebar cross-Space drag + pinned '-' unload)")
+    print("PASS [7/10] core_tab_interactions (mute + right-click menu + sidebar cross-Space drag + pinned '-' unload + bottom-left Space dock drag-reorder)")
 
 
 def run_multi_profile_isolation(app_bin: str) -> None:
@@ -1782,11 +1829,221 @@ def run_multi_profile_isolation(app_bin: str) -> None:
     print("PASS [8/9] multi_profile_isolation (cookies/LS + history + bookmarks + passwords + ext pins + multi-Chrome import + New Profile Window + RAM)")
 
 
+def run_native_bubbles(app_bin: str) -> None:
+    """Native Bubble Overhaul Gate: prove Save Password & Permission bubbles anchor inside the web viewport (never (0,0)) with compact cartoon-free card height."""
+    common.check_machine_health()
+
+    class _BubbleHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/login"):
+                html = (
+                    "<!doctype html><html><head><title>Login</title></head>"
+                    "<body><form id='f' method='POST' action='/logged-in'>"
+                    "<input id='u' name='username' type='text' autocomplete='username'>"
+                    "<input id='p' name='password' type='password' autocomplete='current-password'>"
+                    "<button id='s' type='submit'>Sign in</button></form></body></html>"
+                )
+            elif self.path.startswith("/geo"):
+                html = (
+                    "<!doctype html><html><head><title>Geo</title></head>"
+                    "<body><button id='g' onclick=\"navigator.geolocation.getCurrentPosition(()=>{},()=>{})\">Locate</button></body></html>"
+                )
+            elif self.path.startswith("/usb"):
+                html = (
+                    "<!doctype html><html><head><title>USB</title></head>"
+                    "<body><button id='u' onclick=\"navigator.usb.requestDevice({filters:[]}).catch(()=>{})\">USB</button></body></html>"
+                )
+            else:
+                html = "<!doctype html><html><head><title>Signed in</title></head><body><h1>Welcome</h1></body></html>"
+            body = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            self.send_response(303)
+            self.send_header("Location", "/welcome")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            return
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), _BubbleHandler)
+    hport = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    swift_tool = common.get_swift_tool()
+
+    def _list_windows(pid: int) -> list[dict]:
+        out = subprocess.check_output([swift_tool, "windows", str(pid)], text=True).strip()
+        return json.loads(out) if out else []
+
+    def _find_bubble(pid: int, timeout: float = 6.0) -> tuple[dict, dict]:
+        deadline = time.time() + timeout
+        last_wins: list[dict] = []
+        while time.time() < deadline:
+            wins = _list_windows(pid)
+            last_wins = wins
+            mains = [w for w in wins if w.get("w", 0) >= 800 and w.get("h", 0) >= 500]
+            bubbles = [w for w in wins if 220 <= w.get("w", 0) <= 560 and 160 <= w.get("h", 0) <= 480]
+            if mains and bubbles:
+                return mains[0], bubbles[0]
+            time.sleep(0.15)
+        raise AssertionError(f"Native bubble did not appear; windows={last_wins}")
+
+    try:
+        # 1. Save Password bubble (LocationBarBubbleDelegateView family, Liquid Glass + elevation-3 shadow gutter 32px L/R, 28px T, 36px B).
+        with common.isolated_app(app_bin) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            try:
+                for _ in range(40):
+                    if cdp.eval("Boolean(window.assTheme)"):
+                        break
+                    time.sleep(0.1)
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{hport}/login' }}]); true;")
+                pg_t = common.wait_target(port, lambda t: "/login" in (t.get("url") or ""), timeout=10.0)
+                pg = common.SimpleCDP(pg_t["webSocketDebuggerUrl"])
+                try:
+                    for _ in range(40):
+                        if pg.eval("document.readyState === 'complete' && Boolean(document.getElementById('u'))"):
+                            break
+                        time.sleep(0.1)
+                    pg.send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": (
+                                "(() => {"
+                                "  const u = document.getElementById('u'); const p = document.getElementById('p');"
+                                "  u.focus(); u.value = 'demo_user'; u.dispatchEvent(new Event('input', {bubbles:true}));"
+                                "  p.focus(); p.value = 'Sup3rS3cret!Ass'; p.dispatchEvent(new Event('input', {bubbles:true}));"
+                                "  document.getElementById('s').click(); return true;"
+                                "})()"
+                            ),
+                            "userGesture": True,
+                            "returnByValue": True,
+                        },
+                    )
+                finally:
+                    pg.close()
+                main_w, pw_b = _find_bubble(proc.pid)
+                time.sleep(0.35)  # allow 170ms --ease-out enter animation to settle
+                # Re-read settled window state (verify alpha reached 1.0 after enter animation).
+                main_w, pw_b = _find_bubble(proc.pid)
+                card_x = pw_b["x"] + 32
+                card_y = pw_b["y"] + 28
+                card_w = pw_b["w"] - 64
+                card_h = pw_b["h"] - 64
+                dx = card_x - main_w["x"]
+                dy = card_y - main_w["y"]
+                right_gap = (main_w["x"] + main_w["w"]) - (card_x + card_w)
+                assert pw_b.get("alpha", 1.0) >= 0.99, f"Save Password enter animation did not settle to alpha=1: {pw_b}"
+                assert dx >= 500, f"Save Password bubble anchored too far left (dx={dx}, main={main_w}, bubble={pw_b})"
+                assert 6 <= right_gap <= 48, f"Save Password bubble not inset from right viewport edge (right_gap={right_gap}, main={main_w}, bubble={pw_b})"
+                assert 10 <= dy <= 60, f"Save Password bubble not inset cleanly from top edge (dy={dy}, main={main_w}, bubble={pw_b})"
+                assert 270 <= card_w <= 350, f"Save Password card width regressed from sleek compact target (card_w={card_w})"
+                assert card_h <= 260, f"Save Password card height too tall (cartoon/bloat regression? card_h={card_h})"
+            finally:
+                cdp.close()
+
+        # 2. Geolocation Permission Prompt bubble (GetPageInfoAnchorRect family).
+        with common.isolated_app(app_bin) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            try:
+                for _ in range(40):
+                    if cdp.eval("Boolean(window.assTheme)"):
+                        break
+                    time.sleep(0.1)
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{hport}/geo' }}]); true;")
+                pg_t = common.wait_target(port, lambda t: "/geo" in (t.get("url") or ""), timeout=10.0)
+                pg = common.SimpleCDP(pg_t["webSocketDebuggerUrl"])
+                try:
+                    for _ in range(40):
+                        if pg.eval("document.readyState === 'complete' && Boolean(document.getElementById('g'))"):
+                            break
+                        time.sleep(0.1)
+                    pg.send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": "document.getElementById('g').click(); true;",
+                            "userGesture": True,
+                            "returnByValue": True,
+                        },
+                    )
+                finally:
+                    pg.close()
+                main_w, perm_b = _find_bubble(proc.pid)
+                time.sleep(0.35)
+                main_w, perm_b = _find_bubble(proc.pid)
+                card_x = perm_b["x"] + 32
+                card_y = perm_b["y"] + 28
+                card_w = perm_b["w"] - 64
+                dx = card_x - main_w["x"]
+                dy = card_y - main_w["y"]
+                assert perm_b.get("alpha", 1.0) >= 0.99, f"Permission bubble enter animation did not settle to alpha=1: {perm_b}"
+                assert dx >= 255, f"Permission bubble overlaps sidebar/traffic-lights (dx={dx}, main={main_w}, bubble={perm_b})"
+                assert 10 <= dy <= 60, f"Permission bubble not inset cleanly from top edge (dy={dy}, main={main_w}, bubble={perm_b})"
+                assert 260 <= card_w <= 320, f"Permission card width regressed from compact target (card_w={card_w})"
+            finally:
+                cdp.close()
+
+        # 3. WebUSB Hardware Device Chooser bubble (compact glass card, never bloated 450x424).
+        with common.isolated_app(app_bin) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            try:
+                for _ in range(40):
+                    if cdp.eval("Boolean(window.assTheme)"):
+                        break
+                    time.sleep(0.1)
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{hport}/usb' }}]); true;")
+                pg_t = common.wait_target(port, lambda t: "/usb" in (t.get("url") or ""), timeout=10.0)
+                pg = common.SimpleCDP(pg_t["webSocketDebuggerUrl"])
+                try:
+                    for _ in range(40):
+                        if pg.eval("document.readyState === 'complete' && Boolean(document.getElementById('u'))"):
+                            break
+                        time.sleep(0.1)
+                    pg.send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": "document.getElementById('u').click(); true;",
+                            "userGesture": True,
+                            "returnByValue": True,
+                        },
+                    )
+                finally:
+                    pg.close()
+                main_w, usb_b = _find_bubble(proc.pid)
+                time.sleep(0.35)
+                main_w, usb_b = _find_bubble(proc.pid)
+                card_x = usb_b["x"] + 32
+                card_w = usb_b["w"] - 64
+                card_h = usb_b["h"] - 64
+                dx = card_x - main_w["x"]
+                assert dx >= 500, f"USB chooser not anchored top-right in viewport (dx={dx})"
+                assert card_w <= 460 and card_h <= 290, f"USB chooser regressed to bloated 450x424 size ({card_w}x{card_h})"
+            finally:
+                cdp.close()
+    finally:
+        srv.shutdown()
+    print("PASS [9/10] native_bubbles (Liquid Glass + 170ms enter settle + compact Save PW / Permission / USB Chooser + viewport-clear anchoring)")
+
+
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [9/9] agent_e2e (7/7)")
+    print("PASS [10/10] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -1794,7 +2051,7 @@ def main() -> int:
     parser.add_argument("--app", default=None, help="Path to signed ass.app bundle")
     parser.add_argument(
         "--only",
-        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "multi_profile_isolation", "agent_e2e"),
+        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "multi_profile_isolation", "native_bubbles", "agent_e2e"),
         default=None,
     )
     args = parser.parse_args()
@@ -1809,6 +2066,7 @@ def main() -> int:
         "session_restore": lambda: run_session_restore(app_bin),
         "core_tab_interactions": lambda: run_core_tab_interactions(app_bin),
         "multi_profile_isolation": lambda: run_multi_profile_isolation(app_bin),
+        "native_bubbles": lambda: run_native_bubbles(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -1817,7 +2075,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 9 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 10 INTERACTIVE SUITES PASSED.")
     return 0
 
 

@@ -8256,10 +8256,16 @@ void ApplyAssPaletteToColorProvider(ui::ColorProvider* provider,
   mixer[ui::kColorSysStateRippleNeutralOnSubtle] = {pressed_subtle};
 
   // Bubbles & Dialogs (permissions, passwords, JS alerts, autofill, etc.).
+  const SkColor glass_footer = SkColorSetA(ink, light ? 0x0A : 0x0E);
+  const SkColor glass_footer_border = SkColorSetA(ink, light ? 0x16 : 0x1E);
+  const SkColor glass_field = SkColorSetA(ink, light ? 0x0B : 0x12);
+  const SkColor glass_border = SkColorSetA(ink, light ? 0x20 : 0x2A);
+  const SkColor glass_btn = SkColorSetA(ink, light ? 0x0B : 0x14);
+  const SkColor glass_btn_tonal = SkColorSetA(ink, light ? 0x0F : 0x18);
   mixer[ui::kColorBubbleBackground] = {surface};
   mixer[ui::kColorBubbleBorder] = {line_strong};
-  mixer[ui::kColorBubbleFooterBackground] = {footer_bg};
-  mixer[ui::kColorBubbleFooterBorder] = {line};
+  mixer[ui::kColorBubbleFooterBackground] = {glass_footer};
+  mixer[ui::kColorBubbleFooterBorder] = {glass_footer_border};
   mixer[ui::kColorDialogBackground] = {surface};
   mixer[ui::kColorDialogForeground] = {ink};
   mixer[ui::kColorPrimaryBackground] = {surface};
@@ -8268,16 +8274,16 @@ void ApplyAssPaletteToColorProvider(ui::ColorProvider* provider,
   mixer[ui::kColorIcon] = {muted};
   mixer[ui::kColorSeparator] = {line};
   mixer[ui::kColorFocusableBorderFocused] = {focus_ring};
-  mixer[ui::kColorFocusableBorderUnfocused] = {line_strong};
+  mixer[ui::kColorFocusableBorderUnfocused] = {glass_border};
 
-  // Buttons: crisp monochrome solid primary + hairline tonal/default secondary.
-  mixer[ui::kColorButtonBackground] = {raised};
+  // Buttons: crisp monochrome solid primary + frosted glass secondary.
+  mixer[ui::kColorButtonBackground] = {glass_btn};
   mixer[ui::kColorButtonBackgroundPressed] = {tonal_focus};
   mixer[ui::kColorButtonBackgroundProminent] = {ink};
   mixer[ui::kColorButtonBackgroundProminentFocused] = {AssMix(ink, ground, 88)};
-  mixer[ui::kColorButtonBackgroundTonal] = {tonal_bg};
+  mixer[ui::kColorButtonBackgroundTonal] = {glass_btn_tonal};
   mixer[ui::kColorButtonBackgroundTonalFocused] = {tonal_focus};
-  mixer[ui::kColorButtonBorder] = {line_strong};
+  mixer[ui::kColorButtonBorder] = {glass_border};
   mixer[ui::kColorButtonForeground] = {ink};
   mixer[ui::kColorButtonForegroundProminent] = {ground};
   mixer[ui::kColorButtonForegroundTonal] = {ink};
@@ -8308,9 +8314,12 @@ void ApplyAssPaletteToColorProvider(ui::ColorProvider* provider,
   mixer[ui::kColorMenuSelectionBackground] = {tonal_bg};
   mixer[ui::kColorMenuSeparator] = {line};
   mixer[ui::kColorMenuIcon] = {muted};
-  mixer[ui::kColorTextfieldBackground] = {raised};
+  mixer[ui::kColorTextfieldBackground] = {glass_field};
   mixer[ui::kColorTextfieldForeground] = {ink};
-  mixer[ui::kColorTextfieldOutline] = {line_strong};
+  mixer[ui::kColorTextfieldOutline] = {glass_border};
+  mixer[ui::kColorTableBackground] = {SK_ColorTRANSPARENT};
+  mixer[ui::kColorTableBackgroundAlternate] = {SkColorSetA(ink, light ? 0x06 : 0x09)};
+  mixer[ui::kColorTableForeground] = {ink};
   mixer[ui::kColorTextSelectionBackground] = {selection};
   mixer[ui::kColorTextfieldSelectionBackground] = {selection};
   mixer[ui::kColorThrobber] = {ink};
@@ -8559,9 +8568,26 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
           {ShapeContextTokens::kButtonRadius, ShapeSysTokens::kSmall},""",
     )
 
-    # Give tonal buttons a crisp 1px hairline border (only prominent/text omit stroke).
+    # Give tonal buttons a crisp 1px hairline border and keep kText buttons truly transparent.
     md_text_button_cc = os.path.join(
         src, "ui", "views", "controls", "button", "md_text_button.cc"
+    )
+    patch_once(
+        md_text_button_cc,
+        "// Ass: keep kText buttons truly transparent until hovered.",
+        """    if (is_disabled) {
+      bg_color =
+          color_provider->GetColor(ui::kColorButtonBackgroundTonalDisabled);
+    }
+  }""",
+        """    if (is_disabled) {
+      bg_color =
+          color_provider->GetColor(ui::kColorButtonBackgroundTonalDisabled);
+    }
+  } else if (style_ == ui::ButtonStyle::kText) {
+    // Ass: keep kText buttons truly transparent until hovered.
+    bg_color = SK_ColorTRANSPARENT;
+  }""",
     )
     patch_once(
         md_text_button_cc,
@@ -8576,9 +8602,23 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
     stroke_color = SK_ColorTRANSPARENT;""",
     )
 
-    # Always draw crisp 1px hairline border on native bubbles.
+    # Always draw crisp 1px hairline border + decoupled elevation shadow +
+    # Liquid Glass veil on macOS native bubbles.
     bubble_border_cc = os.path.join(
         src, "ui", "views", "bubble", "bubble_border.cc"
+    )
+    patch_once(
+        bubble_border_cc,
+        "// Ass: macOS Liquid Glass transparency check.",
+        '#include "ui/wm/core/shadow_controller.h"',
+        """#include "ui/wm/core/shadow_controller.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+// Ass: macOS Liquid Glass transparency check.
+namespace views {
+bool AssMacReduceTransparencyEnabled();
+}
+#endif""",
     )
     patch_once(
         bubble_border_cc,
@@ -8587,6 +8627,119 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
                                      shadow_type != BubbleBorder::NO_SHADOW);""",
         """  // Ass: always draw 1px hairline border on non-shadowless bubbles.
   return draw_border_stroke.value_or(shadow_type != BubbleBorder::NO_SHADOW);""",
+    )
+    patch_once(
+        bubble_border_cc,
+        "// Ass: decouple elevation shadow from translucent Liquid Glass rim stroke.",
+        """void BubbleBorder::Paint(const views::View& view, gfx::Canvas* canvas) {
+  if (shadow_ == NO_SHADOW) {
+    PaintNoShadow(view, canvas);
+    return;
+  }
+
+  gfx::ScopedCanvas scoped(canvas);
+  SkRRect r_rect = GetClientRect(view);
+  canvas->sk_canvas()->clipRRect(r_rect, SkClipOp::kDifference,
+                                 true /*doAntiAlias*/);
+  DrawBorderAndShadowImpl(r_rect, &cc::PaintCanvas::drawRRect, canvas,
+                          view.GetColorProvider(), ShouldDrawStroke(),
+                          md_shadow_elevation_, shadow_);
+
+  if (visible_arrow_) {
+    PaintVisibleArrow(view, canvas);
+  }
+}""",
+        """void BubbleBorder::Paint(const views::View& view, gfx::Canvas* canvas) {
+  if (shadow_ == NO_SHADOW) {
+    PaintNoShadow(view, canvas);
+    return;
+  }
+
+  gfx::ScopedCanvas scoped(canvas);
+  SkRRect r_rect = GetClientRect(view);
+  canvas->sk_canvas()->clipRRect(r_rect, SkClipOp::kDifference,
+                                 true /*doAntiAlias*/);
+#if BUILDFLAG(IS_MAC)
+  // Ass: decouple elevation shadow from translucent Liquid Glass rim stroke.
+  const ui::ColorProvider* cp = view.GetColorProvider();
+  if (cp) {
+    // 1. Cast pure soft elevation shadow outside r_rect (full shadow strength).
+    cc::PaintFlags shadow_flags;
+    shadow_flags.setAntiAlias(true);
+    shadow_flags.setColor(SK_ColorWHITE);
+    shadow_flags.setLooper(gfx::CreateShadowDrawLooper(
+        GetShadowValues(cp, md_shadow_elevation_, shadow_)));
+    canvas->sk_canvas()->drawRRect(r_rect, shadow_flags);
+
+    // 2. Draw crisp 1px specular/hairline rim around r_rect.
+    if (ShouldDrawStroke()) {
+      SkRRect rim_rect = r_rect;
+      const SkScalar one_px = SkFloatToScalar(1.0f / canvas->image_scale());
+      rim_rect.outset(one_px, one_px);
+      cc::PaintFlags rim_flags;
+      rim_flags.setAntiAlias(true);
+      const SkColor bg = color().ResolveToSkColor(cp);
+      const bool dark =
+          (SkColorGetR(bg) * 299 + SkColorGetG(bg) * 587 + SkColorGetB(bg) * 114) <
+          128000;
+      const SkColor rim_color =
+          AssMacReduceTransparencyEnabled()
+              ? cp->GetColor(ui::kColorBubbleBorder)
+              : (dark ? SkColorSetARGB(0x2A, 0xFF, 0xFF, 0xFF)
+                      : SkColorSetARGB(0x1C, 0x00, 0x00, 0x00));
+      rim_flags.setColor(rim_color);
+      canvas->sk_canvas()->drawRRect(rim_rect, rim_flags);
+    }
+  }
+#else
+  DrawBorderAndShadowImpl(r_rect, &cc::PaintCanvas::drawRRect, canvas,
+                          view.GetColorProvider(), ShouldDrawStroke(),
+                          md_shadow_elevation_, shadow_);
+#endif
+
+  if (visible_arrow_) {
+    PaintVisibleArrow(view, canvas);
+  }
+}""",
+    )
+    patch_once(
+        bubble_border_cc,
+        "// Ass: translucent Liquid Glass surface veil over NSGlassEffectView.",
+        """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+  // Fill the contents with a round-rect region to match the border images.
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kFill_Style);
+  flags.setColor(border_->color().ResolveToSkColor(view->GetColorProvider()));
+  gfx::RectF bounds(view->GetLocalBounds());
+  bounds.Inset(gfx::InsetsF(border_->GetInsets()));
+
+  canvas->sk_canvas()->drawRRect(
+      SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
+}""",
+        """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+  // Fill the contents with a round-rect region to match the border images.
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kFill_Style);
+  SkColor fill = border_->color().ResolveToSkColor(view->GetColorProvider());
+#if BUILDFLAG(IS_MAC)
+  // Ass: translucent Liquid Glass surface veil over NSGlassEffectView.
+  if (border_->shadow() == BubbleBorder::STANDARD_SHADOW &&
+      !AssMacReduceTransparencyEnabled() && SkColorGetA(fill) == 0xFF) {
+    const bool dark =
+        (SkColorGetR(fill) * 299 + SkColorGetG(fill) * 587 +
+         SkColorGetB(fill) * 114) < 128000;
+    fill = SkColorSetA(fill, dark ? 0x26 : 0x58);
+  }
+#endif
+  flags.setColor(fill);
+  gfx::RectF bounds(view->GetLocalBounds());
+  bounds.Inset(gfx::InsetsF(border_->GetInsets()));
+
+  canvas->sk_canvas()->drawRRect(
+      SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
+}""",
     )
 
     # Permission prompt buttons: crisp Ass hierarchy (Allow = solid ink primary,
@@ -8969,6 +9122,1012 @@ void StartupBrowserCreatorImpl::MaybeToggleFullscreen(""",
         process_startup == chrome::startup::IsProcessStartup::kYes,
         is_post_crash_launch);
   }""",
+    )
+
+    # 37. Systemic Ass Native Bubble Overhaul:
+    # - Anchor all LocationBarBubbleDelegateView bubbles (30+: Passwords,
+    #   Biometric Screen Lock, Autofill Address/Card/IBAN/Reauth, Translate,
+    #   File System Access, Choosers, Sharing, Intent Picker) cleanly inside
+    #   the top-right corner of the active web viewport (`contents_container`,
+    #   16px x 14px inset) across all 4 layouts (Left/Right Sidebar, Top Bar,
+    #   Compact Hover) instead of Chromium's hidden 0x0 top_container at (0,0).
+    # - Strip all hardcoded Google blue/green/red PNG & Lottie header cartoons
+    #   globally at LocationBarBubbleDelegateView + PasswordBubbleViewBase.
+    # - Apply unified Ass card craft (14px radius, 1px monochrome hairline
+    #   border, balanced margins) across all DIALOG_SHADOW bubbles and clean
+    #   up Password Manager branding to "Ass Passwords".
+    lbdv_h = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "location_bar",
+        "location_bar_bubble_delegate_view.h",
+    )
+    patch_once(
+        lbdv_h,
+        "gfx::Rect GetAnchorRect() const override;",
+        """  // views::BubbleDialogDelegateView:
+  gfx::Rect GetAnchorBoundsInScreen() const override;""",
+        """  // views::BubbleDialogDelegateView:
+  gfx::Rect GetAnchorRect() const override;
+  gfx::Rect GetAnchorBoundsInScreen() const override;""",
+    )
+
+    lbdv_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "location_bar",
+        "location_bar_bubble_delegate_view.cc",
+    )
+    patch_once(
+        lbdv_cc,
+        '#include "chrome/browser/ui/views/frame/top_container_view.h"',
+        '#include "chrome/browser/ui/views/frame/browser_view.h"',
+        """#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/top_container_view.h"
+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+#include "ui/gfx/geometry/rounded_corners_f.h\"""",
+    )
+    patch_once(
+        lbdv_cc,
+        "// Ass: unified compact monochrome card geometry for all location-bar bubbles.",
+        """  SetAccessibleWindowRole(GetAccessibleRoleForReason(display_reason_));
+}""",
+        """  SetAccessibleWindowRole(GetAccessibleRoleForReason(display_reason_));
+  // Ass: unified compact monochrome card geometry for all location-bar bubbles.
+  set_corner_radius(14);
+  set_frame_margins({.contents = gfx::Insets::TLBR(8, 14, 12, 14),
+                     .title = gfx::Insets::TLBR(12, 14, 4, 14),
+                     .footnote = gfx::Insets::TLBR(8, 14, 9, 14)});
+}""",
+    )
+    patch_once(
+        lbdv_cc,
+        "// Ass: strip Google cartoons, enforce 1px hairline border, and snap anchor.",
+        """  set_adjust_if_offscreen(true);
+  GetBubbleFrameView()->SetPreferredArrowAdjustment(
+      views::BubbleFrameView::PreferredArrowAdjustment::kOffset);
+  SizeToContents();""",
+        """  set_adjust_if_offscreen(true);
+  // Ass: strip Google cartoons, enforce 1px hairline border, and snap anchor.
+  if (auto* bf = GetBubbleFrameView()) {
+    bf->SetHeaderView(nullptr);
+    bf->SetPreferredArrowAdjustment(
+        views::BubbleFrameView::PreferredArrowAdjustment::kOffset);
+    if (auto* border = bf->bubble_border()) {
+      border->set_draw_border_stroke(true);
+      border->set_rounded_corners(gfx::RoundedCornersF(14));
+    }
+  }
+  OnAnchorBoundsChanged();
+  SizeToContents();""",
+    )
+    patch_once(
+        lbdv_cc,
+        "gfx::Rect LocationBarBubbleDelegateView::GetAnchorRect() const {",
+        """gfx::Rect LocationBarBubbleDelegateView::GetAnchorBoundsInScreen() const {""",
+        """gfx::Rect LocationBarBubbleDelegateView::GetAnchorRect() const {
+  BrowserView* browser_view = nullptr;
+  if (web_contents()) {
+    if (tabs::TabInterface* tab =
+            tabs::TabInterface::MaybeGetFromContents(web_contents())) {
+      if (BrowserWindowInterface* browser = tab->GetBrowserWindowInterface()) {
+        browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+      }
+    }
+  }
+  if (!browser_view && anchor_widget()) {
+    browser_view = BrowserView::GetBrowserViewForNativeWindow(
+        anchor_widget()->GetNativeWindow());
+  }
+  if (browser_view && browser_view->contents_container() &&
+      browser_view->contents_container()->IsDrawn()) {
+    views::View* anchor_view = GetAnchorView();
+    const bool use_ass_viewport_anchor =
+        !anchor_view || !anchor_view->IsDrawn() ||
+        anchor_view == browser_view->top_container() ||
+        anchor_view == browser_view->GetLocationBarView() ||
+        anchor_view->height() <= 4;
+    if (use_ass_viewport_anchor) {
+      const gfx::Rect vp =
+          browser_view->contents_container()->GetBoundsInScreen();
+      if (!vp.IsEmpty()) {
+        const int x = base::i18n::IsRTL() ? (vp.x() + 16) : (vp.right() - 16);
+        return gfx::Rect(x, vp.y() + 14, 0, 0);
+      }
+    }
+  }
+  return views::BubbleDialogDelegateView::GetAnchorRect();
+}
+
+gfx::Rect LocationBarBubbleDelegateView::GetAnchorBoundsInScreen() const {""",
+    )
+
+    native_widget_mac_mm = os.path.join(
+        src, "ui", "views", "widget", "native_widget_mac.mm"
+    )
+    patch_once(
+        native_widget_mac_mm,
+        "#import <QuartzCore/QuartzCore.h>",
+        "#import <Cocoa/Cocoa.h>",
+        "#import <Cocoa/Cocoa.h>\n#import <QuartzCore/QuartzCore.h>",
+    )
+    patch_once(
+        native_widget_mac_mm,
+        "void AssInstallBubbleLiquidGlassMac(",
+        """}  // namespace internal
+}  // namespace views""",
+        """}  // namespace internal
+
+// Ass: Native macOS Liquid Glass + 120Hz --ease-out motion for all Chromium
+// BubbleDialogDelegate bubbles (Passwords, Biometric, Permissions, Autofill,
+// Translate, Choosers, etc.).
+namespace {
+NSString* const kAssBubbleGlassId = @"dev.ass.browser.BubbleLiquidGlass";
+}  // namespace
+
+bool AssMacReduceTransparencyEnabled() {
+  @autoreleasepool {
+    return [[NSWorkspace sharedWorkspace]
+        accessibilityDisplayShouldReduceTransparency];
+  }
+}
+
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    [nsw setOpaque:NO];
+    [nsw setBackgroundColor:[NSColor clearColor]];
+    [nsw setHasShadow:NO];
+
+    if (AssMacReduceTransparencyEnabled()) {
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          [sub removeFromSuperview];
+        }
+      }
+      return;
+    }
+
+    const NSRect content_bounds = [content bounds];
+    CGFloat x = static_cast<CGFloat>(dip_rect_in_window.x());
+    CGFloat w = static_cast<CGFloat>(dip_rect_in_window.width());
+    CGFloat h = static_cast<CGFloat>(dip_rect_in_window.height());
+    CGFloat y = [content isFlipped]
+                    ? static_cast<CGFloat>(dip_rect_in_window.y())
+                    : (content_bounds.size.height -
+                       static_cast<CGFloat>(dip_rect_in_window.y()) - h);
+    NSRect target_frame = (w > 0 && h > 0) ? NSMakeRect(x, y, w, h) : content_bounds;
+
+    if (@available(macOS 26.0, *)) {
+      NSGlassEffectView* glass = nil;
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          if ([sub isKindOfClass:[NSGlassEffectView class]]) {
+            glass = static_cast<NSGlassEffectView*>(sub);
+          } else {
+            [sub removeFromSuperview];
+          }
+        }
+      }
+      if (!glass) {
+        glass = [[NSGlassEffectView alloc] initWithFrame:target_frame];
+        glass.identifier = kAssBubbleGlassId;
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+      }
+      glass.frame = target_frame;
+      glass.autoresizingMask = NSViewNotSizable;
+      glass.style = NSGlassEffectViewStyleRegular;
+      glass.cornerRadius = static_cast<CGFloat>(corner_radius);
+      glass.appearance = [NSAppearance
+          appearanceNamed:(dark ? NSAppearanceNameDarkAqua
+                                : NSAppearanceNameAqua)];
+      glass.tintColor = nil;
+      if (@available(macOS 27.0, *)) {
+        glass.effectIsInteractive = NO;
+      }
+      return;
+    }
+
+    NSVisualEffectView* glass = nil;
+    for (NSView* sub in [content subviews]) {
+      if ([sub isKindOfClass:[NSVisualEffectView class]] &&
+          [sub.identifier isEqualToString:kAssBubbleGlassId]) {
+        glass = static_cast<NSVisualEffectView*>(sub);
+        break;
+      }
+    }
+    if (!glass) {
+      glass = [[NSVisualEffectView alloc] initWithFrame:target_frame];
+      glass.identifier = kAssBubbleGlassId;
+      glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      glass.state = NSVisualEffectStateActive;
+      glass.wantsLayer = YES;
+      [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+    }
+    glass.frame = target_frame;
+    glass.autoresizingMask = NSViewNotSizable;
+    glass.material =
+        dark ? NSVisualEffectMaterialHUDWindow : NSVisualEffectMaterialPopover;
+    glass.appearance = [NSAppearance
+        appearanceNamed:(dark ? NSAppearanceNameVibrantDark
+                              : NSAppearanceNameVibrantLight)];
+    glass.state = NSVisualEffectStateActive;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    glass.wantsLayer = YES;
+    if (CALayer* layer = glass.layer) {
+      layer.cornerRadius = static_cast<CGFloat>(corner_radius);
+      layer.masksToBounds = YES;
+    }
+  }
+}
+
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setAnimationBehavior:NSWindowAnimationBehaviorNone];
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    CAMediaTimingFunction* ease_out =
+        [CAMediaTimingFunction functionWithControlPoints:0.23f :1.0f :0.32f :1.0f];
+
+    [nsw setAlphaValue:0.0];
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* ctx) {
+          ctx.duration = reduce_motion ? 0.10 : 0.17;
+          ctx.timingFunction = ease_out;
+          [[nsw animator] setAlphaValue:1.0];
+        }
+        completionHandler:nil];
+
+    if (reduce_motion) {
+      return;
+    }
+
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    content.wantsLayer = YES;
+    CALayer* layer = content.layer;
+    if (!layer) {
+      return;
+    }
+    const CGRect lb = layer.bounds;
+    if (lb.size.width <= 0 || lb.size.height <= 0) {
+      return;
+    }
+    const BOOL flipped = [layer isGeometryFlipped];
+    const CGFloat top_y = flipped ? CGRectGetMinY(lb) : CGRectGetMaxY(lb);
+    const CGFloat dy = flipped ? -6.0 : 6.0;
+    const CGFloat px =
+        CGRectGetMinX(lb) + lb.size.width * (anchor_right ? 0.85 : 0.15);
+    const CGFloat ox = px - lb.size.width * layer.anchorPoint.x;
+    const CGFloat oy = top_y - lb.size.height * layer.anchorPoint.y;
+
+    CATransform3D start = CATransform3DIdentity;
+    start = CATransform3DTranslate(start, ox, oy + dy, 0.0);
+    start = CATransform3DScale(start, 0.96, 0.96, 1.0);
+    start = CATransform3DTranslate(start, -ox, -oy, 0.0);
+
+    CABasicAnimation* anim = [CABasicAnimation animationWithKeyPath:@"transform"];
+    anim.fromValue = [NSValue valueWithCATransform3D:start];
+    anim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    anim.duration = 0.17;
+    anim.timingFunction = ease_out;
+    anim.fillMode = kCAFillModeBackwards;
+    anim.removedOnCompletion = YES;
+    [layer removeAnimationForKey:@"assBubbleEnter"];
+    [layer addAnimation:anim forKey:@"assBubbleEnter"];
+  }
+}
+
+void AssPrepareBubbleExitMac(gfx::NativeWindow window) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    [nsw setAnimationBehavior:reduce_motion
+                                  ? NSWindowAnimationBehaviorNone
+                                  : NSWindowAnimationBehaviorUtilityWindow];
+  }
+}
+
+}  // namespace views""",
+    )
+
+    bddv_h = os.path.join(
+        src, "ui", "views", "bubble", "bubble_dialog_delegate_view.h"
+    )
+    patch_once(
+        bddv_h,
+        "void AssSyncBubbleLiquidGlass();",
+        """  void OnDeactivate();
+  void UpdateFrameColor();""",
+        """  void OnDeactivate();
+  void UpdateFrameColor();
+  void OnBubbleWidgetBoundsChanged();
+  void AssSyncBubbleLiquidGlass();""",
+    )
+    patch_once(
+        bddv_h,
+        "bool ass_enter_animated_ = false;",
+        "  bool autosize_ = false;",
+        "  bool autosize_ = false;\n  bool ass_enter_animated_ = false;",
+    )
+
+    bfv_cc = os.path.join(
+        src, "ui", "views", "bubble", "bubble_frame_view.cc"
+    )
+    patch_once(
+        bfv_cc,
+        "// Ass: keep layer-backed client_view transparent over macOS Liquid Glass.",
+        '#include "ui/views/bubble/bubble_dialog_delegate_view.h"',
+        """#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+// Ass: keep layer-backed client_view transparent over macOS Liquid Glass.
+namespace views {
+bool AssMacReduceTransparencyEnabled();
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark);
+}
+#endif""",
+    )
+    patch_once(
+        bfv_cc,
+        "// Ass: sync macOS Liquid Glass backdrop on ALL BubbleFrameView bubbles & dialogs.",
+        """  // Lay out the client view.
+  LayoutSuperclass<FrameView>(this);
+}""",
+        """  // Lay out the client view.
+  LayoutSuperclass<FrameView>(this);
+#if BUILDFLAG(IS_MAC)
+  // Ass: sync macOS Liquid Glass backdrop on ALL BubbleFrameView bubbles & dialogs.
+  if (bubble_border_ && bubble_border_->shadow() == BubbleBorder::STANDARD_SHADOW &&
+      GetWidget() && !GetWidget()->IsClosed()) {
+    const gfx::Rect card = GetContentsBounds();
+    if (!card.IsEmpty()) {
+      const ui::ColorProvider* cp = GetWidget()->GetColorProvider();
+      const SkColor bg = cp ? background_color().ResolveToSkColor(cp) : SK_ColorWHITE;
+      const bool dark =
+          (SkColorGetR(bg) * 299 + SkColorGetG(bg) * 587 + SkColorGetB(bg) * 114) <
+          128000;
+      const float radius = std::max(14.0f, bubble_border_->rounded_corners().upper_left());
+      AssInstallBubbleLiquidGlassMac(GetWidget()->GetNativeWindow(), card, radius, dark);
+    }
+  }
+#endif
+}""",
+    )
+    patch_once(
+        bfv_cc,
+        "// Ass: never paint an opaque solid client_view background over macOS Liquid Glass.",
+        """  if (client_view->layer()) {
+    const SkColor color =
+        background_color().ResolveToSkColor(GetWidget()->GetColorProvider());
+    const bool is_opaque = SkColor4f::FromColor(color).isOpaque();""",
+        """  if (client_view->layer()) {
+    const SkColor color =
+        background_color().ResolveToSkColor(GetWidget()->GetColorProvider());
+    // Ass: never paint an opaque solid client_view background over macOS Liquid Glass.
+    const bool is_opaque =
+        SkColor4f::FromColor(color).isOpaque()
+#if BUILDFLAG(IS_MAC)
+        && !(bubble_border_ &&
+             bubble_border_->shadow() == BubbleBorder::STANDARD_SHADOW &&
+             !AssMacReduceTransparencyEnabled())
+#endif
+        ;""",
+    )
+
+    dialog_del_cc = os.path.join(
+        src, "ui", "views", "window", "dialog_delegate.cc"
+    )
+    patch_once(
+        dialog_del_cc,
+        "// Ass: disable square native AppKit shadow so Liquid Glass + elevation-3 shadow render cleanly.",
+        """  if (!dialog || dialog->use_custom_frame()) {
+    params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
+    params.remove_standard_frame = true;
+#if !BUILDFLAG(IS_MAC)
+    // Except on Mac, the bubble frame includes its own shadow; remove any
+    // native shadowing. On Mac, the window server provides the shadow.
+    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+#endif
+  }""",
+        """  if (!dialog || dialog->use_custom_frame()) {
+    params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
+    params.remove_standard_frame = true;
+    // Ass: disable square native AppKit shadow so Liquid Glass + elevation-3 shadow render cleanly.
+    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+  }""",
+    )
+    patch_once(
+        dialog_del_cc,
+        "// Ass: real macOS Liquid Glass + elevation-3 shadow + 14px corners on all DialogDelegate sheets (JS alert/confirm/prompt, auth, etc.).",
+        """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+    Widget* widget) {
+  const BubbleBorder::Shadow kShadow = BubbleBorder::DIALOG_SHADOW;
+  std::unique_ptr<BubbleBorder> border =
+      std::make_unique<BubbleBorder>(BubbleBorder::FLOAT, kShadow);
+
+  DialogDelegate* delegate = widget->widget_delegate()->AsDialogDelegate();
+  std::unique_ptr<views::BubbleFrameView> frame;
+
+  if (delegate) {
+    const FrameMargins& margins = delegate->frame_margins();
+    frame = std::make_unique<BubbleFrameView>(margins.title, gfx::Insets());
+    if (delegate->GetParams().round_corners) {
+      border->set_rounded_corners(
+          gfx::RoundedCornersF(delegate->GetCornerRadius()));
+    }""",
+        """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+    Widget* widget) {
+#if BUILDFLAG(IS_MAC)
+  // Ass: real macOS Liquid Glass + elevation-3 shadow + 14px corners on all DialogDelegate sheets (JS alert/confirm/prompt, auth, etc.).
+  const BubbleBorder::Shadow kShadow = BubbleBorder::STANDARD_SHADOW;
+#else
+  const BubbleBorder::Shadow kShadow = BubbleBorder::DIALOG_SHADOW;
+#endif
+  std::unique_ptr<BubbleBorder> border =
+      std::make_unique<BubbleBorder>(BubbleBorder::FLOAT, kShadow);
+#if BUILDFLAG(IS_MAC)
+  border->set_md_shadow_elevation(3);
+  border->set_draw_border_stroke(true);
+#endif
+
+  DialogDelegate* delegate = widget->widget_delegate()->AsDialogDelegate();
+  std::unique_ptr<views::BubbleFrameView> frame;
+
+  if (delegate) {
+    const FrameMargins& margins = delegate->frame_margins();
+    frame = std::make_unique<BubbleFrameView>(margins.title, gfx::Insets());
+    if (delegate->GetParams().round_corners) {
+#if BUILDFLAG(IS_MAC)
+      if (!delegate->corner_radius().has_value()) {
+        delegate->set_corner_radius(14);
+      }
+#endif
+      border->set_rounded_corners(
+          gfx::RoundedCornersF(delegate->GetCornerRadius()));
+    }""",
+    )
+
+    chooser_cc = os.path.join(
+        src, "chrome", "browser", "ui", "views", "device_chooser_content_view.cc"
+    )
+    patch_once(
+        chooser_cc,
+        "// Ass: compact sleek hardware device chooser over Liquid Glass (no bare white slab).",
+        """  SetPreferredSize(gfx::Size(402, 320));""",
+        """  // Ass: compact sleek hardware device chooser over Liquid Glass (no bare white slab).
+  SetPreferredSize(gfx::Size(272, 148));""",
+    )
+    patch_once(
+        chooser_cc,
+        "table_parent_->SetBackgroundColor(std::nullopt);",
+        """  table_parent_ = AddChildView(
+      views::TableView::CreateScrollViewWithTable(std::move(table_view)));
+  if (chooser_controller_->ShouldShowSelectAllCheckbox()) {
+    // This will be using the BoxLayout manager.
+    // Set min and max height, otherwise CalculatePreferredSize() will be
+    // called, returning 0, 0 always.
+    table_parent_->ClipHeightTo(320, 320);
+  }""",
+        """  table_parent_ = AddChildView(
+      views::TableView::CreateScrollViewWithTable(std::move(table_view)));
+  table_parent_->SetBackgroundColor(std::nullopt);
+  table_parent_->SetDrawOverflowIndicator(false);
+  if (chooser_controller_->ShouldShowSelectAllCheckbox()) {
+    table_parent_->ClipHeightTo(148, 148);
+  }""",
+    )
+
+    chooser_ui_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "permissions",
+        "chooser_bubble_ui.cc",
+    )
+    patch_once(
+        chooser_ui_cc,
+        "// Ass: compact 320px width for USB/Bluetooth/Serial/HID chooser bubbles.",
+        """  SetLayoutManager(std::make_unique<views::FillLayout>());
+  device_chooser_content_view_ =""",
+        """  // Ass: compact 320px width for USB/Bluetooth/Serial/HID chooser bubbles.
+  set_fixed_width(320);
+  SetLayoutManager(std::make_unique<views::FillLayout>());
+  device_chooser_content_view_ =""",
+    )
+    patch_once(
+        chooser_ui_cc,
+        "// Ass: wrap long origin titles so chooser stays 320px compact.",
+        """void ChooserBubbleUiViewDelegate::AddedToWidget() {
+  GetBubbleFrameView()->SetTitleView(CreateTitleOriginLabel(GetWindowTitle()));
+}""",
+        """void ChooserBubbleUiViewDelegate::AddedToWidget() {
+  auto title = CreateTitleOriginLabel(GetWindowTitle());
+  // Ass: wrap long origin titles so chooser stays 320px compact.
+  title->SetMultiLine(true);
+  title->SetAllowCharacterBreak(true);
+  title->SetMaximumWidth(288);
+  GetBubbleFrameView()->SetTitleView(std::move(title));
+}""",
+    )
+
+    msg_box_cc = os.path.join(
+        src, "ui", "views", "controls", "message_box_view.cc"
+    )
+    patch_once(
+        msg_box_cc,
+        ".SetBackgroundColor(std::nullopt)",
+        """          Builder<ScrollView>()
+              .CopyAddressTo(&scroll_view_)
+              .ClipHeightTo(0, provider->GetDistanceMetric(
+                                   DISTANCE_DIALOG_SCROLLABLE_AREA_MAX_HEIGHT))
+              .SetContents(std::move(message_contents)),""",
+        """          Builder<ScrollView>()
+              .CopyAddressTo(&scroll_view_)
+              .SetBackgroundColor(std::nullopt)
+              .ClipHeightTo(0, provider->GetDistanceMetric(
+                                   DISTANCE_DIALOG_SCROLLABLE_AREA_MAX_HEIGHT))
+              .SetContents(std::move(message_contents)),""",
+    )
+
+    js_modal_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "javascript_tab_modal_dialog_view_views.cc",
+    )
+    patch_once(
+        js_modal_cc,
+        "// Ass: compact 320px Liquid Glass tab-modal alert/confirm/prompt sheet.",
+        """  SetModalType(ui::mojom::ModalType::kChild);""",
+        """  // Ass: compact 320px Liquid Glass tab-modal alert/confirm/prompt sheet.
+  set_fixed_width(320);
+  SetModalType(ui::mojom::ModalType::kChild);""",
+    )
+
+    bddv_cc = os.path.join(
+        src, "ui", "views", "bubble", "bubble_dialog_delegate_view.cc"
+    )
+    patch_once(
+        bddv_cc,
+        "void AssInstallBubbleLiquidGlassMac(",
+        "namespace views {",
+        """namespace views {
+#if BUILDFLAG(IS_MAC)
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark);
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right);
+void AssPrepareBubbleExitMac(gfx::NativeWindow window);
+#endif""",
+    )
+    patch_once(
+        bddv_cc,
+        "owner_->OnBubbleWidgetBoundsChanged();",
+        """  void OnWidgetBoundsChanged(Widget* widget, const gfx::Rect& bounds) override {
+    owner_->OnWidgetBoundsChanged(widget, bounds);
+  }""",
+        """  void OnWidgetBoundsChanged(Widget* widget, const gfx::Rect& bounds) override {
+    owner_->OnBubbleWidgetBoundsChanged();
+    owner_->OnWidgetBoundsChanged(widget, bounds);
+  }""",
+    )
+    patch_once(
+        bddv_cc,
+        "// Ass: crisp Liquid Glass elevation-3 shadow, 1px rim, and 14px radius on all dialog bubbles.",
+        """  border->set_draw_border_stroke(border_style_.draw_border_stroke);
+
+  if (GetParams().round_corners) {
+    border->set_rounded_corners(gfx::RoundedCornersF(GetCornerRadius()));
+  }""",
+        """  // Ass: crisp Liquid Glass elevation-3 shadow, 1px rim, and 14px radius on all dialog bubbles.
+  if (GetShadow() == BubbleBorder::STANDARD_SHADOW) {
+    if (!shadow_config_.elevation.has_value()) {
+      border->set_md_shadow_elevation(3);
+    }
+    border->set_draw_border_stroke(
+        border_style_.draw_border_stroke.value_or(true));
+  } else {
+    border->set_draw_border_stroke(border_style_.draw_border_stroke);
+  }
+
+  if (GetParams().round_corners) {
+    if (GetShadow() == BubbleBorder::STANDARD_SHADOW &&
+        !corner_radius().has_value()) {
+      set_corner_radius(14);
+    }
+    border->set_rounded_corners(gfx::RoundedCornersF(GetCornerRadius()));
+  }""",
+    )
+    patch_once(
+        bddv_cc,
+        "client_view->layer()->SetFillsBoundsOpaquely(false);",
+        """  client_view->SetPaintToLayer(layer_type());
+  client_view->layer()->SetRoundedCornerRadius(
+      gfx::RoundedCornersF(GetCornerRadius()));
+  client_view->layer()->SetIsFastRoundedCorner(true);""",
+        """  client_view->SetPaintToLayer(layer_type());
+  client_view->layer()->SetFillsBoundsOpaquely(false);
+  client_view->layer()->SetRoundedCornerRadius(
+      gfx::RoundedCornersF(GetCornerRadius()));
+  client_view->layer()->SetIsFastRoundedCorner(true);""",
+    )
+    patch_once(
+        bddv_cc,
+        "AssPrepareBubbleExitMac(GetWidget()->GetNativeWindow());",
+        """void BubbleDialogDelegate::OnBubbleWidgetClosing() {""",
+        """void BubbleDialogDelegate::OnBubbleWidgetClosing() {
+#if BUILDFLAG(IS_MAC)
+  if (GetWidget() && GetShadow() == BubbleBorder::STANDARD_SHADOW) {
+    AssPrepareBubbleExitMac(GetWidget()->GetNativeWindow());
+  }
+#endif""",
+    )
+    patch_once(
+        bddv_cc,
+        "// Ass: upgrade macOS dialog bubbles to STANDARD_SHADOW so Liquid Glass + soft elevation-3 shadow breathe cleanly.",
+        """BubbleBorder::Shadow BubbleDialogDelegate::GetShadow() const {
+  if (!Widget::IsWindowCompositingSupported()) {
+    return BubbleBorder::Shadow::NO_SHADOW;
+  }
+  return shadow_config_.shadow_type;
+}""",
+        """BubbleBorder::Shadow BubbleDialogDelegate::GetShadow() const {
+  if (!Widget::IsWindowCompositingSupported()) {
+    return BubbleBorder::Shadow::NO_SHADOW;
+  }
+#if BUILDFLAG(IS_MAC)
+  // Ass: upgrade macOS dialog bubbles to STANDARD_SHADOW so Liquid Glass + soft elevation-3 shadow breathe cleanly.
+  if (shadow_config_.shadow_type == BubbleBorder::DIALOG_SHADOW &&
+      GetParams().round_corners) {
+    return BubbleBorder::STANDARD_SHADOW;
+  }
+#endif
+  return shadow_config_.shadow_type;
+}""",
+    )
+    patch_once(
+        bddv_cc,
+        "void BubbleDialogDelegate::AssSyncBubbleLiquidGlass() {",
+        """  if (contents_layer_opaque) {
+    CHECK(contents_view->background())
+        << "If contents paint to an opaque layer, the bubble border background "
+           "won't show through, so explicitly paint a background color";
+  }
+}""",
+        """  if (contents_layer_opaque) {
+    CHECK(contents_view->background())
+        << "If contents paint to an opaque layer, the bubble border background "
+           "won't show through, so explicitly paint a background color";
+  }
+  AssSyncBubbleLiquidGlass();
+}
+
+void BubbleDialogDelegate::OnBubbleWidgetBoundsChanged() {
+  AssSyncBubbleLiquidGlass();
+}
+
+void BubbleDialogDelegate::AssSyncBubbleLiquidGlass() {
+#if BUILDFLAG(IS_MAC)
+  if (GetShadow() != BubbleBorder::STANDARD_SHADOW) {
+    return;
+  }
+  Widget* widget = GetWidget();
+  BubbleFrameView* frame_view = GetBubbleFrameView();
+  if (!widget || widget->IsClosed() || !frame_view) {
+    return;
+  }
+  const gfx::Rect card_bounds = frame_view->GetContentsBounds();
+  if (card_bounds.IsEmpty()) {
+    return;
+  }
+  const ui::ColorProvider* cp = widget->GetColorProvider();
+  const SkColor bg = cp ? background_color().ResolveToSkColor(cp) : SK_ColorWHITE;
+  const bool dark =
+      (SkColorGetR(bg) * 299 + SkColorGetG(bg) * 587 + SkColorGetB(bg) * 114) <
+      128000;
+  AssInstallBubbleLiquidGlassMac(widget->GetNativeWindow(), card_bounds,
+                                 static_cast<float>(GetCornerRadius()), dark);
+#endif
+}""",
+    )
+    patch_once(
+        bddv_cc,
+        "AssAnimateBubbleEnterMac(GetWidget()->GetNativeWindow(),",
+        """    bubble_shown_time_ = base::TimeTicks::Now();
+  } else {
+    if (bubble_shown_time_.has_value()) {
+      bubble_shown_duration_ += base::TimeTicks::Now() - *bubble_shown_time_;
+      bubble_shown_time_.reset();
+    }
+  }""",
+        """    bubble_shown_time_ = base::TimeTicks::Now();
+#if BUILDFLAG(IS_MAC)
+    AssSyncBubbleLiquidGlass();
+    if (!ass_enter_animated_ && GetShadow() == BubbleBorder::STANDARD_SHADOW) {
+      ass_enter_animated_ = true;
+      const bool anchor_right =
+          (static_cast<int>(arrow()) & BubbleBorder::ArrowMask::RIGHT) != 0;
+      AssAnimateBubbleEnterMac(GetWidget()->GetNativeWindow(), anchor_right);
+    }
+#endif
+  } else {
+    ass_enter_animated_ = false;
+    if (bubble_shown_time_.has_value()) {
+      bubble_shown_duration_ += base::TimeTicks::Now() - *bubble_shown_time_;
+      bubble_shown_time_.reset();
+    }
+  }""",
+    )
+
+    pw_base_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "passwords",
+        "password_bubble_view_base.cc",
+    )
+    patch_once(
+        pw_base_cc,
+        "// Ass: never render Google multi-color password/biometric header cartoons.",
+        """void PasswordBubbleViewBase::SetBubbleHeader(int light_image_id,
+                                             int dark_image_id) {
+  ui::ResourceBundle& bundle = ui::ResourceBundle::GetSharedInstance();
+  auto image_view = std::make_unique<ThemeTrackingNonAccessibleImageView>(
+      *bundle.GetImageSkiaNamed(light_image_id),
+      *bundle.GetImageSkiaNamed(dark_image_id),
+      base::BindRepeating(&views::BubbleDialogDelegate::background_color,
+                          base::Unretained(this)));
+
+  gfx::Size preferred_size = image_view->GetPreferredSize();
+  if (preferred_size.width()) {
+    const float scale =
+        static_cast<float>(ChromeLayoutProvider::Get()->GetDistanceMetric(
+            views::DISTANCE_BUBBLE_PREFERRED_WIDTH)) /
+        preferred_size.width();
+    preferred_size = gfx::ScaleToRoundedSize(preferred_size, scale);
+    image_view->SetImageSize(preferred_size);
+  }
+  GetBubbleFrameView()->SetHeaderView(std::move(image_view));
+}
+
+void PasswordBubbleViewBase::SetBubbleHeaderLottie(int lottie_image_id) {
+  ui::ResourceBundle& bundle = ui::ResourceBundle::GetSharedInstance();
+  auto image_view = std::make_unique<views::ImageView>(
+      bundle.GetThemedLottieImageNamed(lottie_image_id));
+  image_view->GetViewAccessibility().SetIsInvisible(true);
+
+  gfx::Size preferred_size = image_view->GetPreferredSize();
+  if (preferred_size.width()) {
+    const float scale =
+        static_cast<float>(ChromeLayoutProvider::Get()->GetDistanceMetric(
+            views::DISTANCE_BUBBLE_PREFERRED_WIDTH)) /
+        preferred_size.width();
+    preferred_size = gfx::ScaleToRoundedSize(preferred_size, scale);
+    image_view->SetImageSize(preferred_size);
+  }
+  GetBubbleFrameView()->SetHeaderView(std::move(image_view));
+}""",
+        """void PasswordBubbleViewBase::SetBubbleHeader(int /*light_image_id*/,
+                                             int /*dark_image_id*/) {
+  // Ass: never render Google multi-color password/biometric header cartoons.
+}
+
+void PasswordBubbleViewBase::SetBubbleHeaderLottie(int /*lottie_image_id*/) {
+  // Ass: never render Google multi-color password Lottie cartoons.
+}""",
+    )
+
+    # Sleek macOS-scale native bubble proportions (288-296px width, 28-30px
+    # controls, tight 12-14px margins instead of Chrome's bloated 448px slabs).
+    layout_prov_cc = os.path.join(
+        src, "ui", "views", "layout", "layout_provider.cc"
+    )
+    patch_once(
+        layout_prov_cc,
+        "// Ass: sleek compact macOS bubble & control proportions.",
+        """    case DISTANCE_BUBBLE_PREFERRED_WIDTH:
+      return kSmallDialogWidth;
+    case DISTANCE_BUTTON_HORIZONTAL_PADDING:
+      return 16;
+    case DISTANCE_BUTTON_MAX_LINKABLE_WIDTH:
+      return 112;
+    case DISTANCE_CLOSE_BUTTON_MARGIN:
+      return 20;
+    case DISTANCE_CONTROL_LIST_VERTICAL:
+      return 12;
+    case DISTANCE_CONTROL_VERTICAL_TEXT_PADDING:
+      return 10;
+    case DISTANCE_TABLE_VERTICAL_TEXT_PADDING:
+      return 6;
+    case DISTANCE_DIALOG_BUTTON_MINIMUM_WIDTH:
+      // Minimum label size plus padding.
+      return 32 + 2 * GetDistanceMetric(DISTANCE_BUTTON_HORIZONTAL_PADDING);
+    case DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_CONTROL:
+      return 24;
+    case DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_TEXT:
+      // This is reduced so there is about the same amount of visible
+      // whitespace, compensating for the text's internal leading.
+      return GetDistanceMetric(DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_CONTROL) -
+             8;
+    case DISTANCE_DIALOG_CONTENT_MARGIN_TOP_CONTROL:
+      return 16;""",
+        """    // Ass: sleek compact macOS bubble & control proportions.
+    case DISTANCE_BUBBLE_PREFERRED_WIDTH:
+      return 288;
+    case DISTANCE_BUTTON_HORIZONTAL_PADDING:
+      return 12;
+    case DISTANCE_BUTTON_MAX_LINKABLE_WIDTH:
+      return 112;
+    case DISTANCE_CLOSE_BUTTON_MARGIN:
+      return 14;
+    case DISTANCE_CONTROL_LIST_VERTICAL:
+      return 8;
+    case DISTANCE_CONTROL_VERTICAL_TEXT_PADDING:
+      return 6;
+    case DISTANCE_TABLE_VERTICAL_TEXT_PADDING:
+      return 6;
+    case DISTANCE_DIALOG_BUTTON_MINIMUM_WIDTH:
+      // Minimum label size plus padding.
+      return 28 + 2 * GetDistanceMetric(DISTANCE_BUTTON_HORIZONTAL_PADDING);
+    case DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_CONTROL:
+      return 14;
+    case DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_TEXT:
+      return GetDistanceMetric(DISTANCE_DIALOG_CONTENT_MARGIN_BOTTOM_CONTROL) -
+             6;
+    case DISTANCE_DIALOG_CONTENT_MARGIN_TOP_CONTROL:
+      return 10;""",
+    )
+
+    chrome_layout_prov_cc = os.path.join(
+        src, "chrome", "browser", "ui", "views", "chrome_layout_provider.cc"
+    )
+    patch_once(
+        chrome_layout_prov_cc,
+        "// Ass: compact dialog insets for sleek Liquid Glass bubbles.",
+        """    case views::INSETS_DIALOG:
+    case views::INSETS_DIALOG_SUBSECTION: {
+      return gfx::Insets::VH(20, 20);
+    }
+    case views::INSETS_DIALOG_FOOTNOTE: {
+      return gfx::Insets::TLBR(10, 20, 15, 20);
+    }""",
+        """    // Ass: compact dialog insets for sleek Liquid Glass bubbles.
+    case views::INSETS_DIALOG:
+    case views::INSETS_DIALOG_SUBSECTION: {
+      return gfx::Insets::VH(14, 14);
+    }
+    case views::INSETS_DIALOG_FOOTNOTE: {
+      return gfx::Insets::TLBR(8, 14, 9, 14);
+    }""",
+    )
+
+    pw_save_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "passwords",
+        "password_save_update_view.cc",
+    )
+    patch_once(
+        pw_save_cc,
+        "// Ass: compact 296px popover width and quiet left text action for Never.",
+        """      // Use "Medium" dialog width, per UX preference for wider dialogs.
+      set_fixed_width(views::LayoutProvider::Get()->GetDistanceMetric(
+          views::DISTANCE_MODAL_DIALOG_PREFERRED_WIDTH));
+      // 3-button save dialog variant.
+      extra_view_ = SetExtraView(std::make_unique<views::MdTextButton>());
+      extra_view_->SetProperty(views::kElementIdentifierKey,
+                               kExtraButtonElementId);
+      extra_view_->SetCallback(
+          base::BindOnce(button_clicked, base::Unretained(this),
+                         &Controller::OnNeverForThisSiteClicked));
+      extra_view_->SetStyle(
+          GetDialogButtonStyle(ui::mojom::DialogButton::kCancel));""",
+        """      // Ass: compact 296px popover width and quiet left text action for Never.
+      set_fixed_width(296);
+      // 3-button save dialog variant.
+      extra_view_ = SetExtraView(std::make_unique<views::MdTextButton>());
+      extra_view_->SetProperty(views::kElementIdentifierKey,
+                               kExtraButtonElementId);
+      extra_view_->SetCallback(
+          base::BindOnce(button_clicked, base::Unretained(this),
+                         &Controller::OnNeverForThisSiteClicked));
+      extra_view_->SetStyle(ui::ButtonStyle::kText);
+      extra_view_->SetMinSize(gfx::Size(0, 0));""",
+    )
+    patch_once(
+        pw_save_cc,
+        "// Ass: pure monochrome title without stock Chrome grey key icon.",
+        """  SetShowIcon(true);
+  SetFootnoteView(CreateFooterView());""",
+        """  // Ass: pure monochrome title without stock Chrome grey key icon.
+  SetShowIcon(false);
+  SetFootnoteView(CreateFooterView());""",
+    )
+    patch_once(
+        pw_save_cc,
+        "// Ass: clean local-storage footer copy without Google Password Manager chrome.",
+        """  return CreateGooglePasswordManagerLabel(
+      /*text_message_id=*/
+      IDS_PASSWORD_BUBBLES_FOOTER_SAVING_ON_DEVICE,
+      /*link_message_id=*/
+      IDS_PASSWORD_MANAGER_BRAND_NAME, open_password_manager_closure);""",
+        """  // Ass: clean local-storage footer copy without Google Password Manager chrome.
+  auto label = std::make_unique<views::StyledLabel>();
+  const std::u16string prefix = u"Saved locally in ";
+  const std::u16string link = u"Ass Passwords";
+  label->SetText(prefix + link + u".");
+  label->SetTextContext(views::style::CONTEXT_BUBBLE_FOOTER);
+  label->SetDefaultTextStyle(views::style::STYLE_SECONDARY);
+  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  label->AddStyleRange(
+      gfx::Range(prefix.length(), prefix.length() + link.length()),
+      views::StyledLabel::RangeStyleInfo::CreateForLink(
+          open_password_manager_closure));
+  return label;""",
+    )
+
+    pw_utils_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "passwords",
+        "views_utils.cc",
+    )
+    patch_once(
+        pw_utils_cc,
+        "// Ass: rebrand Google Password Manager link text to Ass Passwords.",
+        """  const std::u16string link = l10n_util::GetStringUTF16(link_message_id);
+
+  size_t link_offset;""",
+        """  // Ass: rebrand Google Password Manager link text to Ass Passwords.
+  std::u16string link = l10n_util::GetStringUTF16(link_message_id);
+  if (link.find(u"Password Manager") != std::u16string::npos) {
+    link = u"Ass Passwords";
+  }
+
+  size_t link_offset;""",
     )
 
     if _DRY_RUN:
