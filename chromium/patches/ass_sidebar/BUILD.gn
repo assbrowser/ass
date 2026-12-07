@@ -6,6 +6,8 @@
 
 source_set("ass_sidebar") {
   sources = [
+    "ass_agent_overlay_widget.cc",
+    "ass_agent_overlay_widget.h",
     "ass_chrome_web_delegate.cc",
     "ass_chrome_web_delegate.h",
     "ass_cmdk_widget.cc",

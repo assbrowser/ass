@@ -170,12 +170,13 @@ InternalChromeHostForAssHost(std::string_view ass_host) {
 
 bool IsHandledAssChromeHost(std::string_view host) {
   return host == kChromeChromeHost || host == kChromeCmdkHost ||
-         host == kChromePopoverHost || host == kChromeStartHost ||
-         host == kChromeThemeHost || host == kChromeSettingsHost ||
-         host == kChromeAgentsHost || host == kChromeExtensionsHost ||
-         host == kChromeHistoryHost || host == kChromeDownloadsHost ||
-         host == kChromeLibraryHost || host == kChromeAboutHost ||
-         host == kChromeWelcomeHost || host == kChromeResourcesHost;
+         host == kChromePopoverHost || host == kChromeAgentOverlayHost ||
+         host == kChromeStartHost || host == kChromeThemeHost ||
+         host == kChromeSettingsHost || host == kChromeAgentsHost ||
+         host == kChromeExtensionsHost || host == kChromeHistoryHost ||
+         host == kChromeDownloadsHost || host == kChromeLibraryHost ||
+         host == kChromeAboutHost || host == kChromeWelcomeHost ||
+         host == kChromeResourcesHost;
 }
 
 bool ShouldUseDefaultPartitionForSession(const GURL &url) {
@@ -671,7 +672,7 @@ AssWebUIController::AssWebUIController(content::WebUI *web_ui, const GURL &url)
     return;
   }
 
-  if (host == kChromeResourcesHost) {
+  if (host == kChromeResourcesHost || host == kChromeAgentOverlayHost) {
     return;
   }
 

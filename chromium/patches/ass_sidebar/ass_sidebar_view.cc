@@ -2,6 +2,7 @@
 // BSD-3-Clause license that can be found in the LICENSE file.
 
 #include "chrome/browser/ass_sidebar/ass_sidebar_view.h"
+#include "chrome/browser/ass_sidebar/ass_agent_overlay_widget.h"
 #include "chrome/browser/ass_sidebar/ass_cmdk_widget.h"
 #include "chrome/browser/ass_sidebar/ass_library_view.h"
 #include "chrome/browser/ass_sidebar/ass_modal_widget.h"
@@ -1168,6 +1169,7 @@ AssSidebarView::~AssSidebarView() {
   hover_event_monitor_.reset();
   hover_event_observer_.reset();
   hover_overlay_.reset();
+  agent_overlay_.reset();
   if (web_view_ && web_view_->GetWebContents()) {
     web_view_->GetWebContents()->SetDelegate(nullptr);
   }
@@ -1192,6 +1194,17 @@ AssSidebarView::~AssSidebarView() {
 void AssSidebarView::SetPeekAnchorView(views::View *anchor) {
   content_anchor_ = anchor;
   AssPeekWidget::RegisterBrowserAnchor(browser_, anchor);
+  if (anchor && browser_) {
+    if (!agent_overlay_) {
+      agent_overlay_ = std::make_unique<AssAgentOverlayWidget>(browser_, anchor);
+    } else {
+      agent_overlay_->SetContentAnchor(anchor);
+    }
+    agent_overlay_->SetDark(palette_.dark);
+    agent_overlay_->SyncNow();
+  } else {
+    agent_overlay_.reset();
+  }
 }
 
 void AssSidebarView::SetLibraryView(AssLibraryView *view) {
@@ -1601,6 +1614,9 @@ void AssSidebarView::OnFullscreenChanged() {
 #endif
   SetVisible(!content_fs);
   SetID(content_fs ? 3 : (right_side_ ? 2 : 1));
+  if (agent_overlay_) {
+    agent_overlay_->SetSuppressed(content_fs);
+  }
   RefreshPalette();
   SyncWebChromeMode();
   PreferredSizeChanged();
@@ -1617,6 +1633,9 @@ void AssSidebarView::AddedToWidget() {
   web_delegate_.set_focus_manager(GetFocusManager());
   RefreshPalette();
   UpdateHoverMonitor();
+  if (agent_overlay_) {
+    agent_overlay_->SyncNow();
+  }
   if (!wheel_monitor_) {
     wheel_monitor_ = std::make_unique<AssWheelMonitorMac>(this, library_view_);
   } else {
@@ -1655,6 +1674,7 @@ void AssSidebarView::RemovedFromWidget() {
   hover_event_monitor_.reset();
   hover_event_observer_.reset();
   hover_overlay_.reset();
+  agent_overlay_.reset();
   if (registered_focus_manager_) {
     registered_focus_manager_->UnregisterAccelerators(this);
     registered_focus_manager_ = nullptr;
@@ -2218,6 +2238,9 @@ void AssSidebarView::RefreshPalette() {
   if (hover_overlay_) {
     hover_overlay_->ApplyPalette(palette_);
   }
+  if (agent_overlay_) {
+    agent_overlay_->SetDark(palette_.dark);
+  }
   if (library_view_) {
     library_view_->RefreshPalette();
   }
@@ -2262,6 +2285,9 @@ void AssSidebarView::ApplyCollapsedState(bool animate) {
 #endif
   SetVisible(!content_fs);
   SetID(content_fs ? 3 : (right_side_ ? 2 : 1));
+  if (agent_overlay_) {
+    agent_overlay_->SetSuppressed(content_fs);
+  }
   UpdateHoverMonitor();
   const bool rich = animate && gfx::Animation::ShouldRenderRichAnimation();
   const bool prev_horizontal = was_horizontal_layout_;

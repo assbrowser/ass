@@ -45,6 +45,7 @@ class WebContents;
 
 namespace ass_sidebar {
 
+class AssAgentOverlayWidget;
 class AssLibraryView;
 class AssWheelMonitorMac;
 
@@ -228,6 +229,7 @@ private:
   std::unique_ptr<CompactHoverEventObserver> hover_event_observer_;
   std::unique_ptr<views::EventMonitor> hover_event_monitor_;
   std::unique_ptr<CompactHoverOverlay> hover_overlay_;
+  std::unique_ptr<AssAgentOverlayWidget> agent_overlay_;
 
   raw_ptr<views::WebView> web_view_ = nullptr;
   raw_ptr<ResizeHandleView> resize_handle_ = nullptr;

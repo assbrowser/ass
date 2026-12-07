@@ -233,4 +233,17 @@ void EnableInactiveMouseTrackingMac(gfx::NativeWindow window) {
   }
 }
 
+void SetWindowIgnoresMouseEventsMac(gfx::NativeWindow window, bool ignores) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setOpaque:NO];
+    [nsw setBackgroundColor:[NSColor clearColor]];
+    [nsw setHasShadow:NO];
+    [nsw setIgnoresMouseEvents:(ignores ? YES : NO)];
+  }
+}
+
 }  // namespace ass_sidebar

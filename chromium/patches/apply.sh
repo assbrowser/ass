@@ -70,6 +70,8 @@ EXPECTED_SOURCES="
   $PATCH_ROOT/ass_agent/ass_agent_service.cc
   $PATCH_ROOT/ass_agent/ass_perf_ffi.h
   $PATCH_ROOT/ass_sidebar/BUILD.gn
+  $PATCH_ROOT/ass_sidebar/ass_agent_overlay_widget.h
+  $PATCH_ROOT/ass_sidebar/ass_agent_overlay_widget.cc
   $PATCH_ROOT/ass_sidebar/ass_chrome_web_delegate.h
   $PATCH_ROOT/ass_sidebar/ass_chrome_web_delegate.cc
   $PATCH_ROOT/ass_sidebar/ass_extension_bridge.h
@@ -127,7 +129,9 @@ EXPECTED_SOURCES="
   $PATCH_ROOT/ass_webui/ass_webui_controller.h
   $PATCH_ROOT/ass_webui/ass_webui_controller.cc
   $REPO_ROOT/webui/tokens.css
+  $REPO_ROOT/webui/border-beam.css
   $REPO_ROOT/webui/dot-art.js
+  $REPO_ROOT/webui/thinking-orb.js
   $REPO_ROOT/webui/apply.js
   $REPO_ROOT/webui/color-picker.css
   $REPO_ROOT/webui/color-picker.js
@@ -181,6 +185,9 @@ EXPECTED_SOURCES="
   $REPO_ROOT/webui/popover/index.html
   $REPO_ROOT/webui/popover/popover.css
   $REPO_ROOT/webui/popover/popover.js
+  $REPO_ROOT/webui/agent-overlay/index.html
+  $REPO_ROOT/webui/agent-overlay/agent-overlay.css
+  $REPO_ROOT/webui/agent-overlay/agent-overlay.js
   $REPO_ROOT/crates/ass-agent/src/lib.rs
   $REPO_ROOT/crates/ass-sync/src/lib.rs
   $REPO_ROOT/crates/ass-perf/src/lib.rs
@@ -265,6 +272,8 @@ EXPECTED_DESTS="
   $CHROMIUM_SRC/chrome/browser/ass_agent/ass_agent_service.cc
   $CHROMIUM_SRC/chrome/browser/ass_agent/ass_perf_ffi.h
   $CHROMIUM_SRC/chrome/browser/ass_sidebar/BUILD.gn
+  $CHROMIUM_SRC/chrome/browser/ass_sidebar/ass_agent_overlay_widget.h
+  $CHROMIUM_SRC/chrome/browser/ass_sidebar/ass_agent_overlay_widget.cc
   $CHROMIUM_SRC/chrome/browser/ass_sidebar/ass_chrome_web_delegate.h
   $CHROMIUM_SRC/chrome/browser/ass_sidebar/ass_chrome_web_delegate.cc
   $CHROMIUM_SRC/chrome/browser/ass_sidebar/ass_extension_bridge.h
@@ -322,9 +331,11 @@ EXPECTED_DESTS="
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_webui_controller.h
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_webui_controller.cc
   $CHROMIUM_SRC/chrome/browser/resources/ass/tokens.css
+  $CHROMIUM_SRC/chrome/browser/resources/ass/border-beam.css
   $CHROMIUM_SRC/chrome/browser/resources/ass/color-picker.css
   $CHROMIUM_SRC/chrome/browser/resources/ass/color-picker.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/dot-art.js
+  $CHROMIUM_SRC/chrome/browser/resources/ass/thinking-orb.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/apply.js
   $CHROMIUM_SRC/chrome/browser/resources/ass/icons/chrome.svg
   $CHROMIUM_SRC/chrome/browser/resources/ass/icons/safari.svg
@@ -376,6 +387,9 @@ EXPECTED_DESTS="
   $CHROMIUM_SRC/chrome/browser/resources/ass/popover/index.html
   $CHROMIUM_SRC/chrome/browser/resources/ass/popover/popover.css
   $CHROMIUM_SRC/chrome/browser/resources/ass/popover/popover.js
+  $CHROMIUM_SRC/chrome/browser/resources/ass/agent-overlay/index.html
+  $CHROMIUM_SRC/chrome/browser/resources/ass/agent-overlay/agent-overlay.css
+  $CHROMIUM_SRC/chrome/browser/resources/ass/agent-overlay/agent-overlay.js
   $CHROMIUM_SRC/ass/crates/ass-agent/Cargo.toml
   $CHROMIUM_SRC/ass/crates/ass-agent/src/lib.rs
   $CHROMIUM_SRC/ass/crates/ass-sync/Cargo.toml

@@ -53,7 +53,9 @@ void ServeEmbeddedAsset(std::string_view bytes,
 }
 
 bool IsSharedResourcePath(std::string_view path) {
-  return path == kTokensPath || path == kDotArtPath || path == kApplyPath ||
+  return path == kTokensPath || path == kBorderBeamCssPath ||
+         path == kDotArtPath || path == kThinkingOrbJsPath ||
+         path == kApplyPath ||
          path == kColorPickerCssPath || path == kColorPickerJsPath ||
          path == kIconChromePath || path == kIconSafariPath ||
          path == kIconDiaPath || path == kIconArcPath || path == kIconZenPath ||
@@ -67,8 +69,12 @@ void ServeSharedResource(std::string_view path,
   std::string_view bytes;
   if (path == kTokensPath) {
     bytes = assets::kTokensCss;
+  } else if (path == kBorderBeamCssPath) {
+    bytes = assets::kBorderBeamCss;
   } else if (path == kDotArtPath) {
     bytes = assets::kDotArtJs;
+  } else if (path == kThinkingOrbJsPath) {
+    bytes = assets::kThinkingOrbJs;
   } else if (path == kColorPickerCssPath) {
     bytes = assets::kColorPickerCss;
   } else if (path == kColorPickerJsPath) {
@@ -208,6 +214,9 @@ void EnsureAssSourcesRegisteredForHost(content::BrowserContext* context,
        assets::kCmdkJs, assets::kCmdkHtml, true},
       {kChromePopoverHost, "popover.css", assets::kPopoverCss, "popover.js",
        assets::kPopoverJs, assets::kPopoverHtml, true},
+      {kChromeAgentOverlayHost, "agent-overlay.css", assets::kAgentOverlayCss,
+       "agent-overlay.js", assets::kAgentOverlayJs, assets::kAgentOverlayHtml,
+       false},
       {kChromeStartHost, "start.css", assets::kStartCss, "start.js",
        assets::kStartJs, assets::kStartHtml, true},
       {kChromeThemeHost, "theme.css", assets::kThemeCss, "theme.js",

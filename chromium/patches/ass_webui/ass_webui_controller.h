@@ -64,9 +64,12 @@ inline constexpr char kChromeResourcesHost[] = "ass-resources";
 inline constexpr char kChromeChromeHost[] = "ass-chrome";
 inline constexpr char kChromeCmdkHost[] = "ass-cmdk";
 inline constexpr char kChromePopoverHost[] = "ass-popover";
+inline constexpr char kChromeAgentOverlayHost[] = "ass-agent-overlay";
 
 inline constexpr char kTokensPath[] = "tokens.css";
+inline constexpr char kBorderBeamCssPath[] = "border-beam.css";
 inline constexpr char kDotArtPath[] = "dot-art.js";
+inline constexpr char kThinkingOrbJsPath[] = "thinking-orb.js";
 inline constexpr char kApplyPath[] = "apply.js";
 inline constexpr char kColorPickerCssPath[] = "color-picker.css";
 inline constexpr char kColorPickerJsPath[] = "color-picker.js";

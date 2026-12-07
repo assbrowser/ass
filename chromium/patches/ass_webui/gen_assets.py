@@ -21,9 +21,11 @@ def main() -> None:
     assets = [("kTokensCss", args.tokens)]
     for symbol, rel_path in [
         ("kApplyJs", "apply.js"),
+        ("kBorderBeamCss", "border-beam.css"),
         ("kColorPickerCss", "color-picker.css"),
         ("kColorPickerJs", "color-picker.js"),
         ("kDotArtJs", "dot-art.js"),
+        ("kThinkingOrbJs", "thinking-orb.js"),
         ("kIconChromeSvg", os.path.join("icons", "chrome.svg")),
         ("kIconSafariSvg", os.path.join("icons", "safari.svg")),
         ("kIconDiaSvg", os.path.join("icons", "dia.svg")),
@@ -74,6 +76,9 @@ def main() -> None:
         ("kPopoverHtml", os.path.join("popover", "index.html")),
         ("kPopoverCss", os.path.join("popover", "popover.css")),
         ("kPopoverJs", os.path.join("popover", "popover.js")),
+        ("kAgentOverlayHtml", os.path.join("agent-overlay", "index.html")),
+        ("kAgentOverlayCss", os.path.join("agent-overlay", "agent-overlay.css")),
+        ("kAgentOverlayJs", os.path.join("agent-overlay", "agent-overlay.js")),
     ]:
         assets.append((symbol, os.path.join(args.resources_dir, rel_path)))
 

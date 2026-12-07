@@ -52,6 +52,10 @@ bool IsLeftMouseButtonPressedMac();
 // AppKit while the application is active (e.g., Compact Hover sidebar overlay).
 void EnableInactiveMouseTrackingMac(gfx::NativeWindow window);
 
+// Makes a floating translucent NSWindow completely click-through so mouse and
+// scroll events pass directly to the webpage viewport underneath.
+void SetWindowIgnoresMouseEventsMac(gfx::NativeWindow window, bool ignores);
+
 }  // namespace ass_sidebar
 
 #endif  // CHROME_BROWSER_ASS_SIDEBAR_ASS_PEEK_MAC_H_

@@ -9,9 +9,11 @@ action("generate_ass_webui_assets") {
   inputs = [
     "//ass/design/tokens.css",
     "//ass/webui/apply.js",
+    "//ass/webui/border-beam.css",
     "//ass/webui/color-picker.css",
     "//ass/webui/color-picker.js",
     "//ass/webui/dot-art.js",
+    "//ass/webui/thinking-orb.js",
     "//ass/webui/icons/antigravity.svg",
     "//ass/webui/icons/arc.svg",
     "//ass/webui/icons/chrome.svg",
@@ -62,6 +64,9 @@ action("generate_ass_webui_assets") {
     "//ass/webui/popover/index.html",
     "//ass/webui/popover/popover.css",
     "//ass/webui/popover/popover.js",
+    "//ass/webui/agent-overlay/index.html",
+    "//ass/webui/agent-overlay/agent-overlay.css",
+    "//ass/webui/agent-overlay/agent-overlay.js",
   ]
   outputs = [ "$target_gen_dir/ass_webui_assets.h" ]
   args = [
