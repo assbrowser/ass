@@ -211,6 +211,7 @@ class AssWebUIMessageHandler
   void HandleExtensionSetPinned(const base::ListValue& args);
   void HandleExtensionUninstall(const base::ListValue& args);
   void HandleExtensionOpenStore(const base::ListValue& args);
+  void HandleExtensionSetAllowMv2(const base::ListValue& args);
 
   // History handlers
   void HandleHistoryQuery(const base::ListValue& args);
@@ -234,6 +235,7 @@ class AssWebUIMessageHandler
   void HandleDownloadsCancel(const base::ListValue& args);
   void HandleDownloadsRemove(const base::ListValue& args);
   void HandleDownloadsClearCompleted(const base::ListValue& args);
+  void HandleDownloadsStartDrag(const base::ListValue& args);
 
   // Library handlers (Spaces overview + Bookmarks)
   base::DictValue BuildLibrarySpacesSnapshot(Profile* profile);
@@ -254,6 +256,15 @@ class AssWebUIMessageHandler
   void HandleLibraryClose(const base::ListValue& args);
   void HandleLibrarySetLayoutMode(const base::ListValue& args);
   void HandleLibrarySwipe(const base::ListValue& args);
+  void HandleLibraryRestoreArchivedTab(const base::ListValue& args);
+  void HandleLibraryRestoreAllArchivedTabs(const base::ListValue& args);
+  void HandleLibraryClearArchivedTabs(const base::ListValue& args);
+  void HandleLibraryDismissArchivedTab(const base::ListValue& args);
+  void HandleLibraryCreatePinFolder(const base::ListValue& args);
+  void HandleLibraryRenamePinFolder(const base::ListValue& args);
+  void HandleLibraryDeletePinFolder(const base::ListValue& args);
+  void HandleLibraryTogglePinFolder(const base::ListValue& args);
+  void HandleLibraryMovePinNode(const base::ListValue& args);
   void FireWheelPhase(const base::DictValue& dict);
   void FireLibraryShow(const std::string& tab);
   base::DictValue BuildBookmarksSnapshot(Profile* profile,

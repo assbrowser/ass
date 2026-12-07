@@ -12,6 +12,7 @@
 
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/time/time.h"
 #include "base/values.h"
 
 class BrowserWindowInterface;
@@ -175,12 +176,37 @@ void SetTabSpace(content::WebContents* wc, std::string_view space_id);
 using TabSpaceSessionSyncFn = void (*)(content::WebContents*, std::string_view);
 void SetTabSpaceSessionSyncFn(TabSpaceSessionSyncFn fn);
 void TouchTabSpaceActivity(content::WebContents* wc);
+void SetTabLastActiveTime(content::WebContents* wc, base::Time last_active);
+base::Time GetTabLastActiveTime(content::WebContents* wc);
+void SetTabAtcLastRoutedUrl(content::WebContents* wc, std::string_view url);
+std::string GetTabAtcLastRoutedUrl(content::WebContents* wc);
 
-// Dormant-capable persistent pinned tab metadata & helpers.
+// Dormant-capable hierarchical pinned folders & items (`ass.tabs.pinned`).
 void SetTabPinId(content::WebContents* wc, std::string_view pin_id);
 std::string GetTabPinId(content::WebContents* wc);
+base::ListValue LoadPinnedTree(const PrefService* prefs);
+void SavePinnedTree(PrefService* prefs, const base::ListValue& tree);
 base::ListValue LoadPinnedItems(const PrefService* prefs);
 void SavePinnedItems(PrefService* prefs, const base::ListValue& items);
+std::string CreatePinnedFolder(PrefService* prefs,
+                               std::string_view title,
+                               std::string_view space_id,
+                               std::string_view parent_id = "");
+bool RenamePinnedFolder(PrefService* prefs,
+                        std::string_view folder_id,
+                        std::string_view title);
+bool SetPinnedFolderExpanded(PrefService* prefs,
+                             std::string_view folder_id,
+                             bool expanded);
+bool DeletePinnedFolder(PrefService* prefs,
+                        std::string_view folder_id,
+                        bool unpin_children = false,
+                        std::vector<std::string>* removed_tab_ids = nullptr);
+bool MovePinnedNode(PrefService* prefs,
+                    std::string_view node_id,
+                    std::string_view target_parent_id,
+                    int to_index,
+                    std::string_view space_id_hint = "");
 std::string UpsertPinnedItemForWebContents(PrefService* prefs,
                                            content::WebContents* wc,
                                            std::string_view space_id,
@@ -197,6 +223,30 @@ content::WebContents* FindWebContentsForPinId(TabStripModel* model,
                                               std::string_view pin_id);
 content::WebContents* ActivateOrOpenPinnedItem(BrowserWindowInterface* browser,
                                                std::string_view pin_id);
+
+// Auto-Archive Today tabs (`ass.tabs.auto_archive` / `ass.tabs.archived`).
+base::ListValue LoadArchivedTabs(const PrefService* prefs);
+int RunAutoArchiveSweep(Profile* profile,
+                        std::optional<base::TimeDelta> override_age = std::nullopt);
+bool ArchiveTabByIndex(BrowserWindowInterface* browser, int tab_index);
+content::WebContents* RestoreArchivedTab(BrowserWindowInterface* browser,
+                                         std::string_view archived_id);
+int RestoreAllArchivedTabs(BrowserWindowInterface* browser,
+                           std::string_view space_id_filter = "");
+bool DismissArchivedTab(PrefService* prefs, std::string_view archived_id);
+void ClearArchivedTabs(PrefService* prefs,
+                       std::string_view space_id_filter = "");
+void EnsureAutoArchiveScheduler(Profile* profile);
+
+// Air Traffic Control (`ass.spaces.air_traffic_rules`) & Ctrl+Tab MRU list.
+base::ListValue LoadAirTrafficRules(const PrefService* prefs);
+void SaveAirTrafficRules(PrefService* prefs, const base::ListValue& rules);
+std::optional<std::string> ResolveAirTrafficSpace(Profile* profile,
+                                                  const GURL& url);
+void RouteNavigationForAirTrafficControl(BrowserWindowInterface* browser,
+                                         content::WebContents** io_contents,
+                                         const GURL& target_url);
+base::ListValue BuildMruTabsForBrowser(BrowserWindowInterface* browser);
 
 bool ActivateExistingSpaceTab(BrowserWindowInterface* b, const GURL& target);
 void SwitchBrowserToSpace(

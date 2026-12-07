@@ -13,6 +13,8 @@ pub mod shield;
 pub mod sleeper;
 pub mod switches;
 
+mod easylist_compiled;
+
 pub use importer::{
     AssImportResult, ImportError, ImportedBookmark, ImportedSpace, parse_bookmarks_html,
     parse_bookmarks_json, parse_safari_bookmarks_xml,

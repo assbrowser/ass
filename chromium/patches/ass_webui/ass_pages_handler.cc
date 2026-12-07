@@ -39,6 +39,7 @@
 #include "chrome/browser/ass_agent/ass_agent_service.h"
 #include "chrome/browser/ass_webui/ass_importer.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ass_webui/ass_drag_mac.h"
 #include "chrome/browser/ass_webui/ass_menu_mac.h"
 #endif
 #include "chrome/browser/ass_webui/ass_pq_throttle.h"
@@ -97,6 +98,7 @@
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/manifest_v2_handler.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest.h"
@@ -111,6 +113,27 @@
 namespace ass_webui {
 
 namespace {
+
+const base::DictValue *FindPagesPinTreeNodeById(const base::ListValue &nodes,
+                                                std::string_view id) {
+  for (const base::Value &v : nodes) {
+    const base::DictValue *d = v.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *nid = d->FindString("id");
+    if (nid && *nid == id) {
+      return d;
+    }
+    if (const base::ListValue *children = d->FindList("children")) {
+      if (const base::DictValue *hit =
+              FindPagesPinTreeNodeById(*children, id)) {
+        return hit;
+      }
+    }
+  }
+  return nullptr;
+}
 
 void ReconcileCustomEngineBang(Profile *profile,
                                std::string_view raw_query,
@@ -551,6 +574,10 @@ void AssWebUIMessageHandler::RegisterMessages() {
         "ass.extensions.openStore",
         base::BindRepeating(&AssWebUIMessageHandler::HandleExtensionOpenStore,
                             base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.extensions.setAllowMv2",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleExtensionSetAllowMv2,
+                            base::Unretained(this)));
   }
   if (allow_history_writes_) {
     web_ui()->RegisterMessageCallback(
@@ -604,6 +631,10 @@ void AssWebUIMessageHandler::RegisterMessages() {
         base::BindRepeating(
             &AssWebUIMessageHandler::HandleDownloadsClearCompleted,
             base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.downloads.startDrag",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleDownloadsStartDrag,
+                            base::Unretained(this)));
   }
   if (allow_library_writes_) {
     web_ui()->RegisterMessageCallback(
@@ -680,6 +711,50 @@ void AssWebUIMessageHandler::RegisterMessages() {
     web_ui()->RegisterMessageCallback(
         "ass.library.swipe",
         base::BindRepeating(&AssWebUIMessageHandler::HandleLibrarySwipe,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.restoreArchivedTab",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryRestoreArchivedTab,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.restoreAllArchivedTabs",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryRestoreAllArchivedTabs,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.clearArchivedTabs",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryClearArchivedTabs,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.dismissArchivedTab",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryDismissArchivedTab,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.createPinFolder",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryCreatePinFolder,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.renamePinFolder",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryRenamePinFolder,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.deletePinFolder",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryDeletePinFolder,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.togglePinFolder",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleLibraryTogglePinFolder,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.library.movePinNode",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleLibraryMovePinNode,
                             base::Unretained(this)));
     web_ui()->RegisterMessageCallback(
         "ass.bookmarks.list",
@@ -1525,7 +1600,20 @@ void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
         RejectJavascriptCallback(args[0], base::Value("invalid auto archive"));
         return;
       }
-      prefs->SetString(kPrefTabsAutoArchive, *archive);
+      prefs->SetString(kPrefTabsAutoArchive,
+                       *archive == "never" ? "off" : *archive);
+      EnsureAutoArchiveScheduler(profile);
+    }
+    if (const base::ListValue *atc_rules = patch.FindList("air_traffic_rules")) {
+      SaveAirTrafficRules(prefs, *atc_rules);
+    }
+    if (std::optional<bool> v = patch.FindBool("allow_mv2_extensions")) {
+      prefs->SetBoolean(kPrefExtensionsAllowMv2, *v);
+      extensions::ManifestV2Handler::SyncMv2StateForContext(profile);
+      if (allow_extensions_writes_) {
+        FireWebUIListener("ass-extensions-changed",
+                          base::Value(BuildExtensionsSnapshot(profile)));
+      }
     }
     if (std::optional<bool> v = patch.FindBool("split_edge_drag")) {
       prefs->SetBoolean(kPrefTabsSplitEdgeDrag, *v);
@@ -4343,6 +4431,10 @@ AssWebUIMessageHandler::BuildExtensionsSnapshot(Profile *profile) {
   }
   out.Set("extensions", std::move(list));
   out.Set("storeUrl", "https://chromewebstore.google.com/");
+  out.Set("allowMv2", profile && !profile->IsOffTheRecord() &&
+                          profile->GetPrefs() &&
+                          profile->GetPrefs()->GetBoolean(
+                              kPrefExtensionsAllowMv2));
   return out;
 }
 
@@ -5195,6 +5287,11 @@ AssWebUIMessageHandler::BuildLibrarySpacesSnapshot(Profile *profile) {
 
   out.Set("activeSpaceId", active_space);
   out.Set("spaces", std::move(enriched));
+  out.Set("pinTree",
+          (!is_private && prefs) ? LoadPinnedTree(prefs) : base::ListValue());
+  out.Set("archivedTabs",
+          (!is_private && prefs) ? LoadArchivedTabs(prefs)
+                                 : base::ListValue());
   const double lib_swipe_sens =
       prefs && prefs->FindPreference(kPrefTabsSwipeSensitivity)
           ? std::clamp(prefs->GetDouble(kPrefTabsSwipeSensitivity), 0.45, 1.50)
@@ -5838,6 +5935,261 @@ void AssWebUIMessageHandler::HandleBookmarksRemove(
   }
   ResolveJavascriptCallback(args[0],
                             base::Value(BuildBookmarksSnapshot(profile, q)));
+}
+
+void AssWebUIMessageHandler::HandleExtensionSetAllowMv2(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) {
+    RejectJavascriptCallback(args[0], base::Value("unavailable"));
+    return;
+  }
+  std::optional<bool> allow = args[1].GetDict().FindBool("allowMv2");
+  if (!allow.has_value()) {
+    RejectJavascriptCallback(args[0], base::Value("missing allowMv2"));
+    return;
+  }
+  profile->GetPrefs()->SetBoolean(kPrefExtensionsAllowMv2, *allow);
+  extensions::ManifestV2Handler::SyncMv2StateForContext(profile);
+  PushSettingsUpdate();
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildExtensionsSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleDownloadsStartDrag(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  download::DownloadItem *item = FindDownloadFromArgs(profile, args);
+  if (!item || item->GetState() != download::DownloadItem::COMPLETE) {
+    ResolveJavascriptCallback(args[0], base::Value(false));
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  const std::string cb_id = args[0].GetString();
+  StartNativeDownloadDrag(
+      web_ui()->GetWebContents(), item->GetTargetFilePath(),
+      item->GetFileNameToReportUser().BaseName().AsUTF8Unsafe(),
+      base::BindOnce(
+          [](base::WeakPtr<AssWebUIMessageHandler> self, std::string id,
+             bool accepted) {
+            if (self && self->IsJavascriptAllowed()) {
+              self->ResolveJavascriptCallback(base::Value(id),
+                                              base::Value(accepted));
+            }
+          },
+          weak_factory_.GetWeakPtr(), cb_id));
+#else
+  ResolveJavascriptCallback(args[0], base::Value(false));
+#endif
+}
+
+void AssWebUIMessageHandler::HandleLibraryRestoreArchivedTab(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  BrowserWindowInterface *b = ResolveOwningBrowser();
+  const std::string *id = args[1].GetDict().FindString("id");
+  if (b && id && !id->empty()) {
+    RestoreArchivedTab(b, *id);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryRestoreAllArchivedTabs(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  BrowserWindowInterface *b = ResolveOwningBrowser();
+  std::string space_filter;
+  if (args.size() >= 2 && args[1].is_dict()) {
+    if (const std::string *sp = args[1].GetDict().FindString("spaceId")) {
+      space_filter = *sp;
+    }
+  }
+  if (b) {
+    RestoreAllArchivedTabs(b, space_filter);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryClearArchivedTabs(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  std::string space_filter;
+  if (args.size() >= 2 && args[1].is_dict()) {
+    if (const std::string *sp = args[1].GetDict().FindString("spaceId")) {
+      space_filter = *sp;
+    }
+  }
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
+    ClearArchivedTabs(profile->GetPrefs(), space_filter);
+    NotifySpacesChanged(profile);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryDismissArchivedTab(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const std::string *id = args[1].GetDict().FindString("id");
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && id &&
+      !id->empty()) {
+    DismissArchivedTab(profile->GetPrefs(), *id);
+    NotifySpacesChanged(profile);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryCreatePinFolder(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
+    const std::string *title = args[1].GetDict().FindString("title");
+    const std::string *space_id = args[1].GetDict().FindString("spaceId");
+    const std::string *parent_id = args[1].GetDict().FindString("parentId");
+    const std::string effective_space =
+        space_id && !space_id->empty()
+            ? NormalizeSpaceId(*space_id)
+            : NormalizeSpaceId(
+                  profile->GetPrefs()->GetString(kPrefActiveSpace));
+    CreatePinnedFolder(profile->GetPrefs(), title ? *title : "New Folder",
+                       effective_space, parent_id ? *parent_id : "");
+    NotifySpacesChanged(profile);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryRenamePinFolder(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const std::string *id = args[1].GetDict().FindString("id");
+  const std::string *title = args[1].GetDict().FindString("title");
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && id &&
+      !id->empty() && title) {
+    if (RenamePinnedFolder(profile->GetPrefs(), *id, *title)) {
+      NotifySpacesChanged(profile);
+    }
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryDeletePinFolder(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  BrowserWindowInterface *b = ResolveOwningBrowser();
+  const std::string *id = args[1].GetDict().FindString("id");
+  const bool unpin_children =
+      args[1].GetDict().FindBool("unpinChildren").value_or(false);
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && id &&
+      !id->empty()) {
+    std::vector<std::string> removed_ids;
+    if (DeletePinnedFolder(profile->GetPrefs(), *id, unpin_children,
+                           &removed_ids)) {
+      if (b && b->GetTabStripModel()) {
+        TabStripModel *model = b->GetTabStripModel();
+        for (const std::string &pid : removed_ids) {
+          if (content::WebContents *wc = FindWebContentsForPinId(model, pid)) {
+            SetTabPinId(wc, "");
+            const int live_idx = model->GetIndexOfWebContents(wc);
+            if (live_idx != TabStripModel::kNoTab) {
+              model->SetTabPinned(live_idx, false);
+            }
+          }
+        }
+      }
+      NotifySpacesChanged(profile);
+    }
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryTogglePinFolder(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const std::string *id = args[1].GetDict().FindString("id");
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && id &&
+      !id->empty()) {
+    std::optional<bool> expanded = args[1].GetDict().FindBool("expanded");
+    if (!expanded.has_value()) {
+      const base::ListValue tree = LoadPinnedTree(profile->GetPrefs());
+      if (const base::DictValue *node = FindPagesPinTreeNodeById(tree, *id)) {
+        expanded = !node->FindBool("expanded").value_or(true);
+      } else {
+        expanded = true;
+      }
+    }
+    SetPinnedFolderExpanded(profile->GetPrefs(), *id, *expanded);
+    NotifySpacesChanged(profile);
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleLibraryMovePinNode(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const std::string *id = args[1].GetDict().FindString("id");
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && id &&
+      !id->empty()) {
+    const std::string *parent_id = args[1].GetDict().FindString("parentId");
+    const int to_index = args[1].GetDict().FindInt("toIndex").value_or(-1);
+    const std::string *space_id = args[1].GetDict().FindString("spaceId");
+    if (MovePinnedNode(profile->GetPrefs(), *id, parent_id ? *parent_id : "",
+                       to_index, space_id ? *space_id : "")) {
+      NotifySpacesChanged(profile);
+    }
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildLibrarySpacesSnapshot(profile)));
 }
 
 } // namespace ass_webui

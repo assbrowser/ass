@@ -1233,6 +1233,7 @@ void AssSidebarView::RegisterAccelerators(views::FocusManager *focus_manager) {
   for (const ui::Accelerator &acc : {
            ui::Accelerator(ui::VKEY_S, kPrimaryMod),
            ui::Accelerator(ui::VKEY_K, kPrimaryMod),
+           ui::Accelerator(ui::VKEY_N, kPrimaryMod | ui::EF_ALT_DOWN),
            ui::Accelerator(ui::VKEY_OEM_COMMA, kPrimaryMod),
            ui::Accelerator(ui::VKEY_C, kPrimaryMod | ui::EF_SHIFT_DOWN),
            ui::Accelerator(ui::VKEY_A, kPrimaryMod | ui::EF_SHIFT_DOWN),
@@ -1340,6 +1341,18 @@ void AssSidebarView::OpenSpaceStudio(const std::string &kind,
 
 void AssSidebarView::OpenPeek(const GURL& url) {
   AssPeekWidget::ShowForBrowser(browser_, content_anchor_, url);
+}
+
+void AssSidebarView::OpenMruSwitcher(bool backward) {
+  if (AssCommandBarWidget::StepMruForBrowser(browser_, backward)) {
+    return;
+  }
+  SetHoverOverlayVisible(false);
+  AssPopoverWidget::CloseForBrowser(browser_);
+  views::View *anchor = parent() ? parent() : this;
+  AssCommandBarWidget::ShowForBrowser(
+      browser_, anchor, content_anchor_, backward ? "mru_prev" : "mru_next",
+      false);
 }
 
 views::View* AssSidebarView::PrepareExtensionPopupAnchor(int rel_x, int rel_y) {
@@ -1940,6 +1953,12 @@ bool AssSidebarView::AcceleratorPressed(const ui::Accelerator &accelerator) {
     OpenCommandBar("navigate", /*prefill_url=*/false);
     return true;
   }
+  if (code == ui::VKEY_N && accelerator.IsAltDown()) {
+    AssPeekWidget::ShowLittleAss(
+        browser_ ? browser_->GetProfile() : nullptr,
+        GURL("chrome://newtab/"));
+    return true;
+  }
   if (code == ui::VKEY_OEM_COMMA) {
     ass_webui::OpenOrFocusAssPage(browser_, "settings");
     return true;
@@ -2020,6 +2039,11 @@ void AssSidebarView::BuildLayout() {
     ass_webui::RegisterOpenPeekCallback(
         browser_, base::BindRepeating(&AssSidebarView::OpenPeek,
                                       weak_factory_.GetWeakPtr()));
+    ass_webui::RegisterOpenMruCallback(
+        browser_, base::BindRepeating(&AssSidebarView::OpenMruSwitcher,
+                                      weak_factory_.GetWeakPtr()));
+    ass_webui::SetLittleAssCallback(
+        base::BindRepeating(&AssPeekWidget::ShowLittleAss));
     // Defer initial sidebar WebUI navigation by one UI-thread tick so window
     // init and the first tab's navigation begin immediately in parallel.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(

@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/functional/callback_forward.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/native_ui_types.h"
@@ -55,6 +56,19 @@ void EnableInactiveMouseTrackingMac(gfx::NativeWindow window);
 // Makes a floating translucent NSWindow completely click-through so mouse and
 // scroll events pass directly to the webpage viewport underneath.
 void SetWindowIgnoresMouseEventsMac(gfx::NativeWindow window, bool ignores);
+
+// Allows dragging a frameless floating mini-window (`Little Ass`) by its
+// translucent header / background region.
+void EnableMovableByBackgroundMac(gfx::NativeWindow window);
+
+// True while the physical Control modifier key is held down.
+bool IsControlKeyPressedMac();
+
+// Installs a process-local AppKit NSEventMaskFlagsChanged monitor that fires
+// |on_ctrl_release| once when the Control key lifts while the Ctrl+Tab MRU HUD
+// is visible, then removes itself.
+void InstallMruCtrlReleaseMonitor(base::RepeatingClosure on_ctrl_release);
+void RemoveMruCtrlReleaseMonitor();
 
 }  // namespace ass_sidebar
 

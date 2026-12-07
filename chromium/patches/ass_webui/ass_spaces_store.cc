@@ -24,6 +24,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ass_agent/ass_agent_service.h"
+#include "chrome/browser/ass_agent/ass_perf_ffi.h"
 #include "chrome/browser/ass_webui/ass_session_snapshot.h"
 #include "chrome/browser/ass_webui/ass_theme_manager.h"
 #include "chrome/browser/ass_webui/ass_webui_common.h"
@@ -82,10 +83,16 @@ namespace {
 
 const void *const kSpaceTabUserDataKey = &kSpaceTabUserDataKey;
 const void *const kPinTabUserDataKey = &kPinTabUserDataKey;
+const void *const kAtcTabUserDataKey = &kAtcTabUserDataKey;
 const void *const kPendingExtSyncUserDataKey = &kPendingExtSyncUserDataKey;
+const void *const kAutoArchiveSchedulerKey = &kAutoArchiveSchedulerKey;
 bool g_space_switch_batch_active = false;
 constexpr char kProfilePartitionDomain[] = "ass-profile";
 constexpr char kAgentPartitionDomain[] = "ass-agent";
+constexpr size_t kMaxPinnedNodes = 64;
+constexpr int kMaxPinFolderDepth = 5;
+constexpr size_t kMaxArchivedTabs = 200;
+constexpr size_t kMaxAirTrafficRules = 64;
 
 struct PendingExtensionSyncData : public base::SupportsUserData::Data {
   explicit PendingExtensionSyncData(Profile *profile) : profile(profile) {}
@@ -114,10 +121,33 @@ struct PinTabUserData : public base::SupportsUserData::Data {
 };
 
 struct SpaceTabUserData : public base::SupportsUserData::Data {
-  explicit SpaceTabUserData(std::string id) : space_id(std::move(id)) {}
+  explicit SpaceTabUserData(std::string id)
+      : space_id(std::move(id)), last_active_wall_time(base::Time::Now()) {}
   ~SpaceTabUserData() override = default;
   std::string space_id;
   uint64_t last_active_seq = 0;
+  base::Time last_active_wall_time;
+};
+
+struct AtcTabUserData : public base::SupportsUserData::Data {
+  explicit AtcTabUserData(std::string url) : last_routed_url(std::move(url)) {}
+  ~AtcTabUserData() override = default;
+  std::string last_routed_url;
+};
+
+struct AutoArchiveSchedulerData : public base::SupportsUserData::Data {
+  explicit AutoArchiveSchedulerData(Profile *profile) : profile(profile) {}
+  ~AutoArchiveSchedulerData() override { timer.Stop(); }
+
+  void OnTick() {
+    if (profile) {
+      RunAutoArchiveSweep(profile, std::nullopt);
+    }
+  }
+
+  raw_ptr<Profile> profile;
+  base::RepeatingTimer timer;
+  base::WeakPtrFactory<AutoArchiveSchedulerData> weak_factory_{this};
 };
 
 uint64_t &GlobalTabActiveSeq() {
@@ -630,7 +660,52 @@ void TouchTabSpaceActivity(content::WebContents *wc) {
   if (auto *data = static_cast<SpaceTabUserData *>(
           wc->GetUserData(kSpaceTabUserDataKey))) {
     data->last_active_seq = ++GlobalTabActiveSeq();
+    data->last_active_wall_time = base::Time::Now();
   }
+}
+
+void SetTabLastActiveTime(content::WebContents *wc, base::Time last_active) {
+  if (!wc || last_active.is_null()) {
+    return;
+  }
+  if (auto *data = static_cast<SpaceTabUserData *>(
+          wc->GetUserData(kSpaceTabUserDataKey))) {
+    data->last_active_wall_time = last_active;
+  }
+}
+
+base::Time GetTabLastActiveTime(content::WebContents *wc) {
+  if (!wc) {
+    return base::Time();
+  }
+  if (const auto *data = static_cast<const SpaceTabUserData *>(
+          wc->GetUserData(kSpaceTabUserDataKey))) {
+    return data->last_active_wall_time;
+  }
+  return base::Time();
+}
+
+void SetTabAtcLastRoutedUrl(content::WebContents *wc, std::string_view url) {
+  if (!wc) {
+    return;
+  }
+  if (url.empty()) {
+    wc->RemoveUserData(kAtcTabUserDataKey);
+    return;
+  }
+  wc->SetUserData(kAtcTabUserDataKey,
+                  std::make_unique<AtcTabUserData>(std::string(url)));
+}
+
+std::string GetTabAtcLastRoutedUrl(content::WebContents *wc) {
+  if (!wc) {
+    return std::string();
+  }
+  if (const auto *data = static_cast<const AtcTabUserData *>(
+          wc->GetUserData(kAtcTabUserDataKey))) {
+    return data->last_routed_url;
+  }
+  return std::string();
 }
 
 void SetTabPinId(content::WebContents *wc, std::string_view pin_id) {
@@ -656,223 +731,299 @@ std::string GetTabPinId(content::WebContents *wc) {
   return std::string();
 }
 
-base::ListValue LoadPinnedItems(const PrefService *prefs) {
-  base::ListValue out;
-  if (!prefs) {
-    return out;
+namespace {
+
+std::optional<base::DictValue> NormalizePinnedTabDict(
+    const base::DictValue &d, std::set<std::string> &seen, size_t &total,
+    std::string_view forced_parent, std::string_view forced_space) {
+  if (total >= kMaxPinnedNodes) {
+    return std::nullopt;
   }
-  const base::ListValue &raw = prefs->GetList(kPrefPinnedItems);
-  std::set<std::string> seen;
-  for (const base::Value &entry : raw) {
-    const base::DictValue *d = entry.GetIfDict();
-    if (!d) {
-      continue;
-    }
-    const std::string *id = d->FindString("id");
-    const std::string *url = d->FindString("url");
-    if (!id || id->empty() || !url || url->empty() ||
-        !seen.insert(*id).second) {
-      continue;
-    }
-    base::DictValue item;
-    item.Set("id", *id);
-    item.Set("url", SanitizeChromeText(*url, 512));
-    const std::string *title = d->FindString("title");
-    item.Set("title", SanitizeChromeText(title ? *title : "Pinned tab", 120));
-    const std::string *sp = d->FindString("spaceId");
-    item.Set("spaceId", NormalizeSpaceId(sp ? *sp : "personal"));
-    if (const std::string *fav = d->FindString("favicon");
-        fav && !fav->empty() && fav->size() <= 16384 &&
-        base::StartsWith(*fav, "data:image/", base::CompareCase::SENSITIVE)) {
-      item.Set("favicon", *fav);
-    }
-    out.Append(std::move(item));
-    if (out.size() >= 32) {
-      break;
+  const std::string *id = d.FindString("id");
+  const std::string *url = d.FindString("url");
+  if (!id || id->empty() || !url || url->empty() || !seen.insert(*id).second) {
+    return std::nullopt;
+  }
+  ++total;
+  base::DictValue item;
+  item.Set("id", SanitizeChromeText(*id, 48));
+  item.Set("kind", "tab");
+  item.Set("url", SanitizeChromeText(*url, 512));
+  const std::string *title = d.FindString("title");
+  item.Set("title", SanitizeChromeText(title ? *title : "Pinned tab", 120));
+  const std::string *sp = d.FindString("spaceId");
+  item.Set("spaceId", forced_space.empty()
+                          ? NormalizeSpaceId(sp ? *sp : "personal")
+                          : NormalizeSpaceId(forced_space));
+  std::string parent_id(forced_parent);
+  if (parent_id.empty()) {
+    if (const std::string *p = d.FindString("parentId");
+        p && !p->empty() && *p != *id) {
+      parent_id = SanitizeChromeText(*p, 48);
     }
   }
-  return out;
+  if (!parent_id.empty()) {
+    item.Set("parentId", parent_id);
+  }
+  if (const std::string *fav = d.FindString("favicon");
+      fav && !fav->empty() && fav->size() <= 16384 &&
+      base::StartsWith(*fav, "data:image/", base::CompareCase::SENSITIVE)) {
+    item.Set("favicon", *fav);
+  }
+  return item;
 }
 
-void SavePinnedItems(PrefService *prefs, const base::ListValue &items) {
-  if (!prefs) {
-    return;
+std::optional<base::DictValue> NormalizePinnedTreeNode(
+    const base::DictValue &d, int depth, std::set<std::string> &seen,
+    size_t &total, std::string_view forced_parent,
+    std::string_view forced_space) {
+  if (total >= kMaxPinnedNodes) {
+    return std::nullopt;
   }
-  prefs->SetList(kPrefPinnedItems, items.Clone());
-}
-
-std::string UpsertPinnedItemForWebContents(PrefService *prefs,
-                                           content::WebContents *wc,
-                                           std::string_view space_id,
-                                           std::string_view favicon_data_url) {
-  if (!prefs || !wc) {
-    return std::string();
+  const std::string *kind = d.FindString("kind");
+  const bool is_folder = (kind && *kind == "folder");
+  if (!is_folder) {
+    return NormalizePinnedTabDict(d, seen, total, forced_parent, forced_space);
   }
-  base::ListValue items = LoadPinnedItems(prefs);
-  std::string pin_id = GetTabPinId(wc);
-  GURL visible = wc->GetVisibleURL();
-  GURL ext_url = visible.is_valid() ? visible : GURL("ass://start");
-  AssWebUIController::HandleAssURLReverse(&ext_url, nullptr);
-  const std::string url_str = SanitizeChromeText(ext_url.spec(), 512);
-  std::string title =
-      SanitizeChromeText(base::UTF16ToUTF8(wc->GetTitle()), 120);
-  if (title.empty()) {
-    title = ext_url.has_host() ? SanitizeChromeText(ext_url.host(), 120)
-                               : "Pinned tab";
+  if (depth > kMaxPinFolderDepth) {
+    return std::nullopt;
   }
-  const std::string sp = NormalizeSpaceId(space_id);
-
-  base::DictValue *existing = nullptr;
-  std::set<std::string> used_ids;
-  for (base::Value &entry : items) {
-    if (base::DictValue *d = entry.GetIfDict()) {
-      const std::string *eid = d->FindString("id");
-      if (eid) {
-        used_ids.insert(*eid);
-        if (!pin_id.empty() && *eid == pin_id) {
-          existing = d;
+  const std::string *id = d.FindString("id");
+  if (!id || id->empty() || !seen.insert(*id).second) {
+    return std::nullopt;
+  }
+  ++total;
+  const std::string *sp = d.FindString("spaceId");
+  const std::string norm_sp = forced_space.empty()
+                                  ? NormalizeSpaceId(sp ? *sp : "personal")
+                                  : NormalizeSpaceId(forced_space);
+  const std::string *title = d.FindString("title");
+  std::string clean_title = SanitizeChromeText(title ? *title : "Folder", 80);
+  if (clean_title.empty()) {
+    clean_title = "Folder";
+  }
+  base::DictValue folder;
+  folder.Set("id", SanitizeChromeText(*id, 48));
+  folder.Set("kind", "folder");
+  folder.Set("title", std::move(clean_title));
+  folder.Set("spaceId", norm_sp);
+  folder.Set("expanded", d.FindBool("expanded").value_or(true));
+  std::string parent_id(forced_parent);
+  if (parent_id.empty()) {
+    if (const std::string *p = d.FindString("parentId");
+        p && !p->empty() && *p != *id) {
+      parent_id = SanitizeChromeText(*p, 48);
+    }
+  }
+  if (!parent_id.empty()) {
+    folder.Set("parentId", parent_id);
+  }
+  base::ListValue children_out;
+  if (const base::ListValue *ch = d.FindList("children");
+      ch && depth < kMaxPinFolderDepth) {
+    for (const base::Value &child : *ch) {
+      if (const base::DictValue *cd = child.GetIfDict()) {
+        if (auto norm = NormalizePinnedTreeNode(*cd, depth + 1, seen, total,
+                                                *id, norm_sp)) {
+          children_out.Append(std::move(*norm));
         }
       }
     }
   }
-  if (pin_id.empty()) {
-    int seq = 1;
-    do {
-      pin_id = "pin-" + base::NumberToString(seq++);
-    } while (used_ids.contains(pin_id));
-  }
-  SetTabPinId(wc, pin_id);
-
-  if (existing) {
-    existing->Set("url", url_str);
-    existing->Set("title", title);
-    existing->Set("spaceId", sp);
-    if (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
-        base::StartsWith(favicon_data_url, "data:image/",
-                         base::CompareCase::SENSITIVE)) {
-      existing->Set("favicon", favicon_data_url);
-    }
-  } else {
-    base::DictValue item;
-    item.Set("id", pin_id);
-    item.Set("url", url_str);
-    item.Set("title", title);
-    item.Set("spaceId", sp);
-    if (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
-        base::StartsWith(favicon_data_url, "data:image/",
-                         base::CompareCase::SENSITIVE)) {
-      item.Set("favicon", favicon_data_url);
-    }
-    items.Append(std::move(item));
-  }
-  SavePinnedItems(prefs, items);
-  return pin_id;
+  folder.Set("children", std::move(children_out));
+  return folder;
 }
 
-void SyncPinnedItemMetadata(PrefService *prefs, content::WebContents *wc,
-                            std::string_view space_id,
-                            std::string_view favicon_data_url) {
-  if (!prefs || !wc) {
-    return;
+bool AttachNodeByParentId(base::ListValue &nodes, base::DictValue item,
+                          std::string_view target_parent, int depth) {
+  if (depth >= kMaxPinFolderDepth) {
+    return false;
   }
-  const std::string pin_id = GetTabPinId(wc);
-  if (pin_id.empty()) {
-    return;
-  }
-  base::ListValue items = LoadPinnedItems(prefs);
-  GURL visible = wc->GetVisibleURL();
-  GURL ext_url = visible.is_valid() ? visible : GURL("ass://start");
-  AssWebUIController::HandleAssURLReverse(&ext_url, nullptr);
-  const std::string next_url = SanitizeChromeText(ext_url.spec(), 512);
-  std::string next_title =
-      SanitizeChromeText(base::UTF16ToUTF8(wc->GetTitle()), 120);
-  if (next_title.empty()) {
-    next_title = ext_url.has_host() ? SanitizeChromeText(ext_url.host(), 120)
-                                    : "Pinned tab";
-  }
-  const std::string next_sp = NormalizeSpaceId(space_id);
-  const std::string next_fav =
-      (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
-       base::StartsWith(favicon_data_url, "data:image/",
-                        base::CompareCase::SENSITIVE))
-          ? std::string(favicon_data_url)
-          : std::string();
-
-  bool changed = false;
-  for (base::Value &entry : items) {
-    base::DictValue *d = entry.GetIfDict();
-    const std::string *eid = d ? d->FindString("id") : nullptr;
-    if (!eid || *eid != pin_id) {
+  for (base::Value &entry : nodes) {
+    base::DictValue *fd = entry.GetIfDict();
+    const std::string *kind = fd ? fd->FindString("kind") : nullptr;
+    const std::string *fid = fd ? fd->FindString("id") : nullptr;
+    if (!fd || !kind || *kind != "folder" || !fid) {
       continue;
     }
-    auto update_str = [&](const char *key, const std::string &val) {
-      const std::string *cur = d->FindString(key);
-      if (!cur || *cur != val) {
-        d->Set(key, val);
-        changed = true;
+    if (*fid == target_parent) {
+      if (const std::string *fsp = fd->FindString("spaceId")) {
+        item.Set("spaceId", *fsp);
       }
-    };
-    update_str("url", next_url);
-    update_str("title", next_title);
-    update_str("spaceId", next_sp);
-    if (!next_fav.empty()) {
-      update_str("favicon", next_fav);
+      base::ListValue *ch = fd->EnsureList("children");
+      ch->Append(std::move(item));
+      return true;
     }
-    break;
+    if (base::ListValue *ch = fd->FindList("children")) {
+      if (AttachNodeByParentId(*ch, std::move(item), target_parent, depth + 1)) {
+        return true;
+      }
+    }
   }
-  if (changed) {
-    SavePinnedItems(prefs, items);
-  }
+  return false;
 }
 
-bool RemovePinnedItem(PrefService *prefs, std::string_view pin_id) {
-  if (!prefs || pin_id.empty()) {
-    return false;
-  }
-  base::ListValue items = LoadPinnedItems(prefs);
-  base::ListValue next;
-  bool removed = false;
-  for (base::Value &entry : items) {
+void FlattenPinnedTreeTabs(const base::ListValue &nodes,
+                           std::string_view parent_id, base::ListValue &out) {
+  for (const base::Value &entry : nodes) {
     const base::DictValue *d = entry.GetIfDict();
-    const std::string *eid = d ? d->FindString("id") : nullptr;
-    if (eid && *eid == pin_id) {
-      removed = true;
+    if (!d) {
       continue;
     }
-    next.Append(entry.Clone());
+    const std::string *kind = d->FindString("kind");
+    if (kind && *kind == "folder") {
+      const std::string *fid = d->FindString("id");
+      const base::ListValue *ch = d->FindList("children");
+      if (fid && ch) {
+        FlattenPinnedTreeTabs(*ch, *fid, out);
+      }
+      continue;
+    }
+    base::DictValue flat = d->Clone();
+    if (!parent_id.empty()) {
+      flat.Set("parentId", std::string(parent_id));
+    } else {
+      flat.Remove("parentId");
+    }
+    out.Append(std::move(flat));
   }
-  if (removed) {
-    SavePinnedItems(prefs, next);
-  }
-  return removed;
 }
 
-bool ReorderPinnedItem(PrefService *prefs, std::string_view pin_id,
-                       int to_index) {
-  if (!prefs || pin_id.empty()) {
-    return false;
+void CollectAllPinnedIds(const base::ListValue &nodes,
+                         std::set<std::string> &used) {
+  for (const base::Value &entry : nodes) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    if (const std::string *id = d->FindString("id"); id && !id->empty()) {
+      used.insert(*id);
+    }
+    if (const base::ListValue *ch = d->FindList("children")) {
+      CollectAllPinnedIds(*ch, used);
+    }
   }
-  base::ListValue items = LoadPinnedItems(prefs);
+}
+
+base::DictValue *FindPinnedNodeMutable(base::ListValue &nodes,
+                                       std::string_view node_id,
+                                       std::string *parent_id_out = nullptr,
+                                       base::ListValue **container_out = nullptr) {
+  for (base::Value &entry : nodes) {
+    base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *id = d->FindString("id");
+    if (id && *id == node_id) {
+      if (container_out) {
+        *container_out = &nodes;
+      }
+      return d;
+    }
+    if (base::ListValue *ch = d->FindList("children")) {
+      std::string next_parent = id ? *id : std::string();
+      if (base::DictValue *found = FindPinnedNodeMutable(
+              *ch, node_id, parent_id_out, container_out)) {
+        if (parent_id_out && parent_id_out->empty()) {
+          *parent_id_out = next_parent;
+        }
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
+bool ContainsPinnedDescendant(const base::DictValue &node,
+                              std::string_view target_id) {
+  if (const std::string *id = node.FindString("id"); id && *id == target_id) {
+    return true;
+  }
+  if (const base::ListValue *ch = node.FindList("children")) {
+    for (const base::Value &child : *ch) {
+      if (const base::DictValue *cd = child.GetIfDict()) {
+        if (ContainsPinnedDescendant(*cd, target_id)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+std::optional<base::DictValue> ExtractPinnedNodeRecursive(
+    base::ListValue &nodes, std::string_view node_id) {
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    base::DictValue *d = nodes[i].GetIfDict();
+    if (!d) {
+      continue;
+    }
+    if (const std::string *id = d->FindString("id"); id && *id == node_id) {
+      base::DictValue extracted = d->Clone();
+      nodes.erase(nodes.begin() + static_cast<ptrdiff_t>(i));
+      return extracted;
+    }
+    if (base::ListValue *ch = d->FindList("children")) {
+      if (auto extracted = ExtractPinnedNodeRecursive(*ch, node_id)) {
+        return extracted;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+void RewritePinnedSpaceRecursive(base::DictValue &node,
+                                 std::string_view space_id) {
+  node.Set("spaceId", NormalizeSpaceId(space_id));
+  if (base::ListValue *ch = node.FindList("children")) {
+    for (base::Value &child : *ch) {
+      if (base::DictValue *cd = child.GetIfDict()) {
+        RewritePinnedSpaceRecursive(*cd, space_id);
+      }
+    }
+  }
+}
+
+void StampParentIdRecursive(base::ListValue &nodes,
+                            std::string_view parent_id) {
+  for (base::Value &entry : nodes) {
+    base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    if (parent_id.empty()) {
+      d->Remove("parentId");
+    } else {
+      d->Set("parentId", std::string(parent_id));
+    }
+    const std::string *kind = d->FindString("kind");
+    const std::string *id = d->FindString("id");
+    if (kind && *kind == "folder" && id) {
+      if (base::ListValue *ch = d->FindList("children")) {
+        StampParentIdRecursive(*ch, *id);
+      }
+    }
+  }
+}
+
+bool ReorderInSpaceList(base::ListValue &container, std::string_view node_id,
+                        int to_index, std::string_view target_space) {
   int from_idx = -1;
-  std::string target_space;
-  for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-    const base::DictValue *d = items[i].GetIfDict();
+  for (int i = 0; i < static_cast<int>(container.size()); ++i) {
+    const base::DictValue *d = container[i].GetIfDict();
     const std::string *eid = d ? d->FindString("id") : nullptr;
-    if (eid && *eid == pin_id) {
+    if (eid && *eid == node_id) {
       from_idx = i;
-      const std::string *sp = d->FindString("spaceId");
-      target_space = NormalizeSpaceId(sp ? *sp : "personal");
       break;
     }
   }
   if (from_idx < 0) {
     return false;
   }
-  // Reorder strictly within the pin's own Space subset so Space-local indices
-  // from chrome.js never shift another Space's pinned items.
   std::vector<int> space_slots;
-  for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-    const base::DictValue *d = items[i].GetIfDict();
+  for (int i = 0; i < static_cast<int>(container.size()); ++i) {
+    const base::DictValue *d = container[i].GetIfDict();
     const std::string *sp = d ? d->FindString("spaceId") : nullptr;
     if (NormalizeSpaceId(sp ? *sp : "personal") == target_space) {
       space_slots.push_back(i);
@@ -893,18 +1044,480 @@ bool ReorderPinnedItem(PrefService *prefs, std::string_view pin_id,
   if (local_from < 0 || local_from == local_to) {
     return true;
   }
-  std::vector<base::Value> space_vals;
-  space_vals.reserve(space_slots.size());
+  std::vector<base::Value> vals;
+  vals.reserve(space_slots.size());
   for (int slot : space_slots) {
-    space_vals.push_back(items[slot].Clone());
+    vals.push_back(container[slot].Clone());
   }
-  base::Value moved = std::move(space_vals[local_from]);
-  space_vals.erase(space_vals.begin() + local_from);
-  space_vals.insert(space_vals.begin() + local_to, std::move(moved));
+  base::Value moved = std::move(vals[local_from]);
+  vals.erase(vals.begin() + local_from);
+  vals.insert(vals.begin() + local_to, std::move(moved));
   for (size_t i = 0; i < space_slots.size(); ++i) {
-    items[space_slots[i]] = std::move(space_vals[i]);
+    container[space_slots[i]] = std::move(vals[i]);
   }
-  SavePinnedItems(prefs, items);
+  return true;
+}
+
+void CollectFolderTabIds(const base::DictValue &folder,
+                         std::vector<std::string> &out) {
+  if (const base::ListValue *ch = folder.FindList("children")) {
+    for (const base::Value &entry : *ch) {
+      const base::DictValue *d = entry.GetIfDict();
+      if (!d) {
+        continue;
+      }
+      const std::string *kind = d->FindString("kind");
+      if (kind && *kind == "folder") {
+        CollectFolderTabIds(*d, out);
+      } else if (const std::string *id = d->FindString("id");
+                 id && !id->empty()) {
+        out.push_back(*id);
+      }
+    }
+  }
+}
+
+bool DeleteFolderRecursive(base::ListValue &nodes, std::string_view folder_id,
+                           bool unpin_children,
+                           std::vector<std::string> *removed_ids) {
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    base::DictValue *d = nodes[i].GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *kind = d->FindString("kind");
+    const std::string *id = d->FindString("id");
+    if (kind && *kind == "folder" && id && *id == folder_id) {
+      if (unpin_children) {
+        if (removed_ids) {
+          CollectFolderTabIds(*d, *removed_ids);
+        }
+        nodes.erase(nodes.begin() + static_cast<ptrdiff_t>(i));
+      } else {
+        base::ListValue promoted;
+        if (base::ListValue *ch = d->FindList("children")) {
+          promoted = ch->Clone();
+        }
+        nodes.erase(nodes.begin() + static_cast<ptrdiff_t>(i));
+        for (size_t k = 0; k < promoted.size(); ++k) {
+          nodes.Insert(nodes.begin() + static_cast<ptrdiff_t>(i + k),
+                       std::move(promoted[k]));
+        }
+      }
+      return true;
+    }
+    if (base::ListValue *ch = d->FindList("children")) {
+      if (DeleteFolderRecursive(*ch, folder_id, unpin_children, removed_ids)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+std::optional<base::TimeDelta> AutoArchiveDuration(const PrefService *prefs) {
+  if (!prefs) {
+    return std::nullopt;
+  }
+  const std::string raw = prefs->GetString(kPrefTabsAutoArchive);
+  if (raw == "12h") {
+    return base::Hours(12);
+  }
+  if (raw == "24h") {
+    return base::Hours(24);
+  }
+  if (raw == "7d") {
+    return base::Days(7);
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+base::ListValue LoadPinnedTree(const PrefService *prefs) {
+  base::ListValue root;
+  if (!prefs) {
+    return root;
+  }
+  const base::ListValue &raw = prefs->GetList(kPrefPinnedItems);
+  std::set<std::string> seen;
+  size_t total = 0;
+  std::vector<base::DictValue> deferred_children;
+
+  for (const base::Value &entry : raw) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    auto norm = NormalizePinnedTreeNode(*d, 0, seen, total, "", "");
+    if (!norm) {
+      continue;
+    }
+    const std::string *pid = norm->FindString("parentId");
+    if (pid && !pid->empty()) {
+      deferred_children.push_back(std::move(*norm));
+    } else {
+      root.Append(std::move(*norm));
+    }
+  }
+
+  for (base::DictValue &child : deferred_children) {
+    std::string pid;
+    if (const std::string *p = child.FindString("parentId")) {
+      pid = *p;
+    }
+    if (pid.empty() || !AttachNodeByParentId(root, child.Clone(), pid, 0)) {
+      child.Remove("parentId");
+      root.Append(std::move(child));
+    }
+  }
+  StampParentIdRecursive(root, "");
+  return root;
+}
+
+void SavePinnedTree(PrefService *prefs, const base::ListValue &tree) {
+  if (!prefs) {
+    return;
+  }
+  base::ListValue clean = tree.Clone();
+  StampParentIdRecursive(clean, "");
+  prefs->SetList(kPrefPinnedItems, std::move(clean));
+}
+
+base::ListValue LoadPinnedItems(const PrefService *prefs) {
+  base::ListValue out;
+  base::ListValue tree = LoadPinnedTree(prefs);
+  FlattenPinnedTreeTabs(tree, "", out);
+  return out;
+}
+
+void SavePinnedItems(PrefService *prefs, const base::ListValue &items) {
+  if (!prefs) {
+    return;
+  }
+  // Support saving either flat parent-linked items or hierarchical trees cleanly.
+  base::ListValue root;
+  std::set<std::string> seen;
+  size_t total = 0;
+  std::vector<base::DictValue> deferred_children;
+  for (const base::Value &entry : items) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    auto norm = NormalizePinnedTreeNode(*d, 0, seen, total, "", "");
+    if (!norm) {
+      continue;
+    }
+    if (const std::string *pid = norm->FindString("parentId");
+        pid && !pid->empty()) {
+      deferred_children.push_back(std::move(*norm));
+    } else {
+      root.Append(std::move(*norm));
+    }
+  }
+  for (base::DictValue &child : deferred_children) {
+    std::string pid;
+    if (const std::string *p = child.FindString("parentId")) {
+      pid = *p;
+    }
+    if (pid.empty() || !AttachNodeByParentId(root, child.Clone(), pid, 0)) {
+      child.Remove("parentId");
+      root.Append(std::move(child));
+    }
+  }
+  SavePinnedTree(prefs, root);
+}
+
+std::string CreatePinnedFolder(PrefService *prefs, std::string_view title,
+                               std::string_view space_id,
+                               std::string_view parent_id) {
+  if (!prefs) {
+    return std::string();
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  std::set<std::string> used;
+  CollectAllPinnedIds(tree, used);
+  int seq = 1;
+  std::string fid;
+  do {
+    fid = "folder-" + base::NumberToString(seq++);
+  } while (used.contains(fid));
+
+  const std::string sp = NormalizeSpaceId(space_id);
+  std::string clean_title = SanitizeChromeText(title, 80);
+  if (clean_title.empty()) {
+    clean_title = "New folder";
+  }
+
+  base::DictValue folder;
+  folder.Set("id", fid);
+  folder.Set("kind", "folder");
+  folder.Set("title", std::move(clean_title));
+  folder.Set("spaceId", sp);
+  folder.Set("expanded", true);
+  folder.Set("children", base::ListValue());
+
+  if (!parent_id.empty()) {
+    if (AttachNodeByParentId(tree, folder.Clone(), parent_id, 0)) {
+      SavePinnedTree(prefs, tree);
+      return fid;
+    }
+  }
+  tree.Append(std::move(folder));
+  SavePinnedTree(prefs, tree);
+  return fid;
+}
+
+bool RenamePinnedFolder(PrefService *prefs, std::string_view folder_id,
+                        std::string_view title) {
+  if (!prefs || folder_id.empty()) {
+    return false;
+  }
+  std::string clean_title = SanitizeChromeText(title, 80);
+  if (clean_title.empty()) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  base::DictValue *node = FindPinnedNodeMutable(tree, folder_id);
+  const std::string *kind = node ? node->FindString("kind") : nullptr;
+  if (!node || !kind || *kind != "folder") {
+    return false;
+  }
+  node->Set("title", std::move(clean_title));
+  SavePinnedTree(prefs, tree);
+  return true;
+}
+
+bool SetPinnedFolderExpanded(PrefService *prefs, std::string_view folder_id,
+                             bool expanded) {
+  if (!prefs || folder_id.empty()) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  base::DictValue *node = FindPinnedNodeMutable(tree, folder_id);
+  const std::string *kind = node ? node->FindString("kind") : nullptr;
+  if (!node || !kind || *kind != "folder") {
+    return false;
+  }
+  node->Set("expanded", expanded);
+  SavePinnedTree(prefs, tree);
+  return true;
+}
+
+bool DeletePinnedFolder(PrefService *prefs, std::string_view folder_id,
+                        bool unpin_children,
+                        std::vector<std::string> *removed_tab_ids) {
+  if (!prefs || folder_id.empty()) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  if (!DeleteFolderRecursive(tree, folder_id, unpin_children,
+                             removed_tab_ids)) {
+    return false;
+  }
+  SavePinnedTree(prefs, tree);
+  return true;
+}
+
+bool MovePinnedNode(PrefService *prefs, std::string_view node_id,
+                    std::string_view target_parent_id, int to_index,
+                    std::string_view space_id_hint) {
+  if (!prefs || node_id.empty() || node_id == target_parent_id) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  base::DictValue *existing = FindPinnedNodeMutable(tree, node_id);
+  if (!existing) {
+    return false;
+  }
+  if (!target_parent_id.empty() &&
+      ContainsPinnedDescendant(*existing, target_parent_id)) {
+    return false;
+  }
+  std::string target_space =
+      space_id_hint.empty() ? std::string() : NormalizeSpaceId(space_id_hint);
+  if (!target_parent_id.empty()) {
+    base::DictValue *parent = FindPinnedNodeMutable(tree, target_parent_id);
+    const std::string *pkind = parent ? parent->FindString("kind") : nullptr;
+    if (!parent || !pkind || *pkind != "folder") {
+      return false;
+    }
+    if (const std::string *psp = parent->FindString("spaceId")) {
+      target_space = NormalizeSpaceId(*psp);
+    }
+  } else if (target_space.empty()) {
+    if (const std::string *sp = existing->FindString("spaceId")) {
+      target_space = NormalizeSpaceId(*sp);
+    } else {
+      target_space = "personal";
+    }
+  }
+
+  std::optional<base::DictValue> moved =
+      ExtractPinnedNodeRecursive(tree, node_id);
+  if (!moved) {
+    return false;
+  }
+  RewritePinnedSpaceRecursive(*moved, target_space);
+
+  base::ListValue *dest_list = &tree;
+  if (!target_parent_id.empty()) {
+    base::DictValue *parent = FindPinnedNodeMutable(tree, target_parent_id);
+    if (!parent) {
+      return false;
+    }
+    dest_list = parent->EnsureList("children");
+  }
+  dest_list->Append(std::move(*moved));
+  ReorderInSpaceList(*dest_list, node_id, to_index, target_space);
+  SavePinnedTree(prefs, tree);
+  return true;
+}
+
+std::string UpsertPinnedItemForWebContents(PrefService *prefs,
+                                           content::WebContents *wc,
+                                           std::string_view space_id,
+                                           std::string_view favicon_data_url) {
+  if (!prefs || !wc) {
+    return std::string();
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  std::string pin_id = GetTabPinId(wc);
+  GURL visible = wc->GetVisibleURL();
+  GURL ext_url = visible.is_valid() ? visible : GURL("ass://start");
+  AssWebUIController::HandleAssURLReverse(&ext_url, nullptr);
+  const std::string url_str = SanitizeChromeText(ext_url.spec(), 512);
+  std::string title =
+      SanitizeChromeText(base::UTF16ToUTF8(wc->GetTitle()), 120);
+  if (title.empty()) {
+    title = ext_url.has_host() ? SanitizeChromeText(ext_url.host(), 120)
+                               : "Pinned tab";
+  }
+  const std::string sp = NormalizeSpaceId(space_id);
+
+  std::set<std::string> used_ids;
+  CollectAllPinnedIds(tree, used_ids);
+  base::DictValue *existing =
+      !pin_id.empty() ? FindPinnedNodeMutable(tree, pin_id) : nullptr;
+  if (pin_id.empty()) {
+    int seq = 1;
+    do {
+      pin_id = "pin-" + base::NumberToString(seq++);
+    } while (used_ids.contains(pin_id));
+  }
+  SetTabPinId(wc, pin_id);
+
+  if (existing) {
+    existing->Set("kind", "tab");
+    existing->Set("url", url_str);
+    existing->Set("title", title);
+    existing->Set("spaceId", sp);
+    if (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
+        base::StartsWith(favicon_data_url, "data:image/",
+                         base::CompareCase::SENSITIVE)) {
+      existing->Set("favicon", favicon_data_url);
+    }
+  } else {
+    base::DictValue item;
+    item.Set("id", pin_id);
+    item.Set("kind", "tab");
+    item.Set("url", url_str);
+    item.Set("title", title);
+    item.Set("spaceId", sp);
+    if (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
+        base::StartsWith(favicon_data_url, "data:image/",
+                         base::CompareCase::SENSITIVE)) {
+      item.Set("favicon", favicon_data_url);
+    }
+    tree.Append(std::move(item));
+  }
+  SavePinnedTree(prefs, tree);
+  return pin_id;
+}
+
+void SyncPinnedItemMetadata(PrefService *prefs, content::WebContents *wc,
+                            std::string_view space_id,
+                            std::string_view favicon_data_url) {
+  if (!prefs || !wc) {
+    return;
+  }
+  const std::string pin_id = GetTabPinId(wc);
+  if (pin_id.empty()) {
+    return;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  base::DictValue *d = FindPinnedNodeMutable(tree, pin_id);
+  if (!d) {
+    return;
+  }
+  GURL visible = wc->GetVisibleURL();
+  GURL ext_url = visible.is_valid() ? visible : GURL("ass://start");
+  AssWebUIController::HandleAssURLReverse(&ext_url, nullptr);
+  const std::string next_url = SanitizeChromeText(ext_url.spec(), 512);
+  std::string next_title =
+      SanitizeChromeText(base::UTF16ToUTF8(wc->GetTitle()), 120);
+  if (next_title.empty()) {
+    next_title = ext_url.has_host() ? SanitizeChromeText(ext_url.host(), 120)
+                                    : "Pinned tab";
+  }
+  const std::string next_sp = NormalizeSpaceId(space_id);
+  const std::string next_fav =
+      (!favicon_data_url.empty() && favicon_data_url.size() <= 16384 &&
+       base::StartsWith(favicon_data_url, "data:image/",
+                        base::CompareCase::SENSITIVE))
+          ? std::string(favicon_data_url)
+          : std::string();
+
+  bool changed = false;
+  auto update_str = [&](const char *key, const std::string &val) {
+    const std::string *cur = d->FindString(key);
+    if (!cur || *cur != val) {
+      d->Set(key, val);
+      changed = true;
+    }
+  };
+  update_str("url", next_url);
+  update_str("title", next_title);
+  update_str("spaceId", next_sp);
+  if (!next_fav.empty()) {
+    update_str("favicon", next_fav);
+  }
+  if (changed) {
+    SavePinnedTree(prefs, tree);
+  }
+}
+
+bool RemovePinnedItem(PrefService *prefs, std::string_view pin_id) {
+  if (!prefs || pin_id.empty()) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  if (!ExtractPinnedNodeRecursive(tree, pin_id).has_value()) {
+    return false;
+  }
+  SavePinnedTree(prefs, tree);
+  return true;
+}
+
+bool ReorderPinnedItem(PrefService *prefs, std::string_view pin_id,
+                       int to_index) {
+  if (!prefs || pin_id.empty()) {
+    return false;
+  }
+  base::ListValue tree = LoadPinnedTree(prefs);
+  base::ListValue *container = nullptr;
+  base::DictValue *node =
+      FindPinnedNodeMutable(tree, pin_id, nullptr, &container);
+  if (!node || !container) {
+    return false;
+  }
+  const std::string *sp = node->FindString("spaceId");
+  const std::string target_space = NormalizeSpaceId(sp ? *sp : "personal");
+  if (!ReorderInSpaceList(*container, pin_id, to_index, target_space)) {
+    return false;
+  }
+  SavePinnedTree(prefs, tree);
   return true;
 }
 
@@ -1203,6 +1816,13 @@ ResolveSiteInstanceForAssNavigation(BrowserWindowInterface *browser,
   if (source_contents) {
     space_id = GetOrAssignTabSpace(source_contents, space_id);
   }
+  if (target_url.SchemeIsHTTPOrHTTPS()) {
+    if (std::optional<std::string> atc_space =
+            ResolveAirTrafficSpace(profile, target_url);
+        atc_space && !atc_space->empty()) {
+      space_id = *atc_space;
+    }
+  }
   std::optional<content::StoragePartitionConfig> cfg =
       PartitionConfigForSpace(profile, space_id);
   if (!cfg.has_value()) {
@@ -1346,6 +1966,9 @@ content::WebContents *MoveOrAssignTabToSpaceInternal(
     }
   }
 
+  if (result_wc && dest_url.is_valid() && dest_url.SchemeIsHTTPOrHTTPS()) {
+    SetTabAtcLastRoutedUrl(result_wc, dest_url.spec());
+  }
   if (switch_space) {
     SwitchBrowserToSpace(browser, normalized_target, result_wc);
   }
@@ -3784,6 +4407,671 @@ void FlushPendingExtensionSync(Profile *profile) {
   if (data && data->timer.IsRunning()) {
     data->timer.Stop();
     SyncExtensionsForActiveProfile(profile);
+  }
+}
+
+base::ListValue LoadArchivedTabs(const PrefService *prefs) {
+  base::ListValue out;
+  if (!prefs || !prefs->FindPreference(kPrefArchivedTabs)) {
+    return out;
+  }
+  const base::ListValue &raw = prefs->GetList(kPrefArchivedTabs);
+  std::set<std::string> seen;
+  for (const base::Value &entry : raw) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *id = d->FindString("id");
+    const std::string *url = d->FindString("url");
+    if (!id || id->empty() || !url || url->empty() || !seen.insert(*id).second) {
+      continue;
+    }
+    base::DictValue item;
+    item.Set("id", SanitizeChromeText(*id, 48));
+    item.Set("url", SanitizeChromeText(*url, 512));
+    const std::string *title = d->FindString("title");
+    item.Set("title", SanitizeChromeText(title ? *title : "Archived tab", 120));
+    const std::string *sp = d->FindString("spaceId");
+    item.Set("spaceId", NormalizeSpaceId(sp ? *sp : "personal"));
+    item.Set("archivedAtMs", d->FindDouble("archivedAtMs").value_or(0.0));
+    item.Set("lastActiveMs", d->FindDouble("lastActiveMs").value_or(0.0));
+    if (const std::string *fav = d->FindString("favicon");
+        fav && !fav->empty() && fav->size() <= 16384 &&
+        base::StartsWith(*fav, "data:image/", base::CompareCase::SENSITIVE)) {
+      item.Set("favicon", *fav);
+    }
+    out.Append(std::move(item));
+    if (out.size() >= kMaxArchivedTabs) {
+      break;
+    }
+  }
+  return out;
+}
+
+namespace {
+
+std::string AppendArchivedEntry(PrefService *prefs, content::WebContents *wc,
+                                std::string_view space_id) {
+  if (!prefs || !wc) {
+    return std::string();
+  }
+  GURL visible = wc->GetVisibleURL();
+  GURL ext_url = visible.is_valid() ? visible : wc->GetLastCommittedURL();
+  if (!ext_url.is_valid() || IsAssBlankStartUrl(ext_url)) {
+    return std::string();
+  }
+  AssWebUIController::HandleAssURLReverse(&ext_url, nullptr);
+  base::ListValue existing = LoadArchivedTabs(prefs);
+  std::set<std::string> used;
+  for (const base::Value &v : existing) {
+    if (const base::DictValue *d = v.GetIfDict()) {
+      if (const std::string *id = d->FindString("id")) {
+        used.insert(*id);
+      }
+    }
+  }
+  int seq = 1;
+  std::string aid;
+  do {
+    aid = "arch-" + base::NumberToString(seq++);
+  } while (used.contains(aid));
+
+  base::DictValue entry;
+  entry.Set("id", aid);
+  entry.Set("url", SanitizeChromeText(ext_url.spec(), 512));
+  std::string title =
+      SanitizeChromeText(base::UTF16ToUTF8(wc->GetTitle()), 120);
+  if (title.empty()) {
+    title = ext_url.has_host() ? SanitizeChromeText(ext_url.host(), 120)
+                               : "Archived tab";
+  }
+  entry.Set("title", std::move(title));
+  entry.Set("spaceId", NormalizeSpaceId(space_id));
+  entry.Set("archivedAtMs", base::Time::Now().InMillisecondsFSinceUnixEpoch());
+  const base::Time last_active = GetTabLastActiveTime(wc);
+  entry.Set("lastActiveMs",
+            last_active.is_null()
+                ? base::Time::Now().InMillisecondsFSinceUnixEpoch()
+                : last_active.InMillisecondsFSinceUnixEpoch());
+  const std::string fav = EncodeFaviconDataUrl(wc);
+  if (!fav.empty() && fav.size() <= 16384 &&
+      base::StartsWith(fav, "data:image/", base::CompareCase::SENSITIVE)) {
+    entry.Set("favicon", fav);
+  }
+  base::ListValue updated;
+  updated.Append(std::move(entry));
+  for (const base::Value &v : existing) {
+    if (updated.size() >= kMaxArchivedTabs) {
+      break;
+    }
+    updated.Append(v.Clone());
+  }
+  prefs->SetList(kPrefArchivedTabs, std::move(updated));
+  return aid;
+}
+
+}  // namespace
+
+int RunAutoArchiveSweep(Profile *profile,
+                        std::optional<base::TimeDelta> override_age) {
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) {
+    return 0;
+  }
+  PrefService *prefs = profile->GetPrefs();
+  std::optional<base::TimeDelta> threshold =
+      override_age.has_value() ? override_age : AutoArchiveDuration(prefs);
+  if (!threshold.has_value()) {
+    return 0;
+  }
+  auto *collection = ProfileBrowserCollection::GetForProfile(profile);
+  if (!collection) {
+    return 0;
+  }
+  const base::Time now = base::Time::Now();
+  const std::string active_space =
+      NormalizeSpaceId(prefs->GetString(kPrefActiveSpace));
+
+  int archived_count = 0;
+  collection->ForEach([&](BrowserWindowInterface *b) {
+    if (!b || b->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+        !b->GetTabStripModel()) {
+      return true;
+    }
+    TabStripModel *model = b->GetTabStripModel();
+    const int active_idx = model->active_index();
+    std::vector<content::WebContents *> to_close;
+    int non_blank_remaining = 0;
+    for (int i = 0; i < model->count(); ++i) {
+      content::WebContents *wc = model->GetWebContentsAt(i);
+      if (!wc) {
+        continue;
+      }
+      if (!IsAssBlankStartUrl(wc->GetVisibleURL())) {
+        ++non_blank_remaining;
+      }
+    }
+    for (int i = 0; i < model->count(); ++i) {
+      if (model->count() - static_cast<int>(to_close.size()) <= 1 ||
+          non_blank_remaining <= 1) {
+        break;
+      }
+      if (i == active_idx || model->IsTabPinned(i) ||
+          model->GetSplitForTab(i).has_value()) {
+        continue;
+      }
+      content::WebContents *wc = model->GetWebContentsAt(i);
+      if (!wc || wc->IsCurrentlyAudible() ||
+          ass_agent::AssAgentService::IsAgentTab(wc)) {
+        continue;
+      }
+      const GURL &u = wc->GetVisibleURL();
+      if (!u.is_valid() || IsAssBlankStartUrl(u)) {
+        continue;
+      }
+      const base::Time last_active = GetTabLastActiveTime(wc);
+      if (last_active.is_null() || (now - last_active) < *threshold) {
+        continue;
+      }
+      const std::string sp = GetOrAssignTabSpace(wc, active_space);
+      if (!AppendArchivedEntry(prefs, wc, sp).empty()) {
+        to_close.push_back(wc);
+        --non_blank_remaining;
+      }
+    }
+    for (content::WebContents *wc : to_close) {
+      const int idx = model->GetIndexOfWebContents(wc);
+      if (idx != TabStripModel::kNoTab && model->count() > 1) {
+        model->CloseWebContentsAt(idx, TabCloseTypes::CLOSE_NONE);
+        ++archived_count;
+      }
+    }
+    return true;
+  });
+  if (archived_count > 0) {
+    NotifySpacesChanged(profile);
+  }
+  return archived_count;
+}
+
+bool ArchiveTabByIndex(BrowserWindowInterface *browser, int tab_index) {
+  if (!browser || !browser->GetProfile() || !browser->GetProfile()->GetPrefs() ||
+      browser->GetProfile()->IsOffTheRecord() || !browser->GetTabStripModel()) {
+    return false;
+  }
+  TabStripModel *model = browser->GetTabStripModel();
+  if (tab_index < 0 || tab_index >= model->count() || model->IsTabPinned(tab_index)) {
+    return false;
+  }
+  content::WebContents *wc = model->GetWebContentsAt(tab_index);
+  if (!wc || ass_agent::AssAgentService::IsAgentTab(wc) ||
+      IsAssBlankStartUrl(wc->GetVisibleURL())) {
+    return false;
+  }
+  PrefService *prefs = browser->GetProfile()->GetPrefs();
+  const std::string active_space =
+      NormalizeSpaceId(prefs->GetString(kPrefActiveSpace));
+  const std::string sp = GetOrAssignTabSpace(wc, active_space);
+  if (AppendArchivedEntry(prefs, wc, sp).empty()) {
+    return false;
+  }
+  if (model->count() <= 1) {
+    // Keep window alive cleanly by opening Start tab before closing last Today tab.
+    GURL start_url("chrome://newtab/");
+    AssWebUIController::HandleAssURLRewrite(&start_url, browser->GetProfile());
+    NavigateParams params(browser, start_url, ui::PAGE_TRANSITION_TYPED);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    Navigate(&params);
+    if (content::WebContents *created = model->GetActiveWebContents()) {
+      SetTabSpace(created, active_space);
+    }
+  }
+  const int cur_idx = model->GetIndexOfWebContents(wc);
+  if (cur_idx != TabStripModel::kNoTab && model->count() > 1) {
+    model->CloseWebContentsAt(cur_idx, TabCloseTypes::CLOSE_NONE);
+  }
+  NotifySpacesChanged(browser->GetProfile());
+  return true;
+}
+
+content::WebContents *RestoreArchivedTab(BrowserWindowInterface *browser,
+                                         std::string_view archived_id) {
+  if (!browser || !browser->GetProfile() || !browser->GetProfile()->GetPrefs() ||
+      browser->GetProfile()->IsOffTheRecord() || !browser->GetTabStripModel() ||
+      archived_id.empty()) {
+    return nullptr;
+  }
+  Profile *profile = browser->GetProfile();
+  PrefService *prefs = profile->GetPrefs();
+  base::ListValue list = LoadArchivedTabs(prefs);
+  std::optional<base::DictValue> target;
+  base::ListValue kept;
+  for (const base::Value &v : list) {
+    const base::DictValue *d = v.GetIfDict();
+    const std::string *id = d ? d->FindString("id") : nullptr;
+    if (id && *id == archived_id && !target.has_value()) {
+      target = d->Clone();
+      continue;
+    }
+    kept.Append(v.Clone());
+  }
+  if (!target) {
+    return nullptr;
+  }
+  prefs->SetList(kPrefArchivedTabs, std::move(kept));
+
+  const std::string *raw_url = target->FindString("url");
+  const std::string *raw_sp = target->FindString("spaceId");
+  GURL dest = raw_url ? GURL(*raw_url) : GURL("chrome://newtab/");
+  if (!dest.is_valid()) {
+    dest = GURL("chrome://newtab/");
+  }
+  AssWebUIController::HandleAssURLRewrite(&dest, profile);
+  std::string sp = NormalizeSpaceId(raw_sp ? *raw_sp : "personal");
+  if (!HasSpaceId(LoadSpacesList(prefs), sp)) {
+    sp = "personal";
+  }
+
+  TabStripModel *model = browser->GetTabStripModel();
+  const std::optional<content::StoragePartitionConfig> cfg =
+      ShouldUseDefaultPartition(dest) ? std::nullopt
+                                      : PartitionConfigForSpace(profile, sp);
+  scoped_refptr<content::SiteInstance> si =
+      cfg.has_value()
+          ? content::SiteInstance::CreateForFixedStoragePartition(
+                profile, dest, *cfg)
+          : content::SiteInstance::CreateForURL(profile, dest);
+  content::WebContents::CreateParams create_params(profile, si);
+  std::unique_ptr<content::WebContents> created =
+      content::WebContents::Create(create_params);
+  content::WebContents *wc = created.get();
+  SetTabSpace(wc, sp);
+  TouchTabSpaceActivity(wc);
+
+  const int active_idx = model->active_index();
+  const int first_unpinned = model->IndexOfFirstNonPinnedTab();
+  const int insert_at =
+      (active_idx != TabStripModel::kNoTab && active_idx >= first_unpinned)
+          ? std::min(model->count(), active_idx + 1)
+          : model->count();
+  model->InsertWebContentsAt(insert_at, std::move(created),
+                             AddTabTypes::ADD_ACTIVE);
+  wc->GetController().LoadURL(dest, content::Referrer(),
+                              ui::PAGE_TRANSITION_AUTO_BOOKMARK, std::string());
+  SwitchBrowserToSpace(browser, sp, wc);
+  NotifySpacesChanged(profile);
+  return wc;
+}
+
+int RestoreAllArchivedTabs(BrowserWindowInterface *browser,
+                           std::string_view space_id_filter) {
+  if (!browser || !browser->GetProfile() || !browser->GetProfile()->GetPrefs() ||
+      browser->GetProfile()->IsOffTheRecord()) {
+    return 0;
+  }
+  PrefService *prefs = browser->GetProfile()->GetPrefs();
+  base::ListValue list = LoadArchivedTabs(prefs);
+  std::vector<std::string> ids;
+  const std::string norm_filter =
+      space_id_filter.empty() ? std::string() : NormalizeSpaceId(space_id_filter);
+  for (const base::Value &v : list) {
+    const base::DictValue *d = v.GetIfDict();
+    const std::string *id = d ? d->FindString("id") : nullptr;
+    const std::string *sp = d ? d->FindString("spaceId") : nullptr;
+    if (!id || id->empty()) {
+      continue;
+    }
+    if (!norm_filter.empty() && NormalizeSpaceId(sp ? *sp : "") != norm_filter) {
+      continue;
+    }
+    ids.push_back(*id);
+    if (ids.size() >= 25) {
+      break;
+    }
+  }
+  int count = 0;
+  for (const std::string &id : ids) {
+    if (RestoreArchivedTab(browser, id)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+bool DismissArchivedTab(PrefService *prefs, std::string_view archived_id) {
+  if (!prefs || archived_id.empty()) {
+    return false;
+  }
+  base::ListValue list = LoadArchivedTabs(prefs);
+  base::ListValue kept;
+  bool removed = false;
+  for (const base::Value &v : list) {
+    const base::DictValue *d = v.GetIfDict();
+    const std::string *id = d ? d->FindString("id") : nullptr;
+    if (id && *id == archived_id && !removed) {
+      removed = true;
+      continue;
+    }
+    kept.Append(v.Clone());
+  }
+  if (removed) {
+    prefs->SetList(kPrefArchivedTabs, std::move(kept));
+  }
+  return removed;
+}
+
+void ClearArchivedTabs(PrefService *prefs, std::string_view space_id_filter) {
+  if (!prefs) {
+    return;
+  }
+  if (space_id_filter.empty()) {
+    prefs->SetList(kPrefArchivedTabs, base::ListValue());
+    return;
+  }
+  const std::string norm_filter = NormalizeSpaceId(space_id_filter);
+  base::ListValue kept;
+  for (const base::Value &v : LoadArchivedTabs(prefs)) {
+    const base::DictValue *d = v.GetIfDict();
+    const std::string *sp = d ? d->FindString("spaceId") : nullptr;
+    if (NormalizeSpaceId(sp ? *sp : "") != norm_filter) {
+      kept.Append(v.Clone());
+    }
+  }
+  prefs->SetList(kPrefArchivedTabs, std::move(kept));
+}
+
+void EnsureAutoArchiveScheduler(Profile *profile) {
+  if (!profile || profile->IsOffTheRecord() || !profile->IsRegularProfile()) {
+    return;
+  }
+  auto *existing = static_cast<AutoArchiveSchedulerData *>(
+      profile->GetUserData(kAutoArchiveSchedulerKey));
+  if (!existing) {
+    auto created = std::make_unique<AutoArchiveSchedulerData>(profile);
+    existing = created.get();
+    profile->SetUserData(kAutoArchiveSchedulerKey, std::move(created));
+  }
+  if (!existing->timer.IsRunning()) {
+    existing->timer.Start(
+        FROM_HERE, base::Minutes(15),
+        base::BindRepeating(&AutoArchiveSchedulerData::OnTick,
+                            existing->weak_factory_.GetWeakPtr()));
+  }
+}
+
+base::ListValue LoadAirTrafficRules(const PrefService *prefs) {
+  base::ListValue out;
+  if (!prefs || !prefs->FindPreference(kPrefAirTrafficRules)) {
+    return out;
+  }
+  const base::ListValue &raw = prefs->GetList(kPrefAirTrafficRules);
+  std::set<std::string> seen;
+  int seq = 1;
+  for (const base::Value &entry : raw) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *raw_pat = d->FindString("pattern");
+    const std::string *raw_sp = d->FindString("spaceId");
+    if (!raw_pat || !raw_sp) {
+      continue;
+    }
+    std::string pat = SanitizeChromeText(
+        base::TrimWhitespaceASCII(*raw_pat, base::TRIM_ALL), 160);
+    if (pat.empty()) {
+      continue;
+    }
+    std::string sp = NormalizeSpaceId(*raw_sp);
+    const std::string *raw_id = d->FindString("id");
+    std::string id =
+        (raw_id && !raw_id->empty())
+            ? SanitizeChromeText(*raw_id, 48)
+            : ("atc-" + base::NumberToString(seq++));
+    while (!seen.insert(id).second) {
+      id = "atc-" + base::NumberToString(seq++);
+    }
+    base::DictValue rule;
+    rule.Set("id", std::move(id));
+    rule.Set("pattern", std::move(pat));
+    rule.Set("spaceId", std::move(sp));
+    rule.Set("enabled", d->FindBool("enabled").value_or(true));
+    out.Append(std::move(rule));
+    if (out.size() >= kMaxAirTrafficRules) {
+      break;
+    }
+  }
+  return out;
+}
+
+void SaveAirTrafficRules(PrefService *prefs, const base::ListValue &rules) {
+  if (!prefs) {
+    return;
+  }
+  base::ListValue clean;
+  std::set<std::string> seen;
+  int seq = 1;
+  for (const base::Value &entry : rules) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    const std::string *raw_pat = d->FindString("pattern");
+    const std::string *raw_sp = d->FindString("spaceId");
+    if (!raw_pat || !raw_sp) {
+      continue;
+    }
+    std::string pat = SanitizeChromeText(
+        base::TrimWhitespaceASCII(*raw_pat, base::TRIM_ALL), 160);
+    if (pat.empty()) {
+      continue;
+    }
+    std::string sp = NormalizeSpaceId(*raw_sp);
+    const std::string *raw_id = d->FindString("id");
+    std::string id =
+        (raw_id && !raw_id->empty())
+            ? SanitizeChromeText(*raw_id, 48)
+            : ("atc-" + base::NumberToString(seq++));
+    while (!seen.insert(id).second) {
+      id = "atc-" + base::NumberToString(seq++);
+    }
+    base::DictValue rule;
+    rule.Set("id", std::move(id));
+    rule.Set("pattern", std::move(pat));
+    rule.Set("spaceId", std::move(sp));
+    rule.Set("enabled", d->FindBool("enabled").value_or(true));
+    clean.Append(std::move(rule));
+    if (clean.size() >= kMaxAirTrafficRules) {
+      break;
+    }
+  }
+  prefs->SetList(kPrefAirTrafficRules, std::move(clean));
+}
+
+std::optional<std::string> ResolveAirTrafficSpace(Profile *profile,
+                                                  const GURL &url) {
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs() ||
+      !url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return std::nullopt;
+  }
+  const PrefService *prefs = profile->GetPrefs();
+  base::ListValue rules = LoadAirTrafficRules(prefs);
+  if (rules.empty()) {
+    return std::nullopt;
+  }
+  std::optional<std::string> rules_json = base::WriteJson(rules);
+  if (!rules_json || rules_json->empty()) {
+    return std::nullopt;
+  }
+  ass_perf::ScopedRustBytes out;
+  const std::string &spec = url.spec();
+  if (!ass_perf_route_space(spec.data(), spec.size(), rules_json->data(),
+                            rules_json->size(), out.out_ptr(), out.out_len()) ||
+      out.empty()) {
+    return std::nullopt;
+  }
+  std::string matched = NormalizeSpaceId(out.as_string_view());
+  base::ListValue spaces = LoadSpacesList(prefs);
+  if (!HasSpaceId(spaces, matched)) {
+    return std::nullopt;
+  }
+  // Security boundary: do not silently bounce external URLs into Agent Space.
+  if (matched == "agent") {
+    return std::nullopt;
+  }
+  return matched;
+}
+
+base::ListValue BuildMruTabsForBrowser(BrowserWindowInterface *browser) {
+  base::ListValue out;
+  if (!browser || !browser->GetTabStripModel()) {
+    return out;
+  }
+  Profile *profile = browser->GetProfile();
+  const bool is_private = profile && profile->IsOffTheRecord();
+  const PrefService *prefs = profile ? profile->GetPrefs() : nullptr;
+  const std::string active_space =
+      (!is_private && prefs)
+          ? NormalizeSpaceId(prefs->GetString(kPrefActiveSpace))
+          : "private";
+
+  std::unordered_map<std::string, std::string> space_names;
+  if (!is_private && prefs) {
+    for (const base::Value &v : LoadSpacesList(prefs)) {
+      if (const base::DictValue *sp = v.GetIfDict()) {
+        const std::string *id = sp->FindString("id");
+        const std::string *nm = sp->FindString("name");
+        if (id && !id->empty()) {
+          space_names[*id] = (nm && !nm->empty()) ? *nm : *id;
+        }
+      }
+    }
+  }
+
+  struct Candidate {
+    int index = -1;
+    uint64_t seq = 0;
+    bool active = false;
+    bool same_space = false;
+    content::WebContents *wc = nullptr;
+    std::string space_id;
+  };
+  TabStripModel *model = browser->GetTabStripModel();
+  const int active_idx = model->active_index();
+  std::vector<Candidate> list;
+  for (int i = 0; i < model->count(); ++i) {
+    content::WebContents *wc = model->GetWebContentsAt(i);
+    if (!wc) {
+      continue;
+    }
+    const GURL &u = wc->GetVisibleURL();
+    if (!model->IsTabPinned(i) && IsAssBlankStartUrl(u)) {
+      continue;
+    }
+    const std::string sp =
+        is_private ? "private" : GetOrAssignTabSpace(wc, active_space);
+    auto *data =
+        static_cast<SpaceTabUserData *>(wc->GetUserData(kSpaceTabUserDataKey));
+    const uint64_t seq = data ? data->last_active_seq : 0;
+    list.push_back(Candidate{i, seq, i == active_idx, sp == active_space, wc, sp});
+  }
+
+  std::sort(list.begin(), list.end(), [](const Candidate &a, const Candidate &b) {
+    if (a.active != b.active) {
+      return a.active > b.active;
+    }
+    if (a.seq != b.seq) {
+      return a.seq > b.seq;
+    }
+    if (a.same_space != b.same_space) {
+      return a.same_space > b.same_space;
+    }
+    return a.index < b.index;
+  });
+
+  for (const Candidate &c : list) {
+    const GURL &u = c.wc->GetVisibleURL();
+    std::string title =
+        SanitizeChromeText(base::UTF16ToUTF8(c.wc->GetTitle()), 120);
+    if (title.empty()) {
+      title = u.has_host() ? SanitizeChromeText(u.host(), 120) : "New tab";
+    }
+    base::DictValue item;
+    item.Set("index", c.index);
+    item.Set("title", std::move(title));
+    item.Set("url", u.is_valid() ? SanitizeChromeText(u.spec(), 256) : "");
+    item.Set("host", u.has_host() ? SanitizeChromeText(u.host(), 96) : "");
+    item.Set("spaceId", c.space_id);
+    if (auto it = space_names.find(c.space_id); it != space_names.end()) {
+      item.Set("spaceName", it->second);
+    }
+    item.Set("active", c.active);
+    item.Set("pinned", model->IsTabPinned(c.index));
+    const std::string fav = EncodeFaviconDataUrl(c.wc);
+    if (!fav.empty()) {
+      item.Set("favicon", fav);
+    }
+    const std::string fav2 = BuildFavicon2Url(profile, u);
+    if (!fav2.empty()) {
+      item.Set("favicon2", fav2);
+    }
+    out.Append(std::move(item));
+  }
+  return out;
+}
+
+void RouteNavigationForAirTrafficControl(BrowserWindowInterface *browser,
+                                         content::WebContents **io_contents,
+                                         const GURL &target_url) {
+  if (!browser || !io_contents || !*io_contents ||
+      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+      !target_url.is_valid() || !target_url.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  Profile *profile = browser->GetProfile();
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) {
+    return;
+  }
+  content::WebContents *wc = *io_contents;
+  if (ass_agent::AssAgentService::IsAgentTab(wc)) {
+    return;
+  }
+  if (GetTabAtcLastRoutedUrl(wc) == target_url.spec()) {
+    return;
+  }
+  std::optional<std::string> atc_space =
+      ResolveAirTrafficSpace(profile, target_url);
+  if (!atc_space || atc_space->empty()) {
+    return;
+  }
+  SetTabAtcLastRoutedUrl(wc, target_url.spec());
+  TabStripModel *model = browser->GetTabStripModel();
+  if (!model) {
+    return;
+  }
+  const int idx = model->GetIndexOfWebContents(wc);
+  if (idx == TabStripModel::kNoTab) {
+    return;
+  }
+  const std::string active_space =
+      NormalizeSpaceId(profile->GetPrefs()->GetString(kPrefActiveSpace));
+  const std::string tab_space = GetOrAssignTabSpace(wc, active_space);
+  if (tab_space == *atc_space && active_space == *atc_space) {
+    return;
+  }
+  const std::optional<content::StoragePartitionConfig> target_cfg =
+      PartitionConfigForSpace(profile, *atc_space);
+  const bool need_partition_reload =
+      !ShouldUseDefaultPartition(target_url) && wc->GetSiteInstance() &&
+      !PartitionConfigsMatch(wc->GetSiteInstance()
+                                 ->GetSecurityPrincipal()
+                                 .GetStoragePartitionConfig(),
+                             target_cfg);
+  content::WebContents *moved = MoveOrAssignTabToSpace(
+      browser, idx, *atc_space, need_partition_reload ? &target_url : nullptr,
+      /*switch_space=*/true);
+  if (moved) {
+    *io_contents = moved;
   }
 }
 

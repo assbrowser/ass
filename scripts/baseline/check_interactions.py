@@ -999,7 +999,11 @@ def run_core_tab_interactions(app_bin: str) -> None:
         def log_message(self, fmt, *args):
             pass
 
-    srv = socketserver.TCPServer(("127.0.0.1", 0), _Handler)
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), _Handler)
     web_port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -2334,7 +2338,7 @@ def run_wave2_icons_and_motion(app_bin: str) -> None:
                 f"(delta={delta_w} over {elapsed:.1f}s across {len(w1)} pids)"
             )
             print(
-                f"PASS [10/11] wave2_icons_and_motion (14 WebUI surfaces, {ch_res['iconCount']}+ chrome Kubai icons, "
+                f"PASS [10/12] wave2_icons_and_motion (14 WebUI surfaces, {ch_res['iconCount']}+ chrome Kubai icons, "
                 f"0 console/uncaught errors, 0 idle rAF, 30s idle wakeups={wakeups_per_s:.2f}/s)"
             )
         finally:
@@ -2342,11 +2346,465 @@ def run_wave2_icons_and_motion(app_bin: str) -> None:
             st.close()
 
 
+def run_wave3_features(app_bin: str) -> None:
+    """Permanent E2E lock for Wave 3: EasyList Shield, Nested Pin Folders, Auto-Archive, ATC Routing, Little Ass & Ctrl+Tab MRU."""
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            slug = self.path.split("?")[0].strip("/") or "home"
+            body = f"<!doctype html><title>W3 {slug}</title><h1>{slug}</h1>".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+        def log_message(self, fmt, *args):
+            pass
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), _Handler)
+    web_port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        with common.isolated_app(
+            app_bin,
+            extra_args=[f"http://127.0.0.1:{web_port}/alpha"],
+        ) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            ch = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+
+            def install_trap(cdp: common.SimpleCDP) -> None:
+                cdp.eval("""(() => {
+                  if (!window.__w3TrapInstalled) {
+                    window.__w3TrapInstalled = true;
+                    window.__w3Errors = [];
+                    window.addEventListener('error', (e) => {
+                      window.__w3Errors.push('error: ' + (e.message || String(e.error || e)));
+                    });
+                    window.addEventListener('unhandledrejection', (e) => {
+                      window.__w3Errors.push('rejection: ' + String(e.reason || 'unknown'));
+                    });
+                    const origErr = console.error.bind(console);
+                    console.error = (...args) => {
+                      window.__w3Errors.push('console.error: ' + args.map(String).join(' '));
+                      origErr(...args);
+                    };
+                  }
+                  return true;
+                })()""")
+
+            def get_state() -> dict:
+                return ch.eval("""(async () => {
+                  for (let i = 0; i < 60; i++) {
+                    if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                    await new Promise(r => setTimeout(r, 60));
+                  }
+                  return await window.assTheme.sendWithPromise('ass.chrome.getState');
+                })()""")
+
+            def wait_state(pred, label: str, timeout: float = 10.0) -> dict:
+                deadline = time.time() + timeout
+                last = None
+                while time.time() < deadline:
+                    last = get_state()
+                    if pred(last):
+                        return last
+                    time.sleep(0.15)
+                raise AssertionError(f"wave3_features timeout waiting for {label}; last={last}")
+
+            try:
+                time.sleep(0.7)
+                install_trap(ch)
+
+                # 1. Compiled EasyList/EasyPrivacy Shield + tracking-param cleaner
+                st0 = wait_state(
+                    lambda s: any("/alpha" in (t.get("url") or "") for t in s.get("tabs", [])),
+                    "initial /alpha tab",
+                )
+                assert st0.get("shieldRuleCount", 0) >= 1400, f"Compiled EasyList rule count too low: {st0.get('shieldRuleCount')}"
+
+                ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/clean?utm_source=w3test&keep=1', newTab: false }}]); true")
+                st_clean = wait_state(
+                    lambda s: any("/clean" in (t.get("url") or "") and not t.get("isLoading") and "W3 clean" in (t.get("title") or "") for t in s.get("tabs", [])),
+                    "navigate to /clean",
+                )
+                clean_tab = [t for t in st_clean["tabs"] if "/clean" in (t.get("url") or "")][0]
+                assert "keep=1" in clean_tab["url"] and "utm_source" not in clean_tab["url"], clean_tab
+
+                clean_t = common.wait_target(port, lambda t: "/clean" in (t.get("url") or ""))
+                clean_cdp = common.SimpleCDP(clean_t["webSocketDebuggerUrl"])
+                try:
+                    blk_before = int(get_state().get("shieldTotalBlockedCount", 0))
+                    fetch_res = clean_cdp.eval(
+                        "fetch('https://ad.linksynergy.com/e2e_pixel.js').then(() => 'allowed').catch(() => 'blocked')"
+                    )
+                    assert fetch_res == "blocked", f"Expected EasyList third-party block, got {fetch_res}"
+                    wait_state(
+                        lambda s: int(s.get("shieldTotalBlockedCount", 0)) > blk_before or int(s.get("shieldBlockedCount", 0)) > 0,
+                        "EasyList block counter increment",
+                    )
+                finally:
+                    clean_cdp.close()
+
+                # 2. Nested Pinned Tab Folders (root -> folder -> subfolder -> pin, UI collapse/expand, move back to root)
+                ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/beta', newTab: true }}]); true")
+                st_beta = wait_state(
+                    lambda s: any("/beta" in (t.get("url") or "") for t in s.get("tabs", [])),
+                    "open /beta tab",
+                )
+                beta_tab = [t for t in st_beta["tabs"] if "/beta" in (t.get("url") or "")][0]
+                ch.eval(f"chrome.send('ass.chrome.setTabPinned', [{{ index: {beta_tab['index']}, pinned: true }}]); true")
+                st_pinned = wait_state(
+                    lambda s: any("/beta" in (t.get("url") or "") and t.get("pinned") and t.get("pinId") for t in s.get("tabs", [])),
+                    "pin /beta tab",
+                )
+                pin_id = [t for t in st_pinned["tabs"] if "/beta" in (t.get("url") or "")][0]["pinId"]
+
+                ch.eval("chrome.send('ass.chrome.createPinFolder', [{ title: 'W3 Folder', spaceId: 'personal' }]); true")
+                st_f1 = wait_state(
+                    lambda s: any(n.get("kind") == "folder" and n.get("title") == "W3 Folder" for n in s.get("pinTree", [])),
+                    "create W3 Folder",
+                )
+                f1_id = [n["id"] for n in st_f1["pinTree"] if n.get("kind") == "folder" and n.get("title") == "W3 Folder"][0]
+
+                ch.eval(f"chrome.send('ass.chrome.createPinFolder', [{{ title: 'Nested Docs', spaceId: 'personal', parentId: {json.dumps(f1_id)} }}]); true")
+                def _find_node(nodes, title):
+                    for n in nodes or []:
+                        if n.get("title") == title:
+                            return n
+                        sub = _find_node(n.get("children", []), title)
+                        if sub:
+                            return sub
+                    return None
+                st_f2 = wait_state(
+                    lambda s: _find_node(s.get("pinTree", []), "Nested Docs") is not None,
+                    "create Nested Docs subfolder",
+                )
+                f2_id = _find_node(st_f2["pinTree"], "Nested Docs")["id"]
+
+                ch.eval(
+                    f"chrome.send('ass.chrome.movePinNode', [{{ id: {json.dumps(pin_id)}, parentId: {json.dumps(f2_id)}, toIndex: 0, spaceId: 'personal' }}]); true"
+                )
+                wait_state(
+                    lambda s: any(c.get("id") == pin_id for c in (_find_node(s.get("pinTree", []), "Nested Docs") or {}).get("children", [])),
+                    "pin moved into nested subfolder",
+                )
+                folder_ui = ch.eval("""(async () => {
+                  for (let i = 0; i < 30; i++) {
+                    const f = document.querySelector('.space-pane[data-space-id="personal"] .pin-folder');
+                    if (f && f.querySelector('.pin-folder-tab')) {
+                      const hd = f.querySelector('.pin-folder-head');
+                      const beforeOpen = f.classList.contains('is-open');
+                      hd.click();
+                      await new Promise(r => setTimeout(r, 120));
+                      const collapsedOpen = f.classList.contains('is-open');
+                      hd.click();
+                      await new Promise(r => setTimeout(r, 120));
+                      const reopened = f.classList.contains('is-open');
+                      return { beforeOpen, collapsedOpen, reopened, hasKubai: Boolean(f.querySelector('kubai-icon path, kubai-icon rect, kubai-icon line')) };
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                  }
+                  return null;
+                })()""")
+                assert folder_ui and not folder_ui["collapsedOpen"] and folder_ui["reopened"] and folder_ui["hasKubai"], folder_ui
+
+                # Move pin back to root & unpin later? Keep pinned for MRU/Library visibility.
+                ch.eval(
+                    f"chrome.send('ass.chrome.movePinNode', [{{ id: {json.dumps(pin_id)}, parentId: '', toIndex: 0, spaceId: 'personal' }}]); true"
+                )
+                wait_state(
+                    lambda s: any(n.get("id") == pin_id for n in s.get("pinTree", [])),
+                    "pin moved back to root",
+                )
+
+                # 3. Auto-Archive Today tab + Sidebar disclosure + Library restore
+                ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/gamma', newTab: true }}]); true")
+                st_g = wait_state(
+                    lambda s: any("/gamma" in (t.get("url") or "") for t in s.get("tabs", [])),
+                    "open /gamma tab",
+                )
+                gamma_idx = [t["index"] for t in st_g["tabs"] if "/gamma" in (t.get("url") or "")][0]
+                ch.eval(f"chrome.send('ass.chrome.archiveTab', [{{ index: {gamma_idx} }}]); true")
+                st_arch = wait_state(
+                    lambda s: any("/gamma" in (a.get("url") or "") for a in s.get("archivedTabs", []))
+                    and not any("/gamma" in (t.get("url") or "") for t in s.get("tabs", [])),
+                    "archive /gamma tab",
+                )
+                assert st_arch["archivedTabs"], st_arch
+
+                arch_ui = ch.eval("""(async () => {
+                  for (let i = 0; i < 30; i++) {
+                    const box = document.querySelector('.space-pane[data-space-id="personal"] .archived-box:not([hidden])');
+                    if (box) {
+                      const cnt = box.querySelector('.archived-count')?.textContent?.trim();
+                      box.querySelector('.archived-toggle').click();
+                      await new Promise(r => setTimeout(r, 100));
+                      return { cnt, open: box.classList.contains('is-open'), rows: box.querySelectorAll('.archived-row').length };
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                  }
+                  return null;
+                })()""")
+                assert arch_ui and int(arch_ui["cnt"] or "0") >= 1 and arch_ui["open"], arch_ui
+
+                ch.eval("chrome.send('ass.chrome.openPage', [{ page: 'library' }]); true")
+                lib_t = common.wait_target(port, lambda t: "chrome://ass-library/" in (t.get("url") or ""), timeout=8.0)
+                lib_cdp = common.SimpleCDP(lib_t["webSocketDebuggerUrl"])
+                try:
+                    install_trap(lib_cdp)
+                    lib_res = lib_cdp.eval("""(async () => {
+                      for (let i = 0; i < 40; i++) {
+                        const btn = document.querySelector('.lib-archived-row .lib-archived-open');
+                        const folder = document.querySelector('.lib-pin-folder');
+                        if (btn && folder) {
+                          btn.click();
+                          await new Promise(r => setTimeout(r, 250));
+                          return {
+                            foundFolder: true,
+                            remainingRows: document.querySelectorAll('.lib-archived-row').length,
+                            errors: window.__w3Errors || [],
+                          };
+                        }
+                        await new Promise(r => setTimeout(r, 70));
+                      }
+                      return {
+                        foundFolder: false,
+                        hasBtn: Boolean(document.querySelector('.lib-archived-row .lib-archived-open')),
+                        hasPinFolder: Boolean(document.querySelector('.lib-pin-folder')),
+                        cols: document.querySelectorAll('.lib-col').length,
+                        pinSections: document.querySelectorAll('.lib-pin-section').length,
+                        arcSections: document.querySelectorAll('.lib-archived-section').length,
+                        url: location.href,
+                        errors: window.__w3Errors || [],
+                      };
+                    })()""")
+                    assert lib_res and lib_res["foundFolder"] and not lib_res["errors"], lib_res
+                    wait_state(
+                        lambda s: any("/gamma" in (t.get("url") or "") for t in s.get("tabs", [])),
+                        "restore archived /gamma from Library",
+                    )
+                finally:
+                    lib_cdp.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                    lib_cdp.close()
+                    time.sleep(0.3)
+
+                # 4. Air Traffic Control Space routing + Settings ATC editor + MV2 sync
+                ch.eval(
+                    "chrome.send('ass.chrome.createSpace', [{ name: 'Studio', icon: 'spark', themeId: 'default' }]); true"
+                )
+                st_wk = wait_state(
+                    lambda s: any(sp.get("name") == "Studio" for sp in s.get("spaces", [])),
+                    "create Studio Space for ATC",
+                )
+                work_id = [sp["id"] for sp in st_wk["spaces"] if sp.get("name") == "Studio"][0]
+
+                ch.eval("chrome.send('ass.chrome.openPage', [{ page: 'settings' }]); true")
+                set_t = common.wait_target(port, lambda t: "chrome://ass-settings/" in (t.get("url") or ""), timeout=8.0)
+                set_cdp = common.SimpleCDP(set_t["webSocketDebuggerUrl"])
+                try:
+                    install_trap(set_cdp)
+                    atc_res = set_cdp.eval(f"""(async () => {{
+                      for (let i = 0; i < 40; i++) {{
+                        if (document.getElementById('atc-add-btn')) break;
+                        await new Promise(r => setTimeout(r, 60));
+                      }}
+                      document.querySelector('.sh-tab[data-pane="tabs"]')?.click();
+                      await new Promise(r => setTimeout(r, 80));
+                      document.getElementById('atc-add-btn').click();
+                      await new Promise(r => setTimeout(r, 60));
+                      document.getElementById('atc-pattern').value = '127.0.0.1:{web_port}';
+                      document.getElementById('atc-space').value = {json.dumps(work_id)};
+                      document.getElementById('atc-save-btn').click();
+                      await new Promise(r => setTimeout(r, 150));
+                      const testIn = document.getElementById('atc-test-url');
+                      testIn.value = 'http://127.0.0.1:{web_port}/work/page';
+                      testIn.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                      await new Promise(r => setTimeout(r, 60));
+                      const mv2Sw = document.querySelector('[data-key="allow_mv2_extensions"]');
+                      mv2Sw.click();
+                      await new Promise(r => setTimeout(r, 120));
+                      return {{
+                        rulesText: document.getElementById('atc-rules-list').textContent || '',
+                        testOut: document.getElementById('atc-test-out').textContent || '',
+                        mv2Checked: mv2Sw.getAttribute('aria-checked'),
+                        errors: window.__w3Errors || [],
+                      }};
+                    }})()""")
+                    assert "Studio" in atc_res["rulesText"] and "Studio" in atc_res["testOut"], atc_res
+                    assert atc_res["mv2Checked"] == "true" and not atc_res["errors"], atc_res
+                finally:
+                    set_cdp.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                    set_cdp.close()
+                    time.sleep(0.3)
+
+                ch.eval("chrome.send('ass.chrome.openPage', [{ page: 'extensions' }]); true")
+                ext_t = common.wait_target(port, lambda t: "chrome://ass-extensions/" in (t.get("url") or ""), timeout=8.0)
+                ext_cdp = common.SimpleCDP(ext_t["webSocketDebuggerUrl"])
+                try:
+                    install_trap(ext_cdp)
+                    ext_res = ext_cdp.eval("""(async () => {
+                      for (let i = 0; i < 40; i++) {
+                        const sw = document.getElementById('mv2-toggle');
+                        if (sw && sw.getAttribute('aria-checked') === 'true') {
+                          sw.click();
+                          await new Promise(r => setTimeout(r, 150));
+                          return { toggledOff: sw.getAttribute('aria-checked'), errors: window.__w3Errors || [] };
+                        }
+                        await new Promise(r => setTimeout(r, 60));
+                      }
+                      return null;
+                    })()""")
+                    assert ext_res and ext_res["toggledOff"] == "false" and not ext_res["errors"], ext_res
+                finally:
+                    ext_cdp.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                    ext_cdp.close()
+                    time.sleep(0.3)
+
+                ch.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "switch back to personal before ATC test")
+                ch.eval(
+                    f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/work/page', newTab: true }}]); true"
+                )
+                wait_state(
+                    lambda s: s.get("activeSpaceId") == work_id and any("/work/page" in (t.get("url") or "") and t.get("spaceId") == work_id for t in s.get("tabs", [])),
+                    "Air Traffic Control routes /work/page to Studio Space",
+                )
+
+                # Clear ATC rule cleanly so subsequent tabs in personal stay put
+                ch.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "switch back to personal")
+
+                # 5. Little Ass floating mini-window + 1-keypress Cmd+O promote
+                wins_before = {w["id"] for w in common.list_pid_windows(proc.pid)}
+                ch.eval(
+                    f"chrome.send('ass.chrome.openLittleWindow', [{{ url: 'http://127.0.0.1:{web_port}/little' }}]); true"
+                )
+                lit_t = common.wait_target(port, lambda t: "/little" in (t.get("url") or ""), timeout=10.0)
+                deadline_w = time.time() + 5.0
+                wins_after = set(wins_before)
+                while time.time() < deadline_w:
+                    wins_after = {w["id"] for w in common.list_pid_windows(proc.pid)}
+                    if len(wins_after) > len(wins_before):
+                        break
+                    time.sleep(0.1)
+                assert len(wins_after) > len(wins_before), f"Little Ass floating window did not appear: {wins_before} vs {wins_after}"
+
+                lit_cdp = common.SimpleCDP(lit_t["webSocketDebuggerUrl"])
+                try:
+                    lit_cdp.send("Input.dispatchKeyEvent", {
+                        "type": "rawKeyDown",
+                        "key": "o",
+                        "code": "KeyO",
+                        "windowsVirtualKeyCode": 79,
+                        "nativeVirtualKeyCode": 31,
+                        "modifiers": 4,
+                    })
+                    lit_cdp.send("Input.dispatchKeyEvent", {
+                        "type": "keyUp",
+                        "key": "o",
+                        "code": "KeyO",
+                        "windowsVirtualKeyCode": 79,
+                        "nativeVirtualKeyCode": 31,
+                        "modifiers": 4,
+                    })
+                finally:
+                    lit_cdp.close()
+
+                wait_state(
+                    lambda s: any("/little" in (t.get("url") or "") and not t.get("dormant") for t in s.get("tabs", [])),
+                    "Little Ass promoted /little to browser tab",
+                )
+
+                # 6. Ctrl+Tab Visual MRU Switcher (?mode=mru) + step + commit
+                def _active_idx(st: dict) -> int:
+                    return next((int(t["index"]) for t in st.get("tabs", []) if t.get("active")), -1)
+
+                st_mru0 = wait_state(
+                    lambda s: _active_idx(s) >= 0 and len(s.get("mruTabs", [])) >= 2,
+                    "MRU list populated before open",
+                )
+                before_active = _active_idx(st_mru0)
+                ch.eval("chrome.send('ass.chrome.runCommand', [{ command: 'open_mru' }]); true")
+                mru_t = common.wait_target(port, lambda t: "chrome://ass-cmdk/" in (t.get("url") or "") and "mode=mru" in (t.get("url") or ""), timeout=8.0)
+                mru_cdp = common.SimpleCDP(mru_t["webSocketDebuggerUrl"])
+                try:
+                    install_trap(mru_cdp)
+                    mru_ui = mru_cdp.eval("""(async () => {
+                      for (let i = 0; i < 40; i++) {
+                        const rows = document.querySelectorAll('.row[role="option"]');
+                        if (document.documentElement.dataset.mru === '1' && rows.length >= 2) {
+                          return {
+                            isMru: document.documentElement.dataset.mru,
+                            count: rows.length,
+                            icons: document.querySelectorAll('kubai-icon').length,
+                            errors: window.__w3Errors || [],
+                          };
+                        }
+                        await new Promise(r => setTimeout(r, 60));
+                      }
+                      return {
+                        isMru: document.documentElement.dataset.mru || '',
+                        count: document.querySelectorAll('.row[role="option"]').length,
+                        url: location.href,
+                        errors: window.__w3Errors || [],
+                      };
+                    })()""")
+                    assert mru_ui and mru_ui["isMru"] == "1" and mru_ui["count"] >= 2 and not mru_ui["errors"], mru_ui
+                    mru_cdp.send("Input.dispatchKeyEvent", {
+                        "type": "rawKeyDown",
+                        "key": "Enter",
+                        "code": "Enter",
+                        "windowsVirtualKeyCode": 13,
+                        "nativeVirtualKeyCode": 36,
+                    })
+                finally:
+                    mru_cdp.close()
+
+                wait_state(
+                    lambda s: _active_idx(s) != before_active,
+                    "MRU commit switched active tab",
+                )
+
+                # 7. Zero errors & 0 idle rAF on chrome shell after settle
+                time.sleep(1.2)
+                ch_errs = ch.eval("window.__w3Errors || []")
+                assert not ch_errs, f"chrome runtime errors during wave3: {ch_errs}"
+                ch_raf = ch.eval("""(async () => {
+                  let count = 0;
+                  const callers = [];
+                  const orig = window.requestAnimationFrame.bind(window);
+                  window.requestAnimationFrame = (cb) => {
+                    count += 1;
+                    if (callers.length < 3) callers.push(String(new Error().stack || '').split('\\n').slice(1, 4).join(' | '));
+                    return orig(cb);
+                  };
+                  try { await new Promise(r => setTimeout(r, 800)); } finally { window.requestAnimationFrame = orig; }
+                  return { count, callers };
+                })()""")
+                assert ch_raf["count"] == 0, f"chrome leaked idle rAF after Wave 3 flows: {ch_raf}"
+                print(
+                    f"PASS [11/12] wave3_features (EasyList block+clean, Nested Pin Folders, Auto-Archive+Library restore, "
+                    f"ATC Space route+MV2, Little Ass promote, Ctrl+Tab MRU, 0 errors, 0 idle rAF)"
+                )
+            finally:
+                ch.close()
+    finally:
+        srv.shutdown()
+
+
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [11/11] agent_e2e (7/7)")
+    print("PASS [12/12] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -2365,6 +2823,7 @@ def main() -> int:
             "multi_profile_isolation",
             "native_bubbles",
             "wave2_icons_and_motion",
+            "wave3_features",
             "agent_e2e",
         ),
         default=None,
@@ -2383,6 +2842,7 @@ def main() -> int:
         "multi_profile_isolation": lambda: run_multi_profile_isolation(app_bin),
         "native_bubbles": lambda: run_native_bubbles(app_bin),
         "wave2_icons_and_motion": lambda: run_wave2_icons_and_motion(app_bin),
+        "wave3_features": lambda: run_wave3_features(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -2391,7 +2851,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 11 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 12 INTERACTIVE SUITES PASSED.")
     return 0
 
 

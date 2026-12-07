@@ -184,6 +184,9 @@ inline constexpr char kPrefProfileHistoryUrls[] = "ass.profile.history_urls";
 inline constexpr char kPrefProfilePasswordsJson[] =
     "ass.profile.passwords_json";
 inline constexpr char kPrefPinnedItems[] = "ass.tabs.pinned";
+inline constexpr char kPrefArchivedTabs[] = "ass.tabs.archived";
+inline constexpr char kPrefAirTrafficRules[] = "ass.spaces.air_traffic_rules";
+inline constexpr char kPrefExtensionsAllowMv2[] = "ass.extensions.allow_mv2";
 inline constexpr char kPrefSessionSnapshot[] = "ass.session.snapshot";
 inline constexpr char kPrefSessionCrashTimestamps[] =
     "ass.session.crash_timestamps";
@@ -215,6 +218,8 @@ void SetChromeModeOverride(content::WebContents *web_contents,
 // Binds the close callback on floating widgets (`cmdk`, `modal`, `popover`).
 void SetCommandBarCloseCallback(content::WebContents *web_contents,
                                 base::RepeatingClosure close_cb);
+void NotifyMruStep(content::WebContents *web_contents, bool backward);
+void NotifyMruCommit(content::WebContents *web_contents);
 void SetModalCloseCallback(content::WebContents *web_contents,
                            base::RepeatingClosure close_cb);
 void SetPopoverCloseCallback(content::WebContents *web_contents,
@@ -265,6 +270,10 @@ void RegisterOpenPopoverCallback(
         cb);
 void RegisterOpenPeekCallback(BrowserWindowInterface *browser,
                               base::RepeatingCallback<void(const GURL &)> cb);
+void RegisterOpenMruCallback(BrowserWindowInterface *browser,
+                             base::RepeatingCallback<void(bool)> cb);
+void OpenMruSwitcherForBrowser(BrowserWindowInterface *browser,
+                               bool backward = false);
 void RegisterOpenExtensionCallback(
     BrowserWindowInterface *browser,
     base::RepeatingCallback<void(const std::string &, int, int)> cb);

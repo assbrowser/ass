@@ -214,6 +214,7 @@ struct SnapshotTabEntry {
   std::string space_id;
   bool pinned = false;
   std::string split_group;
+  double last_active_ms = 0.0;
 };
 
 struct ParsedSnapshot {
@@ -276,6 +277,9 @@ ParsedSnapshot ParseSnapshotDict(const base::DictValue& dict,
     entry.pinned = td.FindBool("pinned").value_or(false);
     if (const std::string* sg = td.FindString("split_group")) {
       entry.split_group = *sg;
+    }
+    if (std::optional<double> la = td.FindDouble("last_active_ms")) {
+      entry.last_active_ms = *la;
     }
     out.tabs.push_back(std::move(entry));
   }
@@ -674,6 +678,10 @@ AssSessionSnapshotTracker::BuildSnapshotDictFromLiveState(
         split_group = sid->ToString();
       }
       entry.Set("split_group", split_group);
+      const base::Time last_active = GetTabLastActiveTime(wc);
+      if (!last_active.is_null()) {
+        entry.Set("last_active_ms", last_active.InMillisecondsFSinceUnixEpoch());
+      }
       tabs_list.Append(std::move(entry));
     }
   };
@@ -947,6 +955,11 @@ bool AssSessionSnapshotTracker::RestoreSnapshotIntoBrowser(
           snap.tabs[i].pinned, /*select=*/false);
       if (wc) {
         SetTabSpace(wc, space_id);
+        if (snap.tabs[i].last_active_ms > 0.0) {
+          SetTabLastActiveTime(
+              wc, base::Time::FromMillisecondsSinceUnixEpoch(
+                      snap.tabs[i].last_active_ms));
+        }
         EnsureTabObserver(wc);
         restored_wcs[i] = wc;
       }

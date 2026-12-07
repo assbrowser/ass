@@ -200,12 +200,78 @@ impl SyncedTab {
     }
 }
 
+/// Hierarchical pinned folder record (tombstoned via `deleted: true` when removed).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedPinnedFolder {
+    pub id: String,
+    pub title: String,
+    pub workspace: String,
+    #[serde(default)]
+    pub parent_id: String,
+    pub order: u32,
+    #[serde(default = "default_expanded")]
+    pub expanded: bool,
+    pub deleted: bool,
+    pub stamp: Stamp,
+}
+
+const fn default_expanded() -> bool {
+    true
+}
+
+impl SyncedPinnedFolder {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.id.len() > 256 || has_control(&self.id) {
+            return Err("invalid pinned folder id".into());
+        }
+        if has_control(&self.title) || self.title.len() > 160 {
+            return Err("invalid pinned folder title".into());
+        }
+        if self.workspace.trim().is_empty()
+            || self.workspace.len() > 128
+            || has_control(&self.workspace)
+        {
+            return Err("invalid pinned folder workspace".into());
+        }
+        if self.parent_id == self.id || self.parent_id.len() > 256 || has_control(&self.parent_id) {
+            return Err("invalid pinned folder parent_id".into());
+        }
+        self.stamp.validate()
+    }
+}
+
+/// Parent folder binding + position for a synced pinned tab (backward-compatible extension).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedPinnedParent {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: String,
+    pub order: u32,
+    pub stamp: Stamp,
+}
+
+impl SyncedPinnedParent {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.id.len() > 256 || has_control(&self.id) {
+            return Err("invalid pinned parent id".into());
+        }
+        if self.parent_id == self.id || self.parent_id.len() > 256 || has_control(&self.parent_id) {
+            return Err("invalid pinned parent_id".into());
+        }
+        self.stamp.validate()
+    }
+}
+
 /// Portable cross-device browser snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
     pub format: u32,
     pub theme: Option<ThemeState>,
     pub tabs: BTreeMap<String, SyncedTab>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_folders: BTreeMap<String, SyncedPinnedFolder>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_parents: BTreeMap<String, SyncedPinnedParent>,
 }
 
 impl Default for SyncState {
@@ -220,6 +286,8 @@ impl SyncState {
             format: STATE_FORMAT,
             theme: None,
             tabs: BTreeMap::new(),
+            pinned_folders: BTreeMap::new(),
+            pinned_parents: BTreeMap::new(),
         }
     }
 
@@ -240,6 +308,24 @@ impl SyncState {
             }
             tab.validate()?;
         }
+        for (key, folder) in &self.pinned_folders {
+            if key != &folder.id {
+                return Err(format!(
+                    "folder map key {:?} does not match id {:?}",
+                    key, folder.id
+                ));
+            }
+            folder.validate()?;
+        }
+        for (key, parent) in &self.pinned_parents {
+            if key != &parent.id {
+                return Err(format!(
+                    "parent map key {:?} does not match id {:?}",
+                    key, parent.id
+                ));
+            }
+            parent.validate()?;
+        }
         Ok(())
     }
 
@@ -254,6 +340,51 @@ impl SyncState {
                 self.tabs.insert(incoming.id.clone(), incoming);
             }
         }
+    }
+
+    /// Inserts or updates a pinned folder using LWW semantics and guards against parent cycles.
+    pub fn upsert_pinned_folder(&mut self, mut incoming: SyncedPinnedFolder) {
+        if incoming.validate().is_err() {
+            return;
+        }
+        if self.would_cycle_folder(&incoming.id, &incoming.parent_id) {
+            incoming.parent_id.clear();
+        }
+        match self.pinned_folders.get(&incoming.id) {
+            Some(current) if current.stamp >= incoming.stamp => {}
+            _ => {
+                self.pinned_folders.insert(incoming.id.clone(), incoming);
+            }
+        }
+    }
+
+    /// Inserts or updates a pinned tab's folder placement using LWW semantics.
+    pub fn upsert_pinned_parent(&mut self, incoming: SyncedPinnedParent) {
+        if incoming.validate().is_err() {
+            return;
+        }
+        match self.pinned_parents.get(&incoming.id) {
+            Some(current) if current.stamp >= incoming.stamp => {}
+            _ => {
+                self.pinned_parents.insert(incoming.id.clone(), incoming);
+            }
+        }
+    }
+
+    fn would_cycle_folder(&self, folder_id: &str, candidate_parent: &str) -> bool {
+        let mut cur = candidate_parent;
+        let mut depth = 0usize;
+        while !cur.is_empty() {
+            if cur == folder_id || depth >= 8 {
+                return true;
+            }
+            cur = self
+                .pinned_folders
+                .get(cur)
+                .map_or("", |f| f.parent_id.as_str());
+            depth += 1;
+        }
+        false
     }
 
     /// Deterministic merge of `other` into `self` (commutative, associative, idempotent).
@@ -272,6 +403,23 @@ impl SyncState {
         for tab in other.tabs.values() {
             self.upsert_tab(tab.clone());
         }
+        for folder in other.pinned_folders.values() {
+            self.upsert_pinned_folder(folder.clone());
+        }
+        for parent in other.pinned_parents.values() {
+            self.upsert_pinned_parent(parent.clone());
+        }
+    }
+
+    /// Returns live (non-deleted) pinned folders ordered by `(order asc, id asc)`.
+    pub fn live_pinned_folders(&self) -> Vec<&SyncedPinnedFolder> {
+        let mut live: Vec<&SyncedPinnedFolder> = self
+            .pinned_folders
+            .values()
+            .filter(|f| !f.deleted)
+            .collect();
+        live.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        live
     }
 
     /// Returns live (non-deleted) tabs ordered by `(pinned desc, order asc, id asc)`.
@@ -394,5 +542,47 @@ mod tests {
         st.merge(&evil);
         assert!(st.theme.is_none());
         assert!(st.tabs.is_empty());
+    }
+
+    #[test]
+    fn nested_pinned_folders_merge_and_reject_cycles() {
+        let mut a = SyncState::new();
+        a.upsert_pinned_folder(SyncedPinnedFolder {
+            id: "f-work".into(),
+            title: "Work".into(),
+            workspace: "personal".into(),
+            parent_id: "".into(),
+            order: 0,
+            expanded: true,
+            deleted: false,
+            stamp: Stamp::new(100, "mac-a"),
+        });
+        a.upsert_pinned_folder(SyncedPinnedFolder {
+            id: "f-pr".into(),
+            title: "Reviews".into(),
+            workspace: "personal".into(),
+            parent_id: "f-work".into(),
+            order: 1,
+            expanded: false,
+            deleted: false,
+            stamp: Stamp::new(100, "mac-a"),
+        });
+        a.upsert_pinned_parent(SyncedPinnedParent {
+            id: "pin-1".into(),
+            parent_id: "f-pr".into(),
+            order: 0,
+            stamp: Stamp::new(100, "mac-a"),
+        });
+
+        let mut b = SyncState::new();
+        b.merge(&a);
+        assert_eq!(b.live_pinned_folders().len(), 2);
+        assert_eq!(b.pinned_parents["pin-1"].parent_id, "f-pr");
+
+        // Backward-compat: legacy SyncState JSON without pinned_folders/parents still parses.
+        let legacy_json = r#"{"format":1,"theme":null,"tabs":{}}"#;
+        let legacy: SyncState = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.pinned_folders.is_empty());
+        assert!(legacy.pinned_parents.is_empty());
     }
 }

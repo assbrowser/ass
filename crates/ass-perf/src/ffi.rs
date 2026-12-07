@@ -9,10 +9,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
 
+use serde::Deserialize;
+
 use crate::importer::{
     MAX_IMPORT_BYTES, parse_bookmarks_html, parse_bookmarks_json, parse_safari_bookmarks_xml,
 };
-use crate::navigation::{clean_url, resolve_bang};
+use crate::navigation::{SpaceRouteRule, clean_url, resolve_bang, route_space};
 use crate::search::{SearchError, rank_candidates_json};
 use crate::shield::{ShieldDecision, ShieldLevel, evaluate_request, is_allowlisted, rule_count};
 
@@ -21,6 +23,7 @@ const MAX_HOST_INPUT_BYTES: usize = 1024;
 const MAX_QUERY_INPUT_BYTES: usize = 1024;
 const MAX_SEARCH_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ALLOWLIST_BYTES: usize = 256 * 1024;
+const MAX_ATC_RULES_JSON_BYTES: usize = 256 * 1024;
 const MAX_BROWSER_NAME_BYTES: usize = 64;
 
 const ERR_INVALID_ARGS: i32 = -1;
@@ -455,6 +458,75 @@ pub unsafe extern "C" fn ass_perf_resolve_bang(
     .unwrap_or(false)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AtcRuleJson {
+    pattern: String,
+    #[serde(alias = "space_id")]
+    space_id: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Evaluates an HTTP(S) URL against Air Traffic Control rules (`[{pattern, spaceId, enabled?}]`).
+///
+/// Returns `true` and writes the matched Space ID into `out_space_ptr`/`out_space_len`.
+///
+/// # Safety
+/// Input and output pointers must be valid for their given sizes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ass_perf_route_space(
+    url_ptr: *const c_char,
+    url_len: usize,
+    rules_json_ptr: *const c_char,
+    rules_json_len: usize,
+    out_space_ptr: *mut *mut u8,
+    out_space_len: *mut usize,
+) -> bool {
+    // SAFETY: initializes output slots if non-null.
+    unsafe { init_out_bytes(out_space_ptr, out_space_len) };
+    if out_space_ptr.is_null() || out_space_len.is_null() {
+        return false;
+    }
+
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `read_utf8` validates bounds and null pointers.
+        let Ok(url) = (unsafe { read_utf8(url_ptr, url_len, MAX_URL_INPUT_BYTES) }) else {
+            return false;
+        };
+        // SAFETY: `read_utf8` validates bounds and null pointers.
+        let Ok(raw_rules) =
+            (unsafe { read_utf8(rules_json_ptr, rules_json_len, MAX_ATC_RULES_JSON_BYTES) })
+        else {
+            return false;
+        };
+        if url.is_empty() || raw_rules.is_empty() {
+            return false;
+        }
+        let Ok(decoded) = serde_json::from_str::<Vec<AtcRuleJson>>(raw_rules) else {
+            return false;
+        };
+        let rules: Vec<SpaceRouteRule> = decoded
+            .into_iter()
+            .filter(|r| r.enabled)
+            .map(|r| SpaceRouteRule {
+                pattern: r.pattern,
+                space_id: r.space_id,
+            })
+            .collect();
+        let Some(matched) = route_space(url, &rules) else {
+            return false;
+        };
+        // SAFETY: `write_out_bytes` checks non-null out pointers.
+        unsafe { write_out_bytes(matched.as_bytes().to_vec(), out_space_ptr, out_space_len) }
+    }))
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,5 +743,35 @@ mod tests {
             )
         };
         assert_eq!(rc_huge, ERR_TOO_LARGE);
+
+        // Air Traffic Control routing FFI.
+        let atc_json = r#"[{"pattern":"*.github.com","spaceId":"work","enabled":true},{"pattern":"linear.app","spaceId":"dev","enabled":false}]"#;
+        // SAFETY: valid UTF-8 buffers and out pointers.
+        let ok_atc = unsafe {
+            ass_perf_route_space(
+                "https://gist.github.com/u".as_ptr().cast(),
+                25,
+                atc_json.as_ptr().cast(),
+                atc_json.len(),
+                &raw mut out_ptr,
+                &raw mut out_len,
+            )
+        };
+        assert!(ok_atc);
+        // SAFETY: allocated by `ass_perf_route_space`.
+        assert_eq!(unsafe { take_and_free(out_ptr, out_len) }, "work");
+        // Disabled rule does not route.
+        // SAFETY: valid UTF-8 buffers and out pointers.
+        let miss_atc = unsafe {
+            ass_perf_route_space(
+                "https://linear.app/".as_ptr().cast(),
+                19,
+                atc_json.as_ptr().cast(),
+                atc_json.len(),
+                &raw mut out_ptr,
+                &raw mut out_len,
+            )
+        };
+        assert!(!miss_atc);
     }
 }

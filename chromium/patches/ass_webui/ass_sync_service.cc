@@ -22,6 +22,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/supports_user_data.h"
 #include "base/time/time.h"
+#include "chrome/browser/ass_webui/ass_spaces_store.h"
 #include "chrome/browser/ass_webui/ass_theme_manager.h"
 #include "chrome/browser/ass_webui/ass_webui_common.h"
 #include "chrome/browser/ass_webui/ass_webui_controller.h"
@@ -286,8 +287,159 @@ base::DictValue BuildLocalSyncState(Profile* profile,
   }
 
   base::DictValue tabs;
+  base::DictValue pinned_folders;
+  base::DictValue pinned_parents;
+  if (profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
+    const PrefService* prefs = profile->GetPrefs();
+    const uint64_t stamp_ms =
+        static_cast<uint64_t>(std::max<int64_t>(
+            1, base::Time::Now().InMillisecondsSinceUnixEpoch()));
+    base::DictValue common_stamp;
+    common_stamp.Set("updated_ms", static_cast<double>(stamp_ms));
+    common_stamp.Set("device_id", device_id);
+
+    uint32_t tab_order = 0;
+    for (const base::Value& v : LoadPinnedItems(prefs)) {
+      const base::DictValue* d = v.GetIfDict();
+      const std::string* id = d ? d->FindString("id") : nullptr;
+      const std::string* url = d ? d->FindString("url") : nullptr;
+      if (!id || id->empty() || !url ||
+          (!base::StartsWith(*url, "https://", base::CompareCase::INSENSITIVE_ASCII) &&
+           !base::StartsWith(*url, "http://", base::CompareCase::INSENSITIVE_ASCII))) {
+        continue;
+      }
+      const std::string* title = d->FindString("title");
+      const std::string* sp = d->FindString("spaceId");
+      base::DictValue tab;
+      tab.Set("id", *id);
+      tab.Set("url", *url);
+      tab.Set("title", title ? *title : *id);
+      tab.Set("pinned", true);
+      tab.Set("workspace", sp ? *sp : "personal");
+      tab.Set("order", static_cast<int>(tab_order));
+      tab.Set("deleted", false);
+      tab.Set("stamp", common_stamp.Clone());
+      tabs.Set(*id, std::move(tab));
+
+      if (const std::string* parent = d->FindString("parentId");
+          parent && !parent->empty()) {
+        base::DictValue pref;
+        pref.Set("id", *id);
+        pref.Set("parent_id", *parent);
+        pref.Set("order", static_cast<int>(tab_order));
+        pref.Set("stamp", common_stamp.Clone());
+        pinned_parents.Set(*id, std::move(pref));
+      }
+      ++tab_order;
+    }
+
+    uint32_t folder_order = 0;
+    auto collect_folders = [&](auto& self, const base::ListValue& nodes,
+                               const std::string& parent_id) -> void {
+      for (const base::Value& node : nodes) {
+        const base::DictValue* fd = node.GetIfDict();
+        const std::string* kind = fd ? fd->FindString("kind") : nullptr;
+        const std::string* fid = fd ? fd->FindString("id") : nullptr;
+        if (!fd || !kind || *kind != "folder" || !fid || fid->empty()) {
+          continue;
+        }
+        base::DictValue folder;
+        folder.Set("id", *fid);
+        const std::string* title = fd->FindString("title");
+        folder.Set("title", title ? *title : "Folder");
+        const std::string* sp = fd->FindString("spaceId");
+        folder.Set("workspace", sp ? *sp : "personal");
+        folder.Set("parent_id", parent_id);
+        folder.Set("order", static_cast<int>(folder_order++));
+        folder.Set("expanded", fd->FindBool("expanded").value_or(true));
+        folder.Set("deleted", false);
+        folder.Set("stamp", common_stamp.Clone());
+        pinned_folders.Set(*fid, std::move(folder));
+        if (const base::ListValue* ch = fd->FindList("children")) {
+          self(self, *ch, *fid);
+        }
+      }
+    };
+    collect_folders(collect_folders, LoadPinnedTree(prefs), std::string());
+  }
   state.Set("tabs", std::move(tabs));
+  if (!pinned_folders.empty()) {
+    state.Set("pinned_folders", std::move(pinned_folders));
+  }
+  if (!pinned_parents.empty()) {
+    state.Set("pinned_parents", std::move(pinned_parents));
+  }
   return state;
+}
+
+void ApplyMergedPinnedStateToProfile(Profile* profile,
+                                     const base::DictValue& merged_state) {
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) {
+    return;
+  }
+  PrefService* prefs = profile->GetPrefs();
+  const base::DictValue* tabs = merged_state.FindDict("tabs");
+  const base::DictValue* folders = merged_state.FindDict("pinned_folders");
+  const base::DictValue* parents = merged_state.FindDict("pinned_parents");
+  if (!tabs && !folders) {
+    return;
+  }
+
+  base::ListValue flat_nodes;
+  if (folders) {
+    for (const auto [fid, val] : *folders) {
+      const base::DictValue* fd = val.GetIfDict();
+      if (!fd || fd->FindBool("deleted").value_or(false)) {
+        continue;
+      }
+      base::DictValue item;
+      item.Set("id", fid);
+      item.Set("kind", "folder");
+      const std::string* title = fd->FindString("title");
+      item.Set("title", (title && !title->empty()) ? *title : "Folder");
+      const std::string* ws = fd->FindString("workspace");
+      item.Set("spaceId", ws ? *ws : "personal");
+      item.Set("expanded", fd->FindBool("expanded").value_or(true));
+      if (const std::string* pid = fd->FindString("parent_id");
+          pid && !pid->empty()) {
+        item.Set("parentId", *pid);
+      }
+      flat_nodes.Append(std::move(item));
+    }
+  }
+  if (tabs) {
+    for (const auto [tid, val] : *tabs) {
+      const base::DictValue* td = val.GetIfDict();
+      if (!td || td->FindBool("deleted").value_or(false) ||
+          !td->FindBool("pinned").value_or(false)) {
+        continue;
+      }
+      const std::string* url = td->FindString("url");
+      if (!url || url->empty()) {
+        continue;
+      }
+      base::DictValue item;
+      item.Set("id", tid);
+      item.Set("kind", "tab");
+      item.Set("url", *url);
+      const std::string* title = td->FindString("title");
+      item.Set("title", (title && !title->empty()) ? *title : "Pinned tab");
+      const std::string* ws = td->FindString("workspace");
+      item.Set("spaceId", ws ? *ws : "personal");
+      if (parents) {
+        if (const base::DictValue* pd = parents->FindDict(tid)) {
+          if (const std::string* pid = pd->FindString("parent_id");
+              pid && !pid->empty()) {
+            item.Set("parentId", *pid);
+          }
+        }
+      }
+      flat_nodes.Append(std::move(item));
+    }
+  }
+  if (!flat_nodes.empty()) {
+    SavePinnedItems(prefs, flat_nodes);
+  }
 }
 
 bool EnsureVaultKeyInSession(AssSyncSession* session) {
@@ -457,6 +609,7 @@ class SyncRunner {
 
   void FinishSuccess(uint64_t rev, int merged_tabs) {
     if (profile_) {
+      ApplyMergedPinnedStateToProfile(profile_, local_state_);
       if (PrefService* prefs = profile_->GetPrefs()) {
         prefs->SetInteger(kPrefSyncLastRevision, static_cast<int>(rev));
       }

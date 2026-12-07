@@ -40,8 +40,10 @@ class AssCommandBarWidget : public views::ViewObserver,
                              views::View* content_anchor_view,
                              const std::string& mode,
                              bool prefill_url);
+  static bool StepMruForBrowser(BrowserWindowInterface* browser, bool backward);
   static void CloseForBrowser(BrowserWindowInterface* browser);
   static bool IsOpenForBrowser(BrowserWindowInterface* browser);
+  static bool IsMruOpenForBrowser(BrowserWindowInterface* browser);
 
   AssCommandBarWidget(BrowserWindowInterface* browser,
                       views::View* anchor_view,
@@ -80,6 +82,8 @@ class AssCommandBarWidget : public views::ViewObserver,
   void InitWidget(const std::string& mode, bool prefill_url);
   void ApplyTransparentBackground();
   void SyncBoundsToAnchor();
+  void StepMru(bool backward);
+  void CommitMru();
 
   raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<views::View> anchor_view_;
@@ -91,6 +95,7 @@ class AssCommandBarWidget : public views::ViewObserver,
   raw_ptr<views::WebView> web_view_ = nullptr;
   AssChromeWebDelegate web_delegate_;
   AssPopupRevealHelper reveal_helper_;
+  bool is_mru_ = false;
   bool closing_ = false;
   bool activated_once_ = false;
 

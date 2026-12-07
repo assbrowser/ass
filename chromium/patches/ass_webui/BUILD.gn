@@ -88,6 +88,8 @@ source_set("ass_webui") {
     "ass_chrome_handler.cc",
     "ass_chrome_handler.h",
     "ass_data_sources.cc",
+    "ass_drag_mac.h",
+    "ass_drag_mac.mm",
     "ass_data_sources.h",
     "ass_importer.cc",
     "ass_importer.h",
@@ -188,7 +190,10 @@ source_set("ass_webui") {
     "//url",
   ]
   if (is_mac) {
-    frameworks = [ "LocalAuthentication.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "LocalAuthentication.framework",
+    ]
   }
 }
 

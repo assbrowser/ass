@@ -84,6 +84,11 @@ SURFACE_CONTRACTS: dict[str, list[str]] = {
         "Vertical sidebar",
         "Tabs on top",
         "Compact Hover",
+        'data-key="ctrl_tab_mru"',
+        'id="atc-rules-list"',
+        'id="atc-editor"',
+        'id="atc-test-url"',
+        'data-key="allow_mv2_extensions"',
     ],
     "webui/library/index.html": [
         'data-surface="neutral"',
@@ -194,9 +199,27 @@ SURFACE_CONTRACTS: dict[str, list[str]] = {
         "is-pin-preview",
         "is-unpin-preview",
         "is-blending",
+        "pin-folders",
+        "pin-folder-head",
+        "archived-box",
+        "Archive Tab",
+        "startDownloadDrag",
     ],
     "webui/library/library.js": [
         "Show in Finder",
+        "lib-pin-folders",
+        "ass.library.restoreArchivedTab",
+        "ass.library.restoreAllArchivedTabs",
+    ],
+    "webui/extensions/index.html": [
+        'id="mv2-bar"',
+        'id="mv2-toggle"',
+        "Allow legacy Manifest V2 extensions",
+    ],
+    "webui/cmdk/cmdk.js": [
+        "Open Little Window",
+        "ass-mru-step",
+        "ass.chrome.cmdkCommitMru",
     ],
 }
 

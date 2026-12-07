@@ -1,14 +1,18 @@
-//! Zero-network, compiled Ad & Tracker Shield engine for ass (Chromium 158 + Rust).
+//! Zero-network, compiled EasyList / EasyPrivacy Ad & Tracker Shield engine for ass
+//! (Chromium 158 + Rust).
 //!
-//! Evaluates HTTP(S) network requests in O(label-count) time using a compiled
-//! domain-suffix lookup table and third-party path/resource-type rules while
-//! guaranteeing that internal schemes, loopback addresses, first-party requests,
+//! Evaluates HTTP(S) network requests in `O(label-count * log N)` time with zero
+//! heap allocations using compile-time sorted EasyList + EasyPrivacy suffix tables,
+//! exception rules (`@@||`), resource-type masks, and third-party path/ping rules
+//! while guaranteeing that internal schemes, loopback addresses, first-party requests,
 //! main-frame navigations, and user-allowlisted sites are never broken.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::LazyLock;
 
+use crate::easylist_compiled::{
+    COMPILED_DOMAIN_RULES, COMPILED_FILTER_COUNT, COMPILED_PATH_RULES, EXCEPTION_DOMAINS,
+    FLAG_IMAGE, FLAG_PING, FLAG_SCRIPT, FLAG_STRICT, FLAG_SUBFRAME, FLAG_XHR, RESOURCE_MASK,
+};
 use crate::navigation::{self, clean_url};
 
 /// Protection tier configured by the user (`ass.privacy.shield_level`).
@@ -80,6 +84,17 @@ impl ResourceKind {
             _ => Self::Other,
         }
     }
+
+    const fn flag_bit(self) -> u16 {
+        match self {
+            Self::Script => FLAG_SCRIPT,
+            Self::Image => FLAG_IMAGE,
+            Self::XhrOrFetch => FLAG_XHR,
+            Self::SubFrame => FLAG_SUBFRAME,
+            Self::Ping => FLAG_PING,
+            _ => 0,
+        }
+    }
 }
 
 /// Outcome returned by [`evaluate_request`].
@@ -92,303 +107,6 @@ pub enum ShieldDecision {
     /// Rewrite URL with stripped tracking parameters (`2`).
     RewriteUrl(String),
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RuleTier {
-    Standard,
-    Strict,
-}
-
-struct PathRule {
-    needle: &'static str,
-    tier: RuleTier,
-}
-
-// Major third-party ad networks, analytics, session replay, fingerprinting, and beacons.
-// All entries must be lowercase canonical domains without leading dots.
-const STANDARD_TRACKER_DOMAINS: &[&str] = &[
-    // Google Ads / DoubleClick / Analytics / Tag Manager
-    "doubleclick.net",
-    "googlesyndication.com",
-    "googleadservices.com",
-    "google-analytics.com",
-    "googletagmanager.com",
-    "googletagservices.com",
-    "adservice.google.com",
-    "pagead2.googlesyndication.com",
-    "tpc.googlesyndication.com",
-    "app-measurement.com",
-    "crashlytics.com",
-    "firebaseinstallations.googleapis.com",
-    "firebaselogging-pa.googleapis.com",
-    "fundingchoicesmessages.google.com",
-    // Meta / Facebook / Instagram pixels & ad tech
-    "connect.facebook.net",
-    "pixel.facebook.com",
-    "an.facebook.com",
-    // Microsoft / Bing / LinkedIn / Clarity
-    "bat.bing.com",
-    "c.bing.com",
-    "clarity.ms",
-    "ads.linkedin.com",
-    "px.ads.linkedin.com",
-    "snap.licdn.com",
-    "analytics.pointdrive.linkedin.com",
-    // X / TikTok / Pinterest / Snap / Reddit trackers
-    "ads-twitter.com",
-    "static.ads-twitter.com",
-    "analytics.twitter.com",
-    "analytics.tiktok.com",
-    "ads.tiktok.com",
-    "ct.pinterest.com",
-    "log.pinterest.com",
-    "tr.snapchat.com",
-    "sc-static.net",
-    "alb.reddit.com",
-    "pixel-config.reddit.com",
-    "events.redditmedia.com",
-    // Amazon / Yahoo / Verizon / AdTech
-    "amazon-adsystem.com",
-    "aax.amazon-adsystem.com",
-    "fls-na.amazon.com",
-    "analytics.yahoo.com",
-    "ads.yahoo.com",
-    "advertising.com",
-    "adtech.de",
-    // Major Ad Exchanges / SSPs / DSPs / Retargeting / Viewability
-    "adnxs.com",
-    "criteo.com",
-    "criteo.net",
-    "pubmatic.com",
-    "rubiconproject.com",
-    "openx.net",
-    "casalemedia.com",
-    "indexww.com",
-    "adsrvr.org",
-    "bidswitch.net",
-    "smartadserver.com",
-    "taboola.com",
-    "outbrain.com",
-    "mgid.com",
-    "revcontent.com",
-    "sharethrough.com",
-    "triplelift.com",
-    "3lift.com",
-    "33across.com",
-    "media.net",
-    "sovrn.com",
-    "lijit.com",
-    "spotxchange.com",
-    "teads.tv",
-    "zemanta.com",
-    "adform.net",
-    "adroll.com",
-    "rlcdn.com",
-    "demdex.net",
-    "omtrdc.net",
-    "everesttech.net",
-    "bluekai.com",
-    "krxd.net",
-    "exelator.com",
-    "tapad.com",
-    "agkn.com",
-    "quantserve.com",
-    "scorecardresearch.com",
-    "comscore.com",
-    "chartbeat.com",
-    "chartbeat.net",
-    "parsely.com",
-    "imrworldwide.com",
-    "nielsen.com",
-    "moatads.com",
-    "doubleverify.com",
-    "adsafeprotected.com",
-    "innovid.com",
-    "sizmek.com",
-    "flashtalking.com",
-    "serving-sys.com",
-    "yieldmo.com",
-    "contextweb.com",
-    "turn.com",
-    "mathtag.com",
-    "eyeota.net",
-    "crwdcntrl.net",
-    "lotame.com",
-    "narrative.io",
-    "liveramp.com",
-    "id5-sync.com",
-    "sonobi.com",
-    "gumgum.com",
-    "kargo.com",
-    "undertone.com",
-    "vibrantmedia.com",
-    "nativo.com",
-    "connatix.com",
-    "dianomi.com",
-    "yieldlab.net",
-    "adition.com",
-    "smaato.net",
-    "inmobi.com",
-    "mopub.com",
-    "applovin.com",
-    "unityads.unity3d.com",
-    "vungle.com",
-    "ironsrc.com",
-    "chartboost.com",
-    "adjust.com",
-    "appsflyer.com",
-    "metrics.branch.io",
-    "api2.branch.io",
-    "kochava.com",
-    "singular.net",
-    // Third-party Product Analytics / Session Replay / Marketing Automation
-    "api.segment.io",
-    "cdn.segment.com",
-    "cdn.segment.io",
-    "api.mixpanel.com",
-    "api-js.mixpanel.com",
-    "cdn.mxpnl.com",
-    "api.amplitude.com",
-    "api2.amplitude.com",
-    "cdn.amplitude.com",
-    "heapanalytics.com",
-    "fullstory.com",
-    "hotjar.com",
-    "hotjar.io",
-    "mouseflow.com",
-    "crazyegg.com",
-    "luckyorange.com",
-    "inspectlet.com",
-    "cdn.logrocket.io",
-    "r.lr-ingest.io",
-    "smartlook.com",
-    "contentsquare.net",
-    "quantummetric.com",
-    "cdn.pendo.io",
-    "data.pendo.io",
-    "kissmetrics.com",
-    // Fingerprinting & Ad-tech Behavioral Tracking
-    "fpjs.io",
-    "fingerprintjs.com",
-    "openfpcdn.io",
-    "iovation.com",
-    "permutive.com",
-    "permutive.app",
-    "bounceexchange.com",
-    "bouncex.net",
-    "wunderkind.co",
-    "js.hs-analytics.net",
-    "js.hs-banner.com",
-    "js.hsadspixel.net",
-    "track.hubspot.com",
-    "hs-analytics.net",
-    "hsadspixel.net",
-    "hscollectedforms.net",
-    "munchkin.marketo.net",
-    "mktoresp.com",
-    "pi.pardot.com",
-    "bizographics.com",
-    "6sc.co",
-    "tag.clearbitscripts.com",
-    "ws.zoominfo.com",
-    "tag.demandbase.com",
-    "logx.optimizely.com",
-    "dev.visualwebsiteoptimizer.com",
-    "siteintercept.qualtrics.com",
-    "bam.nr-data.net",
-    "js-agent.newrelic.com",
-    "nr-data.net",
-];
-
-// Additional telemetry / RUM / A-B testing / consent / metrics hosts blocked in Strict mode.
-const STRICT_TRACKER_DOMAINS: &[&str] = &[
-    "browser-intake-datadoghq.com",
-    "rum.browser-intake-datadoghq.com",
-    "browser.sentry-cdn.com",
-    "ingest.sentry.io",
-    "notify.bugsnag.com",
-    "appdynamics.com",
-    "dynatrace.com",
-    "abtasty.com",
-    "visualwebsiteoptimizer.com",
-    "optimizely.com",
-    "medallia.com",
-    "confirmit.com",
-    "matomo.cloud",
-    "plausible.io",
-    "app.posthog.com",
-    "us.i.posthog.com",
-    "eu.i.posthog.com",
-    "fast.a.klaviyo.com",
-    "a.klaviyo.com",
-    "eloqua.com",
-    "sift.com",
-    "siftscience.com",
-    "threatmetrix.com",
-];
-
-const PATH_RULES: &[PathRule] = &[
-    PathRule {
-        needle: "/gtag/js",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/gtm.js",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/fbevents.js",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/analytics.js",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/ga.js",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/g/collect",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/j/collect",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/pagead/",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/ads/ga-audiences",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/tr/?id=",
-        tier: RuleTier::Standard,
-    },
-    PathRule {
-        needle: "/pixel.gif",
-        tier: RuleTier::Strict,
-    },
-    PathRule {
-        needle: "/pixel.png",
-        tier: RuleTier::Strict,
-    },
-    PathRule {
-        needle: "/1x1.gif",
-        tier: RuleTier::Strict,
-    },
-    PathRule {
-        needle: "/telemetry/",
-        tier: RuleTier::Strict,
-    },
-    PathRule {
-        needle: "/beacon/",
-        tier: RuleTier::Strict,
-    },
-];
 
 const TRACKER_SUBDOMAIN_PREFIXES: &[&str] = &[
     "ads.",
@@ -432,31 +150,11 @@ const MULTI_LABEL_PUBLIC_SUFFIXES: &[&str] = &[
     "herokuapp.com",
 ];
 
-struct CompiledEngine {
-    domains: HashMap<&'static str, RuleTier>,
-    total_rules: usize,
-}
-
-static ENGINE: LazyLock<CompiledEngine> = LazyLock::new(|| {
-    let mut domains =
-        HashMap::with_capacity(STANDARD_TRACKER_DOMAINS.len() + STRICT_TRACKER_DOMAINS.len());
-    for &d in STANDARD_TRACKER_DOMAINS {
-        domains.insert(d, RuleTier::Standard);
-    }
-    for &d in STRICT_TRACKER_DOMAINS {
-        domains.entry(d).or_insert(RuleTier::Strict);
-    }
-    let total_rules = domains.len() + PATH_RULES.len() + TRACKER_SUBDOMAIN_PREFIXES.len();
-    CompiledEngine {
-        domains,
-        total_rules,
-    }
-});
-
-/// Total number of compiled Shield rules (domain, path, and subdomain rules).
+/// Total number of compiled Shield rules (EasyList + EasyPrivacy domains, exceptions, paths,
+/// and subdomain prefixes).
 #[must_use]
-pub fn rule_count() -> usize {
-    ENGINE.total_rules
+pub const fn rule_count() -> usize {
+    COMPILED_FILTER_COUNT + TRACKER_SUBDOMAIN_PREFIXES.len()
 }
 
 /// Returns `true` if `host` is in `allowlist` (exact host or `*.domain` wildcard).
@@ -486,8 +184,8 @@ pub fn is_allowlisted(host: &str, allowlist: &[&str]) -> bool {
     false
 }
 
-/// Evaluates an HTTP(S) request against the compiled Shield engine and optional tracking-parameter
-/// stripper.
+/// Evaluates an HTTP(S) request against the compiled EasyList/EasyPrivacy Shield engine and
+/// optional tracking-parameter stripper.
 #[must_use]
 pub fn evaluate_request(
     url: &str,
@@ -586,17 +284,25 @@ fn should_block_third_party(
         return false;
     }
 
-    // 1. O(label-count) domain suffix lookup in compiled HashMap.
-    if let Some(tier) = lookup_domain_tier(req_host) {
-        return match (level, tier) {
-            (ShieldLevel::Standard, RuleTier::Standard) => true,
-            (ShieldLevel::Standard, RuleTier::Strict) => false,
-            (ShieldLevel::Strict, _) => true,
-            (ShieldLevel::Off, _) => false,
-        };
+    // 0. Check compiled EasyList exception domains (`@@||domain^`) first so essential infra stays safe.
+    if is_exception_domain(req_host) {
+        return false;
     }
 
-    // 2. Always block third-party <a ping> / navigator.sendBeacon / CSP reports in Strict (and Ping in Standard).
+    // 1. O(label-count * log N) domain suffix lookup in compiled sorted EasyList + EasyPrivacy table.
+    if let Some(flags) = lookup_compiled_domain_flags(req_host) {
+        if (flags & FLAG_STRICT) != 0 && level != ShieldLevel::Strict {
+            return false;
+        }
+        let rmask = flags & RESOURCE_MASK;
+        if rmask == 0 || (rmask & kind.flag_bit()) != 0 {
+            return true;
+        }
+        // A resource-scoped domain rule (e.g. `||youtube.com^$ping`) only blocks matching resource types.
+        return false;
+    }
+
+    // 2. Always block third-party <a ping> / navigator.sendBeacon, and CSP reports in Strict.
     if kind == ResourceKind::Ping {
         return true;
     }
@@ -604,7 +310,7 @@ fn should_block_third_party(
         return true;
     }
 
-    // 3. Dedicated third-party tracker subdomain prefixes (only on non-navigation subresources).
+    // 3. Dedicated third-party tracker subdomain prefixes (non-navigation subresources).
     if matches!(
         kind,
         ResourceKind::Script
@@ -619,7 +325,7 @@ fn should_block_third_party(
         return true;
     }
 
-    // 4. Known third-party tracker script / pixel / beacon paths.
+    // 4. Compiled EasyList/EasyPrivacy tracker path / pixel / beacon rules.
     let pq_lower: Cow<'_, str> = if path_and_query.bytes().any(|b| b.is_ascii_uppercase()) {
         Cow::Owned(path_and_query.to_ascii_lowercase())
     } else {
@@ -627,9 +333,9 @@ fn should_block_third_party(
     };
     let pq_no_frag = pq_lower.split('#').next().unwrap_or(&pq_lower);
 
-    for rule in PATH_RULES {
-        if pq_no_frag.contains(rule.needle)
-            && (level == ShieldLevel::Strict || rule.tier == RuleTier::Standard)
+    for &(needle, flags) in COMPILED_PATH_RULES {
+        if pq_no_frag.contains(needle)
+            && (level == ShieldLevel::Strict || (flags & FLAG_STRICT) == 0)
         {
             return true;
         }
@@ -638,12 +344,27 @@ fn should_block_third_party(
     false
 }
 
-fn lookup_domain_tier(host: &str) -> Option<RuleTier> {
-    let domains = &ENGINE.domains;
+fn is_exception_domain(host: &str) -> bool {
     let mut candidate = host;
     loop {
-        if let Some(&tier) = domains.get(candidate) {
-            return Some(tier);
+        if EXCEPTION_DOMAINS.binary_search(&candidate).is_ok() {
+            return true;
+        }
+        let Some(dot) = candidate.find('.') else {
+            return false;
+        };
+        candidate = &candidate[dot + 1..];
+        if candidate.is_empty() {
+            return false;
+        }
+    }
+}
+
+fn lookup_compiled_domain_flags(host: &str) -> Option<u16> {
+    let mut candidate = host;
+    loop {
+        if let Ok(idx) = COMPILED_DOMAIN_RULES.binary_search_by_key(&candidate, |&(d, _)| d) {
+            return Some(COMPILED_DOMAIN_RULES[idx].1);
         }
         let dot = candidate.find('.')?;
         candidate = &candidate[dot + 1..];
@@ -733,7 +454,7 @@ mod tests {
 
     #[test]
     fn compiled_rule_count_is_populated() {
-        assert!(rule_count() > 120);
+        assert!(rule_count() >= 1400, "rule_count={}", rule_count());
     }
 
     #[test]
@@ -768,6 +489,28 @@ mod tests {
             ),
             ShieldDecision::Block
         );
+        // Compiled EasyList domain not previously listed in legacy 130-entry array.
+        assert_eq!(
+            evaluate_request(
+                "https://ad.linksynergy.com/fs-bin/show?id=123",
+                "news.example.com",
+                4, // Image
+                ShieldLevel::Standard,
+                false,
+            ),
+            ShieldDecision::Block
+        );
+        // Exception domain (`@@||fonts.gstatic.com^`) stays allowed even on Strict.
+        assert_eq!(
+            evaluate_request(
+                "https://fonts.gstatic.com/s/inter/v18/font.woff2",
+                "news.example.com",
+                5, // Font
+                ShieldLevel::Strict,
+                false,
+            ),
+            ShieldDecision::Allow
+        );
         // Strict-tier domain allowed in Standard, blocked in Strict.
         assert_eq!(
             evaluate_request(
@@ -793,7 +536,6 @@ mod tests {
 
     #[test]
     fn never_blocks_main_frame_first_party_loopback_or_internal() {
-        // Main frame navigation to tracker domain itself is not blocked.
         assert_eq!(
             evaluate_request(
                 "https://doubleclick.net/",
@@ -804,7 +546,6 @@ mod tests {
             ),
             ShieldDecision::Allow
         );
-        // First-party subdomain requests are never blocked by third-party rules.
         assert_eq!(
             evaluate_request(
                 "https://metrics.github.com/collect",
@@ -815,7 +556,6 @@ mod tests {
             ),
             ShieldDecision::Allow
         );
-        // Same registrable site (sibling subdomains) is first-party.
         assert_eq!(
             evaluate_request(
                 "https://api.example.co.uk/v1/data",
@@ -826,7 +566,6 @@ mod tests {
             ),
             ShieldDecision::Allow
         );
-        // Distinct tenants on shared public suffixes are third-party.
         assert_eq!(
             evaluate_request(
                 "https://tracker.evil.github.io/pixel.gif",
@@ -837,7 +576,6 @@ mod tests {
             ),
             ShieldDecision::Block
         );
-        // Loopback and internal schemes are always safe.
         for safe in [
             "http://127.0.0.1:8080/analytics.js",
             "http://localhost:3000/gtag/js",
@@ -866,7 +604,6 @@ mod tests {
             ),
             ShieldDecision::RewriteUrl("https://example.com/post?id=7#top".to_owned())
         );
-        // Off still strips tracking when strip_tracking=true, unless site allowlisted.
         assert_eq!(
             evaluate_request(
                 "https://example.com/post?utm_medium=mail",

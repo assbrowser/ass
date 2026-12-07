@@ -1866,7 +1866,7 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
     )
     patch_once(
         app_controller_mm,
-        "case IDC_ASS_NEW_PROFILE_WINDOW:\n          enable = canOpenNewBrowser;",
+        "case IDC_ASS_NEW_PROFILE_WINDOW:",
         """        case IDC_NEW_WINDOW:
           enable = canOpenNewBrowser;
           break;""",
@@ -10128,6 +10128,839 @@ void PasswordBubbleViewBase::SetBubbleHeaderLottie(int /*lottie_image_id*/) {
   }
 
   size_t link_offset;""",
+    )
+
+    # ---- Wave 3: Little Ass window, Air Traffic Control router, Ctrl+Tab MRU,
+    #              Auto-PiP pref & playback, Liquid Glass History Swipe, opt-in MV2 ----
+
+    # W3-1. IDC_ASS_LITTLE_WINDOW (Cmd+Opt+N, File menu, BrowserCommandController, AppControllerMac)
+    patch_once(
+        cmd_ids_h,
+        "IDC_ASS_LITTLE_WINDOW",
+        "#define IDC_ASS_NEW_PROFILE_WINDOW 40332",
+        """#define IDC_ASS_NEW_PROFILE_WINDOW 40332
+#define IDC_ASS_LITTLE_WINDOW 40333""",
+    )
+    patch_once(
+        action_id_h,
+        "kActionAssLittleWindow",
+        "  E(kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW) \\",
+        """  E(kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW) \\
+  E(kActionAssLittleWindow, IDC_ASS_LITTLE_WINDOW) \\""",
+    )
+    patch_once(
+        ba_cc,
+        "kActionAssLittleWindow",
+        "      {kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW},",
+        """      {kActionAssNewProfileWindow, IDC_ASS_NEW_PROFILE_WINDOW},
+      {kActionAssLittleWindow, IDC_ASS_LITTLE_WINDOW},""",
+    )
+    patch_once(
+        accel_cocoa_mm,
+        "IDC_ASS_LITTLE_WINDOW",
+        "    {IDC_ASS_TOGGLE_SIDEBAR, ui::EF_COMMAND_DOWN, ui::VKEY_S},",
+        """    {IDC_ASS_LITTLE_WINDOW, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN, ui::VKEY_N},
+    {IDC_ASS_TOGGLE_SIDEBAR, ui::EF_COMMAND_DOWN, ui::VKEY_S},""",
+    )
+    patch_once(
+        main_menu_mm,
+        "IDC_ASS_LITTLE_WINDOW",
+        """              Item().custom_title(@"New Profile Window")
+                  .command_id(IDC_ASS_NEW_PROFILE_WINDOW)
+                  .remove_if(is_pwa),""",
+        """              Item().custom_title(@"New Profile Window")
+                  .command_id(IDC_ASS_NEW_PROFILE_WINDOW)
+                  .remove_if(is_pwa),
+              Item().custom_title(@"New Little Window")
+                  .command_id(IDC_ASS_LITTLE_WINDOW)
+                  .remove_if(is_pwa),""",
+    )
+    patch_once(
+        app_controller_mm,
+        "case IDC_ASS_LITTLE_WINDOW:",
+        """              CreateBrowser(new_profile);
+            }));
+      }
+      break;
+    }""",
+        """              CreateBrowser(new_profile);
+            }));
+      }
+      break;
+    }
+    case IDC_ASS_LITTLE_WINDOW: {
+      ass_sidebar::AssPeekWidget::ShowLittleAss(
+          profile->GetOriginalProfile(), GURL("chrome://newtab/"));
+      break;
+    }""",
+    )
+    patch_once(
+        app_controller_mm,
+        "_menuState->UpdateCommandEnabled(IDC_ASS_LITTLE_WINDOW, true);",
+        "  _menuState->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW, true);",
+        """  _menuState->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW, true);
+  _menuState->UpdateCommandEnabled(IDC_ASS_LITTLE_WINDOW, true);""",
+    )
+    patch_once(
+        app_controller_mm,
+        "case IDC_ASS_LITTLE_WINDOW:\n          enable = canOpenNewBrowser;",
+        """        case IDC_NEW_WINDOW:
+        case IDC_ASS_NEW_PROFILE_WINDOW:
+          enable = canOpenNewBrowser;
+          break;""",
+        """        case IDC_NEW_WINDOW:
+        case IDC_ASS_NEW_PROFILE_WINDOW:
+        case IDC_ASS_LITTLE_WINDOW:
+          enable = canOpenNewBrowser;
+          break;""",
+    )
+    patch_once(
+        bcc_cc,
+        "case IDC_ASS_LITTLE_WINDOW:",
+        """              profiles::OpenBrowserWindowForProfile(
+                  base::DoNothing(), /*always_create=*/true,
+                  /*is_new_profile=*/false, /*open_command_line_urls=*/false,
+                  new_profile);
+            }));
+      }
+      break;
+    }""",
+        """              profiles::OpenBrowserWindowForProfile(
+                  base::DoNothing(), /*always_create=*/true,
+                  /*is_new_profile=*/false, /*open_command_line_urls=*/false,
+                  new_profile);
+            }));
+      }
+      break;
+    }
+    case IDC_ASS_LITTLE_WINDOW: {
+      ass_webui::OpenLittleAssForProfile(profile(), GURL("chrome://newtab/"));
+      break;
+    }""",
+    )
+    patch_once(
+        bcc_cc,
+        "command_updater_->UpdateCommandEnabled(IDC_ASS_LITTLE_WINDOW,",
+        """  command_updater_->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW,
+                                         normal_window);""",
+        """  command_updater_->UpdateCommandEnabled(IDC_ASS_NEW_PROFILE_WINDOW,
+                                         normal_window);
+  command_updater_->UpdateCommandEnabled(IDC_ASS_LITTLE_WINDOW, normal_window);""",
+    )
+
+    # W3-2. Ctrl+Tab Visual MRU Switcher (gated by ass.tabs.ctrl_tab_mru)
+    patch_once(
+        bcc_cc,
+        "ass_webui::OpenMruSwitcherForBrowser",
+        """    case IDC_CYCLE_TO_NEXT_TAB:
+      if (IsCtrlTabMruEnabled(browser_)) {
+        base::RecordAction(base::UserMetricsAction("Accel_CycleToNextTab"));
+        CycleToMruTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      } else {
+        base::RecordAction(base::UserMetricsAction("Accel_SelectNextTab"));
+        SelectNextTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      }
+      break;
+    case IDC_CYCLE_TO_PREV_TAB:
+      if (IsCtrlTabMruEnabled(browser_)) {
+        base::RecordAction(base::UserMetricsAction("Accel_CycleToPrevTab"));
+        CycleToMruTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      } else {
+        base::RecordAction(base::UserMetricsAction("Accel_SelectPreviousTab"));
+        SelectPreviousTab(
+            browser_, TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      }
+      break;""",
+        """    case IDC_CYCLE_TO_NEXT_TAB:
+      if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+          profile() && profile()->GetPrefs() &&
+          profile()->GetPrefs()->GetBoolean(ass_webui::kPrefTabsCtrlTabMru)) {
+        ass_webui::OpenMruSwitcherForBrowser(browser_, /*backward=*/false);
+      } else if (IsCtrlTabMruEnabled(browser_)) {
+        base::RecordAction(base::UserMetricsAction("Accel_CycleToNextTab"));
+        CycleToMruTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      } else {
+        base::RecordAction(base::UserMetricsAction("Accel_SelectNextTab"));
+        SelectNextTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      }
+      break;
+    case IDC_CYCLE_TO_PREV_TAB:
+      if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+          profile() && profile()->GetPrefs() &&
+          profile()->GetPrefs()->GetBoolean(ass_webui::kPrefTabsCtrlTabMru)) {
+        ass_webui::OpenMruSwitcherForBrowser(browser_, /*backward=*/true);
+      } else if (IsCtrlTabMruEnabled(browser_)) {
+        base::RecordAction(base::UserMetricsAction("Accel_CycleToPrevTab"));
+        CycleToMruTab(browser_,
+                      TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      } else {
+        base::RecordAction(base::UserMetricsAction("Accel_SelectPreviousTab"));
+        SelectPreviousTab(
+            browser_, TabStripUserGestureDetails(
+                          TabStripUserGestureDetails::GestureType::kKeyboard,
+                          time_stamp));
+      }
+      break;""",
+    )
+
+    # W3-3. Air Traffic Control Space Routing in browser_navigator + chrome_browser_main
+    patch_once(
+        nav_h,
+        "SetAssNavigationAirTrafficRouter",
+        """void SetAssNavigationSiteInstanceResolver(
+    AssNavigationSiteInstanceResolverFn resolver);""",
+        """void SetAssNavigationSiteInstanceResolver(
+    AssNavigationSiteInstanceResolverFn resolver);
+
+using AssNavigationAirTrafficRouteFn = void (*)(BrowserWindowInterface*,
+                                                content::WebContents**,
+                                                const GURL&);
+void SetAssNavigationAirTrafficRouter(AssNavigationAirTrafficRouteFn router);""",
+    )
+    patch_once(
+        nav_cc,
+        "g_ass_air_traffic_router =",
+        "AssNavigationSiteInstanceResolverFn g_ass_site_instance_resolver = nullptr;",
+        """AssNavigationSiteInstanceResolverFn g_ass_site_instance_resolver = nullptr;
+AssNavigationAirTrafficRouteFn g_ass_air_traffic_router = nullptr;""",
+    )
+    patch_once(
+        nav_cc,
+        "void SetAssNavigationAirTrafficRouter(",
+        """void SetAssNavigationSiteInstanceResolver(
+    AssNavigationSiteInstanceResolverFn resolver) {
+  g_ass_site_instance_resolver = resolver;
+}""",
+        """void SetAssNavigationSiteInstanceResolver(
+    AssNavigationSiteInstanceResolverFn resolver) {
+  g_ass_site_instance_resolver = resolver;
+}
+
+void SetAssNavigationAirTrafficRouter(AssNavigationAirTrafficRouteFn router) {
+  g_ass_air_traffic_router = router;
+}""",
+    )
+    patch_once(
+        nav_cc,
+        "g_ass_air_traffic_router(",
+        "  params->navigated_or_inserted_contents = contents_to_navigate_or_insert;",
+        """  params->navigated_or_inserted_contents = contents_to_navigate_or_insert;
+  if (g_ass_air_traffic_router && singleton_index == -1 &&
+      !additional_params.tab_modal_popup && params->browser &&
+      params->browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      !ui::PageTransitionCoreTypeIs(params->transition,
+                                    ui::PAGE_TRANSITION_RELOAD)) {
+    content::WebContents* ass_routed_contents =
+        params->navigated_or_inserted_contents.get();
+    g_ass_air_traffic_router(params->browser,
+                             &ass_routed_contents,
+                             params->url);
+    params->navigated_or_inserted_contents = ass_routed_contents;
+  }""",
+    )
+    patch_once(
+        browser_main,
+        "SetAssNavigationAirTrafficRouter(",
+        """  SetAssNavigationSiteInstanceResolver(
+      &ass_webui::ResolveSiteInstanceForAssNavigation);""",
+        """  SetAssNavigationSiteInstanceResolver(
+      &ass_webui::ResolveSiteInstanceForAssNavigation);
+  SetAssNavigationAirTrafficRouter(
+      &ass_webui::RouteNavigationForAirTrafficControl);""",
+    )
+
+    # W3-4. Opt-in Manifest V2 extension toggle (`extensions/browser/manifest_v2_handler.*`)
+    mv2_h = os.path.join(src, "extensions", "browser", "manifest_v2_handler.h")
+    mv2_cc = os.path.join(src, "extensions", "browser", "manifest_v2_handler.cc")
+    patch_once(
+        mv2_h,
+        "SetAssAllowMv2ForContextFn",
+        """  // See ScopedTestMV2Enabler for details.
+  static base::AutoReset<bool> AllowMV2ExtensionsForTesting(
+      base::PassKey<ScopedTestMV2Enabler> pass_key);""",
+        """  using AssAllowMv2ForContextFn = bool (*)(content::BrowserContext*);
+  static void SetAssAllowMv2ForContextFn(AssAllowMv2ForContextFn fn);
+  static void SyncMv2StateForContext(content::BrowserContext* browser_context);
+
+  // See ScopedTestMV2Enabler for details.
+  static base::AutoReset<bool> AllowMV2ExtensionsForTesting(
+      base::PassKey<ScopedTestMV2Enabler> pass_key);""",
+    )
+    patch_once(
+        mv2_cc,
+        "g_ass_allow_mv2_fn",
+        """// Whether to override the MV2 deprecation for testing purposes.
+bool g_allow_mv2_for_testing = false;""",
+        """// Whether to override the MV2 deprecation for testing purposes.
+bool g_allow_mv2_for_testing = false;
+ManifestV2Handler::AssAllowMv2ForContextFn g_ass_allow_mv2_fn = nullptr;""",
+    )
+    patch_once(
+        mv2_cc,
+        "bool ShouldDisableLegacyExtensions(content::BrowserContext*",
+        """// Returns true if legacy extensions should be disabled.
+bool ShouldDisableLegacyExtensions() {
+  if (g_allow_mv2_for_testing) {
+    // We allow legacy MV2 extensions for testing purposes.
+    return false;
+  }
+
+  return true;
+}""",
+        """// Returns true if legacy extensions should be disabled.
+bool ShouldDisableLegacyExtensions(content::BrowserContext* browser_context) {
+  if (g_allow_mv2_for_testing) {
+    // We allow legacy MV2 extensions for testing purposes.
+    return false;
+  }
+  if (g_ass_allow_mv2_fn && browser_context &&
+      g_ass_allow_mv2_fn(browser_context)) {
+    return false;
+  }
+
+  return true;
+}""",
+    )
+    patch_once(
+        mv2_cc,
+        "ShouldDisableLegacyExtensions(browser_context_)",
+        """bool ManifestV2Handler::ShouldBlockExtensionInstallation(
+    int manifest_version,
+    Manifest::Type manifest_type,
+    mojom::ManifestLocation manifest_location) {
+  if (!ShouldDisableLegacyExtensions()) {
+    return false;
+  }
+
+  // Otherwise, if the extension is affected by the deprecation, it should be
+  // blocked.
+  return manifest_v2_util::IsExtensionAffected(manifest_version, manifest_type,
+                                               manifest_location);
+}
+
+bool ManifestV2Handler::ShouldBlockExtensionEnable(const Extension& extension) {
+  if (!ShouldDisableLegacyExtensions()) {
+    return false;
+  }
+
+  return IsExtensionAffected(extension);
+}""",
+        """bool ManifestV2Handler::ShouldBlockExtensionInstallation(
+    int manifest_version,
+    Manifest::Type manifest_type,
+    mojom::ManifestLocation manifest_location) {
+  if (!ShouldDisableLegacyExtensions(browser_context_)) {
+    return false;
+  }
+
+  // Otherwise, if the extension is affected by the deprecation, it should be
+  // blocked.
+  return manifest_v2_util::IsExtensionAffected(manifest_version, manifest_type,
+                                               manifest_location);
+}
+
+bool ManifestV2Handler::ShouldBlockExtensionEnable(const Extension& extension) {
+  if (!ShouldDisableLegacyExtensions(browser_context_)) {
+    return false;
+  }
+
+  return IsExtensionAffected(extension);
+}""",
+    )
+    patch_once(
+        mv2_cc,
+        "void ManifestV2Handler::DisableAffectedExtensions() {\n  if (!ShouldDisableLegacyExtensions(browser_context_))",
+        """void ManifestV2Handler::DisableAffectedExtensions() {
+  if (!ShouldDisableLegacyExtensions()) {
+    return;
+  }""",
+        """void ManifestV2Handler::DisableAffectedExtensions() {
+  if (!ShouldDisableLegacyExtensions(browser_context_)) {
+    return;
+  }""",
+    )
+    patch_once(
+        mv2_cc,
+        "ShouldDisableLegacyExtensions(browser_context_)) {\n    return;\n  }\n\n  // Remove the disable reason",
+        """  if (manifest_v2_util::IsExtensionAffected(extension) &&
+      ShouldDisableLegacyExtensions()) {
+    return;
+  }""",
+        """  if (manifest_v2_util::IsExtensionAffected(extension) &&
+      ShouldDisableLegacyExtensions(browser_context_)) {
+    return;
+  }""",
+    )
+    patch_once(
+        mv2_cc,
+        "void ManifestV2Handler::EmitMetricsForProfileReady() {\n  if (!ShouldDisableLegacyExtensions(browser_context_))",
+        """void ManifestV2Handler::EmitMetricsForProfileReady() {
+  if (!ShouldDisableLegacyExtensions()) {""",
+        """void ManifestV2Handler::EmitMetricsForProfileReady() {
+  if (!ShouldDisableLegacyExtensions(browser_context_)) {""",
+    )
+    patch_once(
+        mv2_cc,
+        "void ManifestV2Handler::SyncMv2StateForContext(",
+        """base::AutoReset<bool>
+ManifestV2Handler::AllowMV2ExtensionsForTesting(  // IN-TEST
+    base::PassKey<ScopedTestMV2Enabler> pass_key) {
+  return base::AutoReset<bool>(&g_allow_mv2_for_testing, true);
+}""",
+        """// static
+void ManifestV2Handler::SetAssAllowMv2ForContextFn(AssAllowMv2ForContextFn fn) {
+  g_ass_allow_mv2_fn = fn;
+}
+
+// static
+void ManifestV2Handler::SyncMv2StateForContext(
+    content::BrowserContext* browser_context) {
+  if (!browser_context) {
+    return;
+  }
+  ExtensionSystem* es = ExtensionSystem::Get(browser_context);
+  if (!es || !es->ready().is_signaled()) {
+    return;
+  }
+  if (ManifestV2Handler* handler = Get(browser_context)) {
+    handler->CheckDisabledExtensions();
+    handler->DisableAffectedExtensions();
+  }
+}
+
+base::AutoReset<bool>
+ManifestV2Handler::AllowMV2ExtensionsForTesting(  // IN-TEST
+    base::PassKey<ScopedTestMV2Enabler> pass_key) {
+  return base::AutoReset<bool>(&g_allow_mv2_for_testing, true);
+}""",
+    )
+
+    # W3-5. Auto Picture-in-Picture on tab switch (gated by `ass.browsing.pip_auto`)
+    pip_gn = os.path.join(src, "chrome", "browser", "picture_in_picture", "BUILD.gn")
+    pip_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "picture_in_picture",
+        "auto_picture_in_picture_tab_helper.cc",
+    )
+    blink_features_json5 = os.path.join(
+        src,
+        "third_party",
+        "blink",
+        "renderer",
+        "platform",
+        "runtime_enabled_features.json5",
+    )
+    patch_once(
+        blink_features_json5,
+        '// Ass: BrowserInitiatedAutomaticPictureInPicture stable',
+        """    {
+      name: "BrowserInitiatedAutomaticPictureInPicture",
+      public: true,
+      status: "experimental",
+    },""",
+        """    // Ass: BrowserInitiatedAutomaticPictureInPicture stable
+    {
+      name: "BrowserInitiatedAutomaticPictureInPicture",
+      public: true,
+      status: "stable",
+    },""",
+    )
+    patch_once(
+        pip_gn,
+        '//components/prefs',
+        """    "//components/permissions",
+    "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",""",
+        """    "//components/permissions",
+    "//components/prefs",
+    "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",""",
+    )
+    patch_once(
+        pip_gn,
+        '"//net",',
+        """    "//media",
+    "//services/metrics/public/cpp:ukm_builders",""",
+        """    "//media",
+    "//net",
+    "//services/metrics/public/cpp:ukm_builders",""",
+    )
+    patch_once(
+        pip_cc,
+        '#include "components/prefs/pref_service.h"',
+        '#include "components/permissions/permission_decision_auto_blocker.h"',
+        '#include "components/permissions/permission_decision_auto_blocker.h"\n#include "components/prefs/pref_service.h"\n#include "net/base/url_util.h"',
+    )
+    patch_once(
+        pip_cc,
+        '"ass.browsing.pip_auto"',
+        """bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+    bool should_record_blocking_metrics) {
+  // Don't try to autopip if picture-in-picture is currently disabled.
+  if (PictureInPictureWindowManager::GetInstance()
+          ->IsPictureInPictureDisabled()) {
+    return false;
+  }
+
+  if (!GetPrimaryMainRoutedFrame()) {
+    return false;
+  }
+
+  if (PrimaryMainFrameHasOpaqueOrigin()) {
+    return false;
+  }
+
+  // Only https:// or file:// may autopip.
+  const GURL url = web_contents()->GetLastCommittedURL();
+  if (!url.SchemeIs(url::kHttpsScheme) && !url.SchemeIsFile()) {
+    return false;
+  }""",
+        """bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+    bool should_record_blocking_metrics) {
+  // Ass: honor ass.browsing.pip_auto preference.
+  if (Profile* p =
+          Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+      p && p->GetPrefs() && p->GetPrefs()->FindPreference("ass.browsing.pip_auto") &&
+      !p->GetPrefs()->GetBoolean("ass.browsing.pip_auto")) {
+    return false;
+  }
+
+  // Don't try to autopip if picture-in-picture is currently disabled.
+  if (PictureInPictureWindowManager::GetInstance()
+          ->IsPictureInPictureDisabled()) {
+    return false;
+  }
+
+  if (!GetPrimaryMainRoutedFrame()) {
+    return false;
+  }
+
+  if (PrimaryMainFrameHasOpaqueOrigin()) {
+    return false;
+  }
+
+  // Allow https://, file://, or loopback http://localhost / 127.0.0.1.
+  const GURL url = web_contents()->GetLastCommittedURL();
+  if (!url.SchemeIs(url::kHttpsScheme) && !url.SchemeIsFile() &&
+      !(url.SchemeIs(url::kHttpScheme) && net::IsLocalhost(url))) {
+    return false;
+  }""",
+    )
+    patch_once(
+        pip_cc,
+        "CanEnterBrowserInitiatedAutoPictureInPicture()",
+        """bool AutoPictureInPictureTabHelper::MeetsVideoPlaybackConditions() const {
+  return has_audio_focus_ && is_playing_ && WasRecentlyAudible() &&
+         has_safe_url_ && MeetsMediaEngagementConditions();
+}""",
+        """bool AutoPictureInPictureTabHelper::MeetsVideoPlaybackConditions() const {
+  return has_audio_focus_ && is_playing_ && WasRecentlyAudible() &&
+         has_safe_url_ &&
+         (MeetsMediaEngagementConditions() ||
+          CanEnterBrowserInitiatedAutoPictureInPicture());
+}""",
+    )
+
+    # W3-6. Apple Liquid Glass History Swipe Overlay + NSEventPhaseEnded cleanup
+    hist_overlay_mm = os.path.join(
+        src, "chrome", "browser", "ui", "cocoa", "history_overlay_controller.mm"
+    )
+    swiper_mm = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "renderer_host",
+        "chrome_render_widget_host_view_mac_history_swiper.mm",
+    )
+    patch_once(
+        hist_overlay_mm,
+        "#include <algorithm>",
+        """#include <cmath>""",
+        """#include <algorithm>
+#include <cmath>""",
+    )
+    patch_once(
+        hist_overlay_mm,
+        "// Ass: Liquid Glass frosted history swipe pill with crisp vector chevron.",
+        """#include "chrome/grit/theme_resources.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/base/ui_base_features.h"
+#include "ui/gfx/image/image.h"
+
+// Constants ///////////////////////////////////////////////////////////////////
+
+// The radius of the circle drawn in the shield.
+const CGFloat kShieldRadius = 70;
+
+// The diameter of the circle and the width of its bounding box.
+const CGFloat kShieldWidth = kShieldRadius * 2;
+
+// The height of the shield.
+const CGFloat kShieldHeight = 140;
+
+// Additional height that is added to kShieldHeight when the gesture is
+// considered complete.
+const CGFloat kShieldHeightCompletionAdjust = 10;
+
+// HistoryOverlayView //////////////////////////////////////////////////////////
+
+// The content view that draws the semicircle and the arrow.
+@interface HistoryOverlayView : NSView
+@property(nonatomic) CGFloat shieldAlpha;
+- (instancetype)initWithMode:(HistoryOverlayMode)mode image:(NSImage*)image;
+@end
+
+@implementation HistoryOverlayView {
+  HistoryOverlayMode _mode;
+  CAShapeLayer* __strong _shapeLayer;
+}
+
+@synthesize shieldAlpha = _shieldAlpha;
+
+- (instancetype)initWithMode:(HistoryOverlayMode)mode image:(NSImage*)image {
+  NSRect frame = NSMakeRect(0, 0, kShieldWidth, kShieldHeight);
+  if ((self = [super initWithFrame:frame])) {
+    _mode = mode;
+    _shieldAlpha = 1.0;  // CAShapeLayer's fillColor defaults to opaque black.
+
+    // A layer-hosting view.
+    _shapeLayer = [[CAShapeLayer alloc] init];
+    self.layer = _shapeLayer;
+    self.wantsLayer = YES;
+
+    // If going backward, the arrow needs to be in the right half of the circle,
+    // so offset the X position.
+    CGFloat offset = _mode == kHistoryOverlayModeBack ? kShieldRadius : 0;
+    NSRect arrowRect = NSMakeRect(offset, 0, kShieldRadius, kShieldHeight);
+    arrowRect = NSInsetRect(arrowRect, 10, 0);  // Give a little padding.
+
+    NSImageView* imageView = [[NSImageView alloc] initWithFrame:arrowRect];
+    imageView.image = image;
+    imageView.autoresizingMask = NSViewMinYMargin | NSViewMaxYMargin;
+    [self addSubview:imageView];
+  }
+  return self;
+}
+
+- (void)setFrameSize:(CGSize)newSize {
+  NSSize oldSize = self.frame.size;
+  [super setFrameSize:newSize];
+
+  if (!_shapeLayer.path || !NSEqualSizes(oldSize, newSize)) {
+    base::apple::ScopedCFTypeRef<CGMutablePathRef> oval(CGPathCreateMutable());
+    CGRect ovalRect = CGRectMake(0, 0, newSize.width, newSize.height);
+    CGPathAddEllipseInRect(oval.get(), nullptr, ovalRect);
+    _shapeLayer.path = oval.get();
+  }
+}
+
+- (void)setShieldAlpha:(CGFloat)shieldAlpha {
+  if (shieldAlpha != _shieldAlpha) {
+    _shieldAlpha = shieldAlpha;
+    base::apple::ScopedCFTypeRef<CGColorRef> fillColor(
+        CGColorCreateGenericGray(0, shieldAlpha));
+    _shapeLayer.fillColor = fillColor.get();
+  }
+}
+
+@end
+
+// HistoryOverlayController ////////////////////////////////////////////////////
+
+@implementation HistoryOverlayController {
+  HistoryOverlayMode _mode;
+  HistoryOverlayView* __strong _contentView;
+}
+
+- (instancetype)initForMode:(HistoryOverlayMode)mode {
+  if ((self = [super init])) {
+    _mode = mode;
+    DCHECK(mode == kHistoryOverlayModeBack ||
+           mode == kHistoryOverlayModeForward);
+  }
+  return self;
+}
+
+- (void)loadView {
+  int resourceId = 0;
+  if (features::IsRoundedIconsEnabled()) {
+    resourceId = (_mode == kHistoryOverlayModeBack) ? IDR_ARROW_BACKWARD
+                                                    : IDR_ARROW_FORWARD;
+  } else {
+    resourceId =
+        (_mode == kHistoryOverlayModeBack) ? IDR_SWIPE_BACK : IDR_SWIPE_FORWARD;
+  }
+
+  const gfx::Image& image =
+      ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(resourceId);
+  _contentView = [[HistoryOverlayView alloc] initWithMode:_mode
+                                                    image:image.ToNSImage()];
+  self.view = _contentView;
+}""",
+        """// Ass: Liquid Glass frosted history swipe pill with crisp vector chevron.
+
+// Constants ///////////////////////////////////////////////////////////////////
+
+const CGFloat kShieldRadius = 70;
+const CGFloat kShieldWidth = kShieldRadius * 2;
+const CGFloat kShieldHeight = 140;
+const CGFloat kShieldHeightCompletionAdjust = 10;
+
+// HistoryOverlayView //////////////////////////////////////////////////////////
+
+@interface HistoryOverlayView : NSView
+@property(nonatomic) CGFloat shieldAlpha;
+- (instancetype)initWithMode:(HistoryOverlayMode)mode;
+@end
+
+@implementation HistoryOverlayView {
+  HistoryOverlayMode _mode;
+  NSView* __strong _backdropView;
+  CAShapeLayer* __strong _chevronLayer;
+}
+
+@synthesize shieldAlpha = _shieldAlpha;
+
+- (instancetype)initWithMode:(HistoryOverlayMode)mode {
+  NSRect frame = NSMakeRect(0, 0, kShieldWidth, kShieldHeight);
+  if ((self = [super initWithFrame:frame])) {
+    _mode = mode;
+    _shieldAlpha = 0.0;
+    self.wantsLayer = YES;
+    self.layer.masksToBounds = YES;
+
+    if (@available(macOS 26.0, *)) {
+      NSGlassEffectView* glass = [[NSGlassEffectView alloc] initWithFrame:frame];
+      glass.style = NSGlassEffectViewStyleRegular;
+      glass.cornerRadius = kShieldRadius;
+      glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      _backdropView = glass;
+    } else {
+      NSVisualEffectView* vfx = [[NSVisualEffectView alloc] initWithFrame:frame];
+      vfx.material = NSVisualEffectMaterialHUDWindow;
+      vfx.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+      vfx.state = NSVisualEffectStateActive;
+      vfx.wantsLayer = YES;
+      vfx.layer.cornerRadius = kShieldRadius;
+      vfx.layer.masksToBounds = YES;
+      vfx.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      _backdropView = vfx;
+    }
+    [self addSubview:_backdropView];
+
+    _chevronLayer = [CAShapeLayer layer];
+    _chevronLayer.fillColor = nil;
+    _chevronLayer.lineWidth = 2.4;
+    _chevronLayer.lineCap = kCALineCapRound;
+    _chevronLayer.lineJoin = kCALineJoinRound;
+    _chevronLayer.strokeColor = [[NSColor labelColor] CGColor];
+    [self.layer addSublayer:_chevronLayer];
+  }
+  return self;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_chevronLayer.strokeColor = [[NSColor labelColor] CGColor];
+  }];
+}
+
+- (void)setFrameSize:(CGSize)newSize {
+  [super setFrameSize:newSize];
+  const CGFloat radius = std::min(newSize.width, newSize.height) * 0.5;
+  if (@available(macOS 26.0, *)) {
+    if ([_backdropView isKindOfClass:[NSGlassEffectView class]]) {
+      static_cast<NSGlassEffectView*>(_backdropView).cornerRadius = radius;
+    }
+  } else if (_backdropView.layer) {
+    _backdropView.layer.cornerRadius = radius;
+  }
+
+  const CGFloat cx = (_mode == kHistoryOverlayModeBack)
+                         ? (newSize.width * 0.72)
+                         : (newSize.width * 0.28);
+  const CGFloat cy = newSize.height * 0.5;
+  const CGFloat dir = (_mode == kHistoryOverlayModeBack) ? -1.0 : 1.0;
+  base::apple::ScopedCFTypeRef<CGMutablePathRef> path(CGPathCreateMutable());
+  CGPathMoveToPoint(path.get(), nullptr, cx - dir * 5.0, cy - 9.0);
+  CGPathAddLineToPoint(path.get(), nullptr, cx + dir * 5.0, cy);
+  CGPathAddLineToPoint(path.get(), nullptr, cx - dir * 5.0, cy + 9.0);
+  _chevronLayer.path = path.get();
+}
+
+- (void)setShieldAlpha:(CGFloat)shieldAlpha {
+  if (shieldAlpha != _shieldAlpha) {
+    _shieldAlpha = shieldAlpha;
+    self.alphaValue = std::min(static_cast<CGFloat>(1.0),
+                               std::max(static_cast<CGFloat>(0.25),
+                                        shieldAlpha * 1.25));
+  }
+}
+
+@end
+
+// HistoryOverlayController ////////////////////////////////////////////////////
+
+@implementation HistoryOverlayController {
+  HistoryOverlayMode _mode;
+  HistoryOverlayView* __strong _contentView;
+}
+
+- (instancetype)initForMode:(HistoryOverlayMode)mode {
+  if ((self = [super init])) {
+    _mode = mode;
+    DCHECK(mode == kHistoryOverlayModeBack ||
+           mode == kHistoryOverlayModeForward);
+  }
+  return self;
+}
+
+- (void)loadView {
+  _contentView = [[HistoryOverlayView alloc] initWithMode:_mode];
+  self.view = _contentView;
+}""",
+    )
+    patch_once(
+        swiper_mm,
+        "// Ass: ensure NSEventPhaseEnded always cleans up dangling overlay and passes through.",
+        """  if (theEvent.phase != NSEventPhaseChanged &&
+      theEvent.momentumPhase != NSEventPhaseChanged) {
+    return NO;
+  }""",
+        """  // Ass: ensure NSEventPhaseEnded always cleans up dangling overlay and passes through.
+  if (theEvent.phase == NSEventPhaseEnded ||
+      theEvent.phase == NSEventPhaseCancelled) {
+    if (_historyOverlay &&
+        _recognitionState != history_swiper::kCompleted &&
+        _recognitionState != history_swiper::kCancelled) {
+      [self cancelHistorySwipe];
+    }
+    return NO;
+  }
+  if (theEvent.phase != NSEventPhaseChanged &&
+      theEvent.momentumPhase != NSEventPhaseChanged) {
+    return NO;
+  }""",
     )
 
     if _DRY_RUN:

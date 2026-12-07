@@ -28,6 +28,7 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/menus/simple_menu_model.h"
+#include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
@@ -47,6 +48,7 @@ namespace views {
 class Button;
 class Label;
 class MenuRunner;
+class Textfield;
 class ViewDecoration;
 class WebView;
 class Widget;
@@ -73,6 +75,7 @@ class AssPeekWidget : public content::WebContentsObserver,
                       public ProfileObserver,
                       public ui::AcceleratorTarget,
                       public ui::SimpleMenuModel::Delegate,
+                      public views::TextfieldController,
                       public favicon::FaviconDriverObserver {
 public:
   static void ShowForBrowser(BrowserWindowInterface *browser,
@@ -82,6 +85,7 @@ public:
                         std::unique_ptr<content::WebContents> &adopted_contents,
                         const GURL &target_url);
   static void ShowFloatingExternalUrl(Profile *profile, const GURL &url);
+  static void ShowLittleAss(Profile *profile, const GURL &url);
   static void CloseForBrowser(BrowserWindowInterface *browser);
   static void CloseFloating();
   static bool IsOpenForBrowser(BrowserWindowInterface *browser);
@@ -92,7 +96,8 @@ public:
   AssPeekWidget(
       BrowserWindowInterface *browser, Profile *profile,
       views::View *contents_container, const GURL &url,
-      std::unique_ptr<content::WebContents> adopted_contents = nullptr);
+      std::unique_ptr<content::WebContents> adopted_contents = nullptr,
+      bool little_mode = false);
   ~AssPeekWidget() override;
 
   AssPeekWidget(const AssPeekWidget &) = delete;
@@ -149,6 +154,10 @@ public:
   bool IsCommandIdChecked(int command_id) const override;
   void ExecuteCommand(int command_id, int event_flags) override;
 
+  // views::TextfieldController:
+  bool HandleKeyEvent(views::Textfield *sender,
+                      const ui::KeyEvent &key_event) override;
+
   // favicon::FaviconDriverObserver:
   void OnFaviconUpdated(favicon::FaviconDriver *favicon_driver,
                         NotificationIconType notification_icon_type,
@@ -183,8 +192,12 @@ private:
   raw_ptr<views::View> card_view_ = nullptr;
   std::unique_ptr<views::ViewDecoration> card_shadow_;
   raw_ptr<views::View> actions_view_ = nullptr;
+  raw_ptr<views::Button> back_btn_ = nullptr;
+  raw_ptr<views::Button> forward_btn_ = nullptr;
+  raw_ptr<views::Button> reload_btn_ = nullptr;
   raw_ptr<views::Button> space_btn_ = nullptr;
   raw_ptr<views::Label> url_label_ = nullptr;
+  raw_ptr<views::Textfield> url_field_ = nullptr;
   raw_ptr<views::WebView> web_view_ = nullptr;
 
   std::unique_ptr<ui::SimpleMenuModel> space_menu_model_;
@@ -192,6 +205,7 @@ private:
 
   AssPopupRevealHelper reveal_helper_;
   base::OneShotTimer close_timer_;
+  bool little_mode_ = false;
   bool closing_ = false;
   bool erased_ = false;
   views::UnhandledKeyboardEventHandler unhandled_keyboard_event_handler_;

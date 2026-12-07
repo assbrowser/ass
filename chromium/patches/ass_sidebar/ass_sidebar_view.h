@@ -150,6 +150,7 @@ public:
                    int rel_y);
   void OpenSpaceStudio(const std::string &kind, const std::string &param);
   void OpenPeek(const GURL &url);
+  void OpenMruSwitcher(bool backward);
   views::View *PrepareExtensionPopupAnchor(int rel_x, int rel_y);
   gfx::Point ResolveExtensionMenuScreenPoint(int rel_x, int rel_y);
   void ShowZoomHud(content::WebContents *contents);

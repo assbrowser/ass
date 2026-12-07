@@ -6,12 +6,23 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+#include <utility>
+
+#include "base/functional/callback.h"
+#include "base/no_destructor.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 
 namespace ass_sidebar {
 
 namespace {
 NSString* const kAssGlassViewIdentifier = @"dev.ass.browser.LiquidGlassView";
+
+base::RepeatingClosure& MruReleaseCallbackStorage() {
+  static base::NoDestructor<base::RepeatingClosure> cb;
+  return *cb;
+}
+
+id g_mru_flags_monitor = nil;
 }  // namespace
 
 void ActivateFloatingPeekWindowMac(gfx::NativeWindow window) {
@@ -243,6 +254,51 @@ void SetWindowIgnoresMouseEventsMac(gfx::NativeWindow window, bool ignores) {
     [nsw setBackgroundColor:[NSColor clearColor]];
     [nsw setHasShadow:NO];
     [nsw setIgnoresMouseEvents:(ignores ? YES : NO)];
+  }
+}
+
+void EnableMovableByBackgroundMac(gfx::NativeWindow window) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setMovableByWindowBackground:YES];
+  }
+}
+
+bool IsControlKeyPressedMac() {
+  @autoreleasepool {
+    return ([NSEvent modifierFlags] & NSEventModifierFlagControl) != 0;
+  }
+}
+
+void RemoveMruCtrlReleaseMonitor() {
+  @autoreleasepool {
+    MruReleaseCallbackStorage().Reset();
+    if (g_mru_flags_monitor) {
+      [NSEvent removeMonitor:g_mru_flags_monitor];
+      g_mru_flags_monitor = nil;
+    }
+  }
+}
+
+void InstallMruCtrlReleaseMonitor(base::RepeatingClosure on_ctrl_release) {
+  @autoreleasepool {
+    RemoveMruCtrlReleaseMonitor();
+    MruReleaseCallbackStorage() = std::move(on_ctrl_release);
+    g_mru_flags_monitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                     handler:^NSEvent*(NSEvent* event) {
+          if (([event modifierFlags] & NSEventModifierFlagControl) == 0) {
+            base::RepeatingClosure cb = MruReleaseCallbackStorage();
+            RemoveMruCtrlReleaseMonitor();
+            if (cb) {
+              cb.Run();
+            }
+          }
+          return event;
+        }];
   }
 }
 

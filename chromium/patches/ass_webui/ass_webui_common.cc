@@ -188,6 +188,14 @@ PeekCallbacks() {
   return *callbacks;
 }
 
+std::unordered_map<BrowserWindowInterface *, OpenMruCallback> &
+MruCallbacks() {
+  static base::NoDestructor<
+      std::unordered_map<BrowserWindowInterface *, OpenMruCallback>>
+      callbacks;
+  return *callbacks;
+}
+
 std::unordered_map<BrowserWindowInterface *, OpenExtensionCallback> &
 OpenExtensionCallbacks() {
   static base::NoDestructor<
@@ -334,7 +342,7 @@ bool IsSupportedTabLayout(std::string_view l) {
 }
 
 bool IsSupportedAutoArchive(std::string_view a) {
-  return a == "12h" || a == "24h" || a == "never";
+  return a == "12h" || a == "24h" || a == "7d" || a == "off" || a == "never";
 }
 
 bool IsSupportedShieldLevel(std::string_view s) {
@@ -1384,6 +1392,9 @@ base::DictValue BuildSettingsSnapshot(Profile *profile) {
           prefs ? prefs->GetBoolean(kPrefStartShowShortcuts) : true);
   std::string auto_archive =
       prefs ? prefs->GetString(kPrefTabsAutoArchive) : "24h";
+  if (auto_archive == "never") {
+    auto_archive = "off";
+  }
   if (!IsSupportedAutoArchive(auto_archive)) {
     auto_archive = "24h";
   }
@@ -1562,6 +1573,29 @@ base::DictValue BuildSettingsSnapshot(Profile *profile) {
           prefs ? prefs->GetBoolean(kPrefBrowsingPipAuto) : true);
   out.Set("smooth_scroll",
           prefs ? prefs->GetBoolean(kPrefBrowsingSmoothScroll) : true);
+  out.Set("allow_mv2_extensions",
+          prefs && prefs->FindPreference(kPrefExtensionsAllowMv2)
+              ? prefs->GetBoolean(kPrefExtensionsAllowMv2)
+              : false);
+  out.Set("air_traffic_rules", LoadAirTrafficRules(prefs));
+  {
+    base::ListValue simple_spaces;
+    for (const base::Value &entry : LoadSpacesList(prefs)) {
+      const base::DictValue *sp = entry.GetIfDict();
+      const std::string *sid = sp ? sp->FindString("id") : nullptr;
+      if (!sid || sid->empty()) {
+        continue;
+      }
+      base::DictValue item;
+      item.Set("id", *sid);
+      const std::string *name = sp->FindString("name");
+      item.Set("name", (name && !name->empty()) ? *name : *sid);
+      const std::string *icon = sp->FindString("icon");
+      item.Set("icon", (icon && !icon->empty()) ? *icon : "circle");
+      simple_spaces.Append(std::move(item));
+    }
+    out.Set("spaces", std::move(simple_spaces));
+  }
 
   out.Set("search_suggestions",
           prefs ? prefs->GetBoolean(kPrefSearchSuggestions) : false);
@@ -1797,6 +1831,11 @@ base::RepeatingClosure &MacSpacesMenuRefreshCallback() {
   return *cb;
 }
 
+LittleAssCallback &LittleAssCallbackStorage() {
+  static base::NoDestructor<LittleAssCallback> cb;
+  return *cb;
+}
+
 } // namespace
 
 bool IsValidStartPhotoDataUrl(std::string_view url) {
@@ -2029,6 +2068,16 @@ void SetMacSpacesMenuRefreshCallback(base::RepeatingClosure cb) {
 void NotifyMacSpacesMenuChanged() {
   if (MacSpacesMenuRefreshCallback()) {
     MacSpacesMenuRefreshCallback().Run();
+  }
+}
+
+void SetLittleAssCallback(LittleAssCallback cb) {
+  LittleAssCallbackStorage() = std::move(cb);
+}
+
+void OpenLittleAssForProfile(Profile *profile, const GURL &url) {
+  if (LittleAssCallbackStorage()) {
+    LittleAssCallbackStorage().Run(profile, url);
   }
 }
 

@@ -43,6 +43,8 @@ namespace {
 
 constexpr int kCardWidth = 640;
 constexpr int kCardHeight = 468;
+constexpr int kMruCardWidth = 580;
+constexpr int kMruCardHeight = 368;
 
 std::unordered_map<BrowserWindowInterface *,
                    std::unique_ptr<AssCommandBarWidget>> &
@@ -59,10 +61,10 @@ class AssCommandBarWidget::CmdkScrimView : public views::View {
 public:
   CmdkScrimView(AssCommandBarWidget *owner, views::View *root_anchor,
                 views::View *content_anchor, SkColor scrim_color,
-                float card_radius, bool dark)
+                float card_radius, bool dark, bool is_mru)
       : owner_(owner), root_anchor_(root_anchor),
         content_anchor_(content_anchor), scrim_color_(scrim_color),
-        card_radius_(card_radius), dark_(dark) {}
+        card_radius_(card_radius), dark_(dark), is_mru_(is_mru) {}
 
   void ClearContentAnchor() { content_anchor_ = nullptr; }
 
@@ -114,14 +116,18 @@ public:
       const int content_x = origin.x() - root_origin.x();
       center_x = content_x + content_anchor_->width() / 2;
     }
+    const int max_w = is_mru_ ? kMruCardWidth : kCardWidth;
+    const int max_h = is_mru_ ? kMruCardHeight : kCardHeight;
     const int avail_w = std::max(340, width() - 48);
-    const int card_w = std::min(kCardWidth, avail_w);
-    const int avail_h = std::max(280, height() - 96);
-    const int card_h = std::min(kCardHeight, avail_h);
+    const int card_w = std::min(max_w, avail_w);
+    const int avail_h = std::max(240, height() - 96);
+    const int card_h = std::min(max_h, avail_h);
     const int card_x = std::clamp(center_x - card_w / 2, 24,
                                   std::max(24, width() - card_w - 24));
-    const int card_y = std::min(std::max(72, height() / 6),
-                                std::max(40, height() - card_h - 40));
+    const int card_y = is_mru_
+                           ? std::max(40, (height() - card_h) / 2)
+                           : std::min(std::max(72, height() / 6),
+                                      std::max(40, height() - card_h - 40));
     card->SetBounds(card_x, card_y, card_w, card_h);
 #if BUILDFLAG(IS_MAC)
     if (views::Widget *w = GetWidget()) {
@@ -138,6 +144,7 @@ private:
   SkColor scrim_color_;
   float card_radius_;
   bool dark_;
+  bool is_mru_;
 };
 
 void AssCommandBarWidget::ShowForBrowser(BrowserWindowInterface *browser,
@@ -153,6 +160,16 @@ void AssCommandBarWidget::ShowForBrowser(BrowserWindowInterface *browser,
       browser, anchor_view, content_anchor_view, mode, prefill_url);
 }
 
+bool AssCommandBarWidget::StepMruForBrowser(BrowserWindowInterface *browser,
+                                            bool backward) {
+  auto it = ActiveCommandBars().find(browser);
+  if (it == ActiveCommandBars().end() || !it->second || !it->second->is_mru_) {
+    return false;
+  }
+  it->second->StepMru(backward);
+  return true;
+}
+
 void AssCommandBarWidget::CloseForBrowser(BrowserWindowInterface *browser) {
   if (browser) {
     ActiveCommandBars().erase(browser);
@@ -163,13 +180,19 @@ bool AssCommandBarWidget::IsOpenForBrowser(BrowserWindowInterface *browser) {
   return browser && ActiveCommandBars().contains(browser);
 }
 
+bool AssCommandBarWidget::IsMruOpenForBrowser(BrowserWindowInterface *browser) {
+  auto it = ActiveCommandBars().find(browser);
+  return it != ActiveCommandBars().end() && it->second && it->second->is_mru_;
+}
+
 AssCommandBarWidget::AssCommandBarWidget(BrowserWindowInterface *browser,
                                          views::View *anchor_view,
                                          views::View *content_anchor_view,
                                          const std::string &mode,
                                          bool prefill_url)
     : browser_(browser), anchor_view_(anchor_view),
-      content_anchor_view_(content_anchor_view) {
+      content_anchor_view_(content_anchor_view),
+      is_mru_(mode == "mru" || mode == "mru_next" || mode == "mru_prev") {
   anchor_observation_.Observe(anchor_view_);
   if (content_anchor_view_ && content_anchor_view_ != anchor_view_) {
     content_anchor_observation_.Observe(content_anchor_view_);
@@ -179,6 +202,11 @@ AssCommandBarWidget::AssCommandBarWidget(BrowserWindowInterface *browser,
 
 AssCommandBarWidget::~AssCommandBarWidget() {
   closing_ = true;
+#if BUILDFLAG(IS_MAC)
+  if (is_mru_) {
+    RemoveMruCtrlReleaseMonitor();
+  }
+#endif
   reveal_helper_.Reset();
   anchor_observation_.Reset();
   content_anchor_observation_.Reset();
@@ -237,7 +265,7 @@ void AssCommandBarWidget::InitWidget(const std::string &mode,
   SkColor scrim_color = SkColorSetA(palette.ground, 96);
   auto root =
       std::make_unique<CmdkScrimView>(this, anchor_view_, content_anchor_view_,
-                                      scrim_color, cmdk_r, palette.dark);
+                                      scrim_color, cmdk_r, palette.dark, is_mru_);
 
   auto card = std::make_unique<views::View>();
   card->SetPaintToLayer();
@@ -271,10 +299,16 @@ void AssCommandBarWidget::InitWidget(const std::string &mode,
       wc, base::BindRepeating(&AssCommandBarWidget::PostDismiss,
                               weak_factory_.GetWeakPtr()));
 
-  std::string url =
-      "chrome://ass-cmdk/?mode=" +
-      (mode == "new_tab" ? std::string("new_tab") : std::string("navigate")) +
-      "&prefill=" + (prefill_url ? "1" : "0");
+  std::string url;
+  if (is_mru_) {
+    url = std::string("chrome://ass-cmdk/?mode=mru&dir=") +
+          (mode == "mru_prev" ? "prev" : "next");
+  } else {
+    url = "chrome://ass-cmdk/?mode=" +
+          (mode == "new_tab" ? std::string("new_tab")
+                             : std::string("navigate")) +
+          "&prefill=" + (prefill_url ? "1" : "0");
+  }
   web_view_->LoadInitialURL(GURL(url));
   ApplyTransparentBackground();
 
@@ -294,7 +328,23 @@ void AssCommandBarWidget::InitWidget(const std::string &mode,
   if (views::FocusManager *fm = widget_->GetFocusManager()) {
     fm->RegisterAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE),
                             ui::AcceleratorManager::kNormalPriority, this);
+    if (is_mru_) {
+      fm->RegisterAccelerator(
+          ui::Accelerator(ui::VKEY_TAB, ui::EF_CONTROL_DOWN),
+          ui::AcceleratorManager::kNormalPriority, this);
+      fm->RegisterAccelerator(
+          ui::Accelerator(ui::VKEY_TAB,
+                          ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN),
+          ui::AcceleratorManager::kNormalPriority, this);
+    }
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (is_mru_ && IsControlKeyPressedMac()) {
+    InstallMruCtrlReleaseMonitor(base::BindRepeating(
+        &AssCommandBarWidget::CommitMru, weak_factory_.GetWeakPtr()));
+  }
+#endif
 
   SyncBoundsToAnchor();
   widget_->Show();
@@ -419,7 +469,26 @@ bool AssCommandBarWidget::AcceleratorPressed(
     PostDismiss();
     return true;
   }
+  if (is_mru_ && accelerator.key_code() == ui::VKEY_TAB &&
+      accelerator.IsCtrlDown()) {
+    StepMru(accelerator.IsShiftDown());
+    return true;
+  }
   return false;
+}
+
+void AssCommandBarWidget::StepMru(bool backward) {
+  if (closing_ || !web_view_) {
+    return;
+  }
+  ass_webui::NotifyMruStep(web_view_->GetWebContents(), backward);
+}
+
+void AssCommandBarWidget::CommitMru() {
+  if (closing_ || !web_view_) {
+    return;
+  }
+  ass_webui::NotifyMruCommit(web_view_->GetWebContents());
 }
 
 bool AssCommandBarWidget::CanHandleAccelerators() const {

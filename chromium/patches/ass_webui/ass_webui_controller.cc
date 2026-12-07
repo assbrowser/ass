@@ -39,6 +39,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/url_constants.h"
+#include "extensions/browser/manifest_v2_handler.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -219,6 +220,28 @@ void SetCommandBarCloseCallback(content::WebContents *web_contents,
   }
 }
 
+void NotifyMruStep(content::WebContents *web_contents, bool backward) {
+  if (!web_contents) {
+    return;
+  }
+  if (auto *binding = static_cast<ChromeBindingUserData *>(
+          web_contents->GetUserData(kChromeBindingUserDataKey));
+      binding && binding->mru_step_cb) {
+    binding->mru_step_cb.Run(backward);
+  }
+}
+
+void NotifyMruCommit(content::WebContents *web_contents) {
+  if (!web_contents) {
+    return;
+  }
+  if (auto *binding = static_cast<ChromeBindingUserData *>(
+          web_contents->GetUserData(kChromeBindingUserDataKey));
+      binding && binding->mru_commit_cb) {
+    binding->mru_commit_cb.Run();
+  }
+}
+
 void SetModalCloseCallback(content::WebContents *web_contents,
                            base::RepeatingClosure close_cb) {
   if (auto *binding = EnsureChromeBinding(web_contents, nullptr)) {
@@ -333,6 +356,24 @@ void RegisterOpenPeekCallback(BrowserWindowInterface *browser,
   }
 }
 
+void RegisterOpenMruCallback(BrowserWindowInterface *browser,
+                             base::RepeatingCallback<void(bool)> cb) {
+  if (browser) {
+    MruCallbacks()[browser] = std::move(cb);
+  }
+}
+
+void OpenMruSwitcherForBrowser(BrowserWindowInterface *browser,
+                               bool backward) {
+  if (!browser) {
+    return;
+  }
+  auto &map = MruCallbacks();
+  if (auto it = map.find(browser); it != map.end() && it->second) {
+    it->second.Run(backward);
+  }
+}
+
 void RegisterOpenExtensionCallback(
     BrowserWindowInterface *browser,
     base::RepeatingCallback<void(const std::string &, int, int)> cb) {
@@ -363,6 +404,7 @@ void UnregisterBrowserChromeCallbacks(BrowserWindowInterface *browser) {
   ModalCallbacks().erase(browser);
   PopoverCallbacks().erase(browser);
   PeekCallbacks().erase(browser);
+  MruCallbacks().erase(browser);
   OpenExtensionCallbacks().erase(browser);
   OpenExtensionMenuCallbacks().erase(browser);
   auto &close_map = CloseExtensionMenusCallbacks();
@@ -651,6 +693,25 @@ void AssWebUIController::RegisterProfilePrefs(
   registry->RegisterStringPref(kPrefProfileHistoryUrls, "{}");
   registry->RegisterStringPref(kPrefProfilePasswordsJson, "{}");
   registry->RegisterListPref(kPrefPinnedItems);
+  registry->RegisterListPref(kPrefArchivedTabs);
+  registry->RegisterListPref(kPrefAirTrafficRules);
+  registry->RegisterBooleanPref(kPrefExtensionsAllowMv2, false);
+  extensions::ManifestV2Handler::SetAssAllowMv2ForContextFn(
+      [](content::BrowserContext *context) -> bool {
+        if (!context) {
+          return false;
+        }
+        Profile *profile = Profile::FromBrowserContext(context);
+        if (!profile) {
+          return false;
+        }
+        if (profile->IsOffTheRecord() && profile->GetOriginalProfile()) {
+          profile = profile->GetOriginalProfile();
+        }
+        const PrefService *prefs = profile->GetPrefs();
+        return prefs && prefs->FindPreference(kPrefExtensionsAllowMv2) &&
+               prefs->GetBoolean(kPrefExtensionsAllowMv2);
+      });
   registry->RegisterDictionaryPref(kPrefSessionSnapshot);
   registry->RegisterListPref(kPrefSessionCrashTimestamps);
 }

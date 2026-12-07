@@ -97,6 +97,15 @@ bool ass_perf_resolve_bang(const char* query_ptr,
                            uint8_t** out_url_ptr,
                            size_t* out_url_len);
 
+// Routes an HTTP(S) URL against Air Traffic Control JSON rules (`[{pattern,spaceId,enabled?}]`).
+// Returns true and writes matched `spaceId` into `out_space_ptr`/`out_space_len` when matched.
+bool ass_perf_route_space(const char* url_ptr,
+                          size_t url_len,
+                          const char* rules_json_ptr,
+                          size_t rules_json_len,
+                          uint8_t** out_space_ptr,
+                          size_t* out_space_len);
+
 #ifdef __cplusplus
 }  // extern "C"
 

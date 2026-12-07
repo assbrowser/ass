@@ -86,6 +86,7 @@ rust_static_library("ass_perf_rs") {
   allow_unsafe = true
   crate_root = "//ass/crates/ass-perf/src/lib.rs"
   sources = [
+    "//ass/crates/ass-perf/src/easylist_compiled.rs",
     "//ass/crates/ass-perf/src/ffi.rs",
     "//ass/crates/ass-perf/src/importer.rs",
     "//ass/crates/ass-perf/src/lib.rs",

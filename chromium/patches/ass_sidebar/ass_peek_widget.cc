@@ -17,6 +17,7 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/ass_sidebar/ass_peek_mac.h"
 #include "chrome/browser/ass_webui/ass_spaces_store.h"
+#include "chrome/browser/ass_webui/ass_webui_common.h"
 #include "chrome/browser/ass_webui/ass_webui_controller.h"
 #include "chrome/browser/favicon/favicon_utils.h"
 #include "chrome/browser/file_select_helper.h"
@@ -36,13 +37,18 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/reload_type.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/referrer.h"
+#include "content/public/common/url_constants.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/base_window.h"
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
@@ -50,6 +56,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/display/display.h"
@@ -74,6 +81,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/native/native_view_host.h"
+#include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/box_layout.h"
@@ -88,6 +96,8 @@ namespace {
 
 constexpr int kMaxCardWidth = 840;
 constexpr int kMaxCardHeight = 580;
+constexpr int kLittleCardWidth = 540;
+constexpr int kLittleCardHeight = 660;
 constexpr int kHeaderHeight = 36;
 constexpr int kCircleBtnSize = 36;
 constexpr int kCircleColGap = 12;
@@ -192,6 +202,89 @@ bool IsAllowedPeekUrl(const GURL &url) {
 bool IsAllowedAdoptedInitialUrl(const GURL &url) {
   return IsAllowedPeekUrl(url) || url.is_empty() || url.IsAboutBlank();
 }
+
+bool IsAllowedLittleAssUrl(const GURL &url) {
+  if (IsAllowedAdoptedInitialUrl(url)) {
+    return true;
+  }
+  if (url.is_valid() && url.SchemeIs(content::kChromeUIScheme)) {
+    const std::string_view host = url.host();
+    return host != "ass-chrome" && host != "ass-cmdk" && host != "ass-library";
+  }
+  return false;
+}
+
+class PeekNavButton : public views::Button {
+  METADATA_HEADER(PeekNavButton, views::Button)
+
+public:
+  enum class Kind { kBack, kForward, kReload };
+
+  PeekNavButton(PressedCallback cb, const SidebarPalette &palette, Kind kind,
+                const std::u16string &label)
+      : views::Button(std::move(cb)), palette_(palette), kind_(kind) {
+    SetPreferredSize(gfx::Size(24, 24));
+    SetTooltipText(label);
+    GetViewAccessibility().SetName(label);
+    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  }
+
+  ui::Cursor GetCursor(const ui::MouseEvent &) override {
+    return GetEnabled() ? ui::mojom::CursorType::kHand
+                        : ui::mojom::CursorType::kPointer;
+  }
+
+  void PaintButtonContents(gfx::Canvas *canvas) override {
+    const gfx::RectF bounds(GetLocalBounds());
+    if (GetEnabled() &&
+        (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED)) {
+      cc::PaintFlags bg;
+      bg.setAntiAlias(true);
+      bg.setStyle(cc::PaintFlags::kFill_Style);
+      bg.setColor(GetState() == STATE_PRESSED ? palette_.line
+                                              : palette_.hover);
+      canvas->DrawRoundRect(bounds, 6.0f, bg);
+    }
+    cc::PaintFlags icon;
+    icon.setAntiAlias(true);
+    icon.setStyle(cc::PaintFlags::kStroke_Style);
+    icon.setStrokeWidth(1.5f);
+    icon.setStrokeCap(cc::PaintFlags::kRound_Cap);
+    icon.setStrokeJoin(cc::PaintFlags::kRound_Join);
+    icon.setColor(GetEnabled() ? palette_.ink : palette_.muted);
+    const float cx = bounds.CenterPoint().x();
+    const float cy = bounds.CenterPoint().y();
+    if (kind_ == Kind::kBack) {
+      canvas->DrawLine(gfx::PointF(cx + 2.0f, cy - 4.0f),
+                       gfx::PointF(cx - 2.0f, cy), icon);
+      canvas->DrawLine(gfx::PointF(cx - 2.0f, cy),
+                       gfx::PointF(cx + 2.0f, cy + 4.0f), icon);
+    } else if (kind_ == Kind::kForward) {
+      canvas->DrawLine(gfx::PointF(cx - 2.0f, cy - 4.0f),
+                       gfx::PointF(cx + 2.0f, cy), icon);
+      canvas->DrawLine(gfx::PointF(cx + 2.0f, cy),
+                       gfx::PointF(cx - 2.0f, cy + 4.0f), icon);
+    } else {
+      const SkPath arc =
+          SkPathBuilder()
+              .addArc(SkRect::MakeXYWH(cx - 4.5f, cy - 4.5f, 9.0f, 9.0f), 40.0f,
+                      290.0f)
+              .detach();
+      canvas->DrawPath(arc, icon);
+      canvas->DrawLine(gfx::PointF(cx + 3.9f, cy - 2.25f),
+                       gfx::PointF(cx + 3.9f, cy - 5.2f), icon);
+      canvas->DrawLine(gfx::PointF(cx + 3.9f, cy - 2.25f),
+                       gfx::PointF(cx + 1.0f, cy - 2.0f), icon);
+    }
+  }
+
+private:
+  SidebarPalette palette_;
+  Kind kind_;
+};
+
+BEGIN_METADATA(PeekNavButton)
+END_METADATA
 
 std::u16string FormatPeekUrl(const GURL &url) {
   if (!url.is_valid()) {
@@ -321,8 +414,10 @@ class AssPeekWidget::PeekScrimView : public views::View {
   METADATA_HEADER(PeekScrimView, views::View)
 
 public:
-  PeekScrimView(AssPeekWidget *owner, SkColor scrim_color, bool floating)
-      : owner_(owner), floating_(floating) {
+  PeekScrimView(AssPeekWidget *owner, SkColor scrim_color, bool floating,
+                float card_radius, bool dark)
+      : owner_(owner), floating_(floating), card_radius_(card_radius),
+        dark_(dark) {
     if (!floating_) {
       SetBackground(views::CreateSolidBackground(scrim_color));
     }
@@ -366,6 +461,12 @@ public:
                             std::max(kCircleBtnSize, apref.width()),
                             apref.height());
       }
+#if BUILDFLAG(IS_MAC)
+      if (views::Widget *w = GetWidget()) {
+        InstallMacLiquidGlass(w->GetNativeWindow(), card_->bounds(),
+                              card_radius_, dark_);
+      }
+#endif
       return;
     }
     const int action_gutter = actions_ ? (kCircleBtnSize + kCircleColGap) : 0;
@@ -390,6 +491,8 @@ public:
 private:
   raw_ptr<AssPeekWidget> owner_;
   bool floating_ = false;
+  float card_radius_ = 16.0f;
+  bool dark_ = false;
   raw_ptr<views::View> card_ = nullptr;
   raw_ptr<views::View> actions_ = nullptr;
 };
@@ -460,8 +563,26 @@ void AssPeekWidget::ShowFloatingExternalUrl(Profile *profile, const GURL &url) {
     return;
   }
   ActiveFloatingPeek().reset();
-  ActiveFloatingPeek() =
-      std::make_unique<AssPeekWidget>(nullptr, profile, nullptr, url, nullptr);
+  ActiveFloatingPeek() = std::make_unique<AssPeekWidget>(
+      nullptr, profile, nullptr, url, nullptr, /*little_mode=*/false);
+}
+
+void AssPeekWidget::ShowLittleAss(Profile *profile, const GURL &url) {
+  if (!profile) {
+    return;
+  }
+  GURL target = url;
+  if (!target.is_valid() || target.is_empty()) {
+    target = GURL("chrome://newtab/");
+  }
+  ass_webui::AssWebUIController::HandleAssURLRewrite(&target, profile);
+  if (!IsAllowedLittleAssUrl(target)) {
+    target = GURL("chrome://newtab/");
+    ass_webui::AssWebUIController::HandleAssURLRewrite(&target, profile);
+  }
+  ActiveFloatingPeek().reset();
+  ActiveFloatingPeek() = std::make_unique<AssPeekWidget>(
+      nullptr, profile, nullptr, target, nullptr, /*little_mode=*/true);
 }
 
 void AssPeekWidget::CloseForBrowser(BrowserWindowInterface *browser) {
@@ -493,16 +614,24 @@ void AssPeekWidget::UnregisterBrowserAnchor(BrowserWindowInterface *browser) {
 AssPeekWidget::AssPeekWidget(
     BrowserWindowInterface *browser, Profile *profile,
     views::View *contents_container, const GURL &url,
-    std::unique_ptr<content::WebContents> adopted_contents)
+    std::unique_ptr<content::WebContents> adopted_contents, bool little_mode)
     : browser_(browser),
       profile_(profile ? profile : (browser ? browser->GetProfile() : nullptr)),
-      contents_container_(contents_container) {
+      contents_container_(contents_container),
+      little_mode_(little_mode) {
   const PrefService *prefs = profile_ ? profile_->GetPrefs() : nullptr;
   const bool is_private = profile_ && profile_->IsOffTheRecord();
   target_space_id_ = (!is_private && prefs)
                          ? ass_webui::NormalizeSpaceId(
                                prefs->GetString(ass_webui::kPrefActiveSpace))
                          : "personal";
+  if (!is_private && profile_ && url.SchemeIsHTTPOrHTTPS()) {
+    if (std::optional<std::string> atc_space =
+            ass_webui::ResolveAirTrafficSpace(profile_, url);
+        atc_space && !atc_space->empty()) {
+      target_space_id_ = *atc_space;
+    }
+  }
   bool system_dark =
       ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
       ui::NativeTheme::PreferredColorScheme::kDark;
@@ -542,8 +671,12 @@ AssPeekWidget::~AssPeekWidget() {
     web_view_ = nullptr;
   }
   actions_view_ = nullptr;
+  back_btn_ = nullptr;
+  forward_btn_ = nullptr;
+  reload_btn_ = nullptr;
   space_btn_ = nullptr;
   url_label_ = nullptr;
+  url_field_ = nullptr;
   card_view_ = nullptr;
   Observe(nullptr);
   if (peek_contents_) {
@@ -576,8 +709,10 @@ void AssPeekWidget::AttachAndObserveFavicon(content::WebContents *wc) {
 
 void AssPeekWidget::InitWidget(
     const GURL &url, std::unique_ptr<content::WebContents> adopted_contents) {
-  const bool url_ok = adopted_contents ? IsAllowedAdoptedInitialUrl(url)
-                                       : IsAllowedPeekUrl(url);
+  const bool url_ok = adopted_contents
+                          ? IsAllowedAdoptedInitialUrl(url)
+                          : (little_mode_ ? IsAllowedLittleAssUrl(url)
+                                          : IsAllowedPeekUrl(url));
   if (!url_ok || !profile_) {
     return;
   }
@@ -626,20 +761,28 @@ void AssPeekWidget::InitWidget(
     const gfx::Rect work =
         screen->GetDisplayNearestPoint(screen->GetCursorScreenPoint())
             .work_area();
-    const int w = std::min(kMaxCardWidth + kCircleBtnSize + kCircleColGap + 16,
-                           std::max(460, work.width() - 96));
+    const int card_target_w = little_mode_ ? kLittleCardWidth : kMaxCardWidth;
+    const int card_target_h = little_mode_ ? kLittleCardHeight : kMaxCardHeight;
+    const int w = std::min(card_target_w + kCircleBtnSize + kCircleColGap + 16,
+                           std::max(440, work.width() - 96));
     const int h =
-        std::min(kMaxCardHeight + 16, std::max(360, work.height() - 96));
+        std::min(card_target_h + 16, std::max(360, work.height() - 96));
     params.bounds = gfx::Rect(work.x() + (work.width() - w) / 2,
                               work.y() + (work.height() - h) / 2, w, h);
   } else {
     params.bounds = contents_container_->GetBoundsInScreen();
   }
+  widget_->SetColorModeOverride(palette_.dark
+                                    ? ui::ColorProviderKey::ColorMode::kDark
+                                    : ui::ColorProviderKey::ColorMode::kLight);
   widget_->Init(std::move(params));
   widget_observation_.Observe(widget_.get());
 
+  const int card_radius = std::max(12, palette_.radius + 6);
   SkColor scrim_color = SkColorSetA(palette_.ground, 158);
-  auto scrim = std::make_unique<PeekScrimView>(this, scrim_color, floating);
+  auto scrim = std::make_unique<PeekScrimView>(
+      this, scrim_color, floating, static_cast<float>(card_radius),
+      palette_.dark);
   scrim->SetPaintToLayer();
   scrim->layer()->SetFillsBoundsOpaquely(false);
   if (!floating) {
@@ -648,7 +791,6 @@ void AssPeekWidget::InitWidget(
     scrim->layer()->SetIsFastRoundedCorner(true);
   }
 
-  const int card_radius = std::max(12, palette_.radius + 6);
   auto card = std::make_unique<views::BoxLayoutView>();
   card->SetOrientation(views::BoxLayout::Orientation::kVertical);
   card->SetPaintToLayer();
@@ -656,19 +798,64 @@ void AssPeekWidget::InitWidget(
   card->layer()->SetRoundedCornerRadius(
       gfx::RoundedCornersF(static_cast<float>(card_radius)));
   card->layer()->SetIsFastRoundedCorner(true);
+#if BUILDFLAG(IS_MAC)
+  card->SetBackground(views::CreateRoundedRectBackground(
+      floating ? SkColorSetA(palette_.raised, palette_.dark ? 42 : 68)
+               : palette_.raised,
+      card_radius));
+#else
   card->SetBackground(
       views::CreateRoundedRectBackground(palette_.raised, card_radius));
+#endif
   card->SetBorder(
       views::CreateRoundedRectBorder(1, card_radius, palette_.line));
 
   auto *header = card->AddChildView(std::make_unique<views::BoxLayoutView>());
   header->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
   header->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-  header->SetBetweenChildSpacing(10);
+  header->SetBetweenChildSpacing(8);
   header->SetPreferredSize(gfx::Size(0, kHeaderHeight));
-  header->SetInsideBorderInsets(gfx::Insets::VH(0, 12));
+  header->SetInsideBorderInsets(gfx::Insets::VH(0, 10));
   header->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(0, 0, 1, 0),
                                                   palette_.line));
+
+  if (little_mode_) {
+    back_btn_ = header->AddChildView(std::make_unique<PeekNavButton>(
+        base::BindRepeating(
+            [](base::WeakPtr<AssPeekWidget> self) {
+              if (self && self->peek_contents_ &&
+                  self->peek_contents_->GetController().CanGoBack()) {
+                self->peek_contents_->GetController().GoBack();
+              }
+            },
+            weak_factory_.GetWeakPtr()),
+        palette_, PeekNavButton::Kind::kBack, u"Back"));
+    forward_btn_ = header->AddChildView(std::make_unique<PeekNavButton>(
+        base::BindRepeating(
+            [](base::WeakPtr<AssPeekWidget> self) {
+              if (self && self->peek_contents_ &&
+                  self->peek_contents_->GetController().CanGoForward()) {
+                self->peek_contents_->GetController().GoForward();
+              }
+            },
+            weak_factory_.GetWeakPtr()),
+        palette_, PeekNavButton::Kind::kForward, u"Forward"));
+    reload_btn_ = header->AddChildView(std::make_unique<PeekNavButton>(
+        base::BindRepeating(
+            [](base::WeakPtr<AssPeekWidget> self) {
+              if (!self || !self->peek_contents_) {
+                return;
+              }
+              if (self->peek_contents_->IsLoading()) {
+                self->peek_contents_->Stop();
+              } else {
+                self->peek_contents_->GetController().Reload(
+                    content::ReloadType::NORMAL, false);
+              }
+            },
+            weak_factory_.GetWeakPtr()),
+        palette_, PeekNavButton::Kind::kReload, u"Reload"));
+  }
 
   if (!profile_->IsOffTheRecord()) {
     auto space_btn = std::make_unique<PeekSpacePillButton>(
@@ -679,13 +866,26 @@ void AssPeekWidget::InitWidget(
     RefreshSpaceButtonLabel();
   }
 
-  url_label_ =
-      header->AddChildView(std::make_unique<views::Label>(FormatPeekUrl(url)));
-  url_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-  url_label_->SetElideBehavior(gfx::ELIDE_MIDDLE);
-  url_label_->SetEnabledColor(palette_.muted);
-  url_label_->SetAutoColorReadabilityEnabled(false);
-  header->SetFlexForView(url_label_, 1);
+  if (little_mode_) {
+    auto field = std::make_unique<views::Textfield>();
+    field->SetController(this);
+    field->SetBackgroundEnabled(false);
+    field->SetBackgroundColor(SK_ColorTRANSPARENT);
+    field->SetBorder(nullptr);
+    field->SetTextColorId(ui::kColorLabelForeground);
+    field->SetPlaceholderText(u"Search or enter address\u2026");
+    field->GetViewAccessibility().SetName(u"Little Ass address bar");
+    url_field_ = header->AddChildView(std::move(field));
+    header->SetFlexForView(url_field_, 1);
+  } else {
+    url_label_ =
+        header->AddChildView(std::make_unique<views::Label>(FormatPeekUrl(url)));
+    url_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    url_label_->SetElideBehavior(gfx::ELIDE_MIDDLE);
+    url_label_->SetEnabledColor(palette_.muted);
+    url_label_->SetAutoColorReadabilityEnabled(false);
+    header->SetFlexForView(url_label_, 1);
+  }
 
   auto web_view = std::make_unique<views::WebView>(profile_);
   web_view->SetWebContents(peek_contents_.get());
@@ -751,13 +951,21 @@ void AssPeekWidget::InitWidget(
     widget_->Show();
 #if BUILDFLAG(IS_MAC)
     ActivateFloatingPeekWindowMac(widget_->GetNativeWindow());
+    if (little_mode_) {
+      EnableMovableByBackgroundMac(widget_->GetNativeWindow());
+    }
 #endif
   } else {
     widget_->Show();
     widget_->Activate();
   }
-  web_view_->RequestFocus();
-  peek_contents_->Focus();
+  UpdateUrlBar();
+  if (little_mode_ && url_field_ && ass_webui::IsAssBlankStartUrl(url)) {
+    url_field_->RequestFocus();
+  } else {
+    web_view_->RequestFocus();
+    peek_contents_->Focus();
+  }
 }
 
 void AssPeekWidget::PromoteToTab() { PromoteInternal(/*in_split=*/false); }
@@ -964,9 +1172,20 @@ void AssPeekWidget::DidStartNavigation(
   if (!navigation_handle || !navigation_handle->IsInPrimaryMainFrame()) {
     return;
   }
-  if (!IsAllowedAdoptedInitialUrl(navigation_handle->GetURL())) {
+  const GURL &nav_url = navigation_handle->GetURL();
+  const bool allowed = little_mode_ ? IsAllowedLittleAssUrl(nav_url)
+                                    : IsAllowedAdoptedInitialUrl(nav_url);
+  if (!allowed) {
     PostDismiss();
     return;
+  }
+  if (profile_ && !profile_->IsOffTheRecord() && nav_url.SchemeIsHTTPOrHTTPS()) {
+    if (std::optional<std::string> atc_space =
+            ass_webui::ResolveAirTrafficSpace(profile_, nav_url);
+        atc_space && !atc_space->empty() && *atc_space != target_space_id_) {
+      target_space_id_ = *atc_space;
+      RefreshSpaceButtonLabel();
+    }
   }
   UpdateUrlBar();
 }
@@ -1242,22 +1461,67 @@ void AssPeekWidget::OnFaviconUpdated(favicon::FaviconDriver *,
 }
 
 void AssPeekWidget::UpdateUrlBar() {
-  if (url_label_ && peek_contents_) {
-    GURL url = peek_contents_->GetVisibleURL();
-    if (url.is_empty() || url.IsAboutBlank()) {
-      if (content::NavigationEntry *pending =
-              peek_contents_->GetController().GetPendingEntry()) {
-        if (pending->GetVirtualURL().is_valid()) {
-          url = pending->GetVirtualURL();
-        }
+  if (!peek_contents_) {
+    return;
+  }
+  if (back_btn_) {
+    back_btn_->SetEnabled(peek_contents_->GetController().CanGoBack());
+  }
+  if (forward_btn_) {
+    forward_btn_->SetEnabled(peek_contents_->GetController().CanGoForward());
+  }
+  GURL url = peek_contents_->GetVisibleURL();
+  if (url.is_empty() || url.IsAboutBlank()) {
+    if (content::NavigationEntry *pending =
+            peek_contents_->GetController().GetPendingEntry()) {
+      if (pending->GetVirtualURL().is_valid()) {
+        url = pending->GetVirtualURL();
       }
     }
+  }
+  if (url_field_ && !url_field_->HasFocus()) {
+    if (ass_webui::IsAssBlankStartUrl(url) || url.IsAboutBlank()) {
+      url_field_->SetText(std::u16string());
+    } else if (url.is_valid()) {
+      url_field_->SetText(FormatPeekUrl(url));
+    }
+  }
+  if (url_label_) {
     if (url.is_empty() || url.IsAboutBlank()) {
       url_label_->SetText(u"Loading\u2026");
     } else {
       url_label_->SetText(FormatPeekUrl(url));
     }
   }
+}
+
+bool AssPeekWidget::HandleKeyEvent(views::Textfield *sender,
+                                   const ui::KeyEvent &key_event) {
+  if (sender != url_field_ || key_event.type() != ui::EventType::kKeyPressed ||
+      key_event.key_code() != ui::VKEY_RETURN || !peek_contents_ ||
+      !profile_) {
+    return false;
+  }
+  const std::string raw = base::UTF16ToUTF8(url_field_->GetText());
+  GURL target = ass_webui::ResolveNavigationUrl(raw, profile_);
+  ass_webui::AssWebUIController::HandleAssURLRewrite(&target, profile_);
+  if (!target.is_valid() || !IsAllowedLittleAssUrl(target)) {
+    return true;
+  }
+  if (!profile_->IsOffTheRecord() && target.SchemeIsHTTPOrHTTPS()) {
+    if (std::optional<std::string> atc_space =
+            ass_webui::ResolveAirTrafficSpace(profile_, target);
+        atc_space && !atc_space->empty()) {
+      target_space_id_ = *atc_space;
+      RefreshSpaceButtonLabel();
+    }
+  }
+  content::NavigationController::LoadURLParams load_params(target);
+  load_params.transition_type = ui::PAGE_TRANSITION_TYPED;
+  peek_contents_->GetController().LoadURLWithParams(load_params);
+  web_view_->RequestFocus();
+  peek_contents_->Focus();
+  return true;
 }
 
 // ---- PeekAltClickTracker ---------------------------------------------------

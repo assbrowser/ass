@@ -62,6 +62,8 @@ struct ChromeBindingUserData : public base::SupportsUserData::Data {
   base::RepeatingCallback<void(int, int, double, double, int, int, double,
                                bool *)>
       test_wheel_cb;
+  base::RepeatingCallback<void(bool)> mru_step_cb;
+  base::RepeatingClosure mru_commit_cb;
   std::string chrome_mode_override;
 };
 
@@ -70,6 +72,7 @@ using OpenModalCallback =
 using OpenPopoverCallback = base::RepeatingCallback<void(
     const std::string &, const std::string &, int, int)>;
 using OpenPeekCallback = base::RepeatingCallback<void(const GURL &)>;
+using OpenMruCallback = base::RepeatingCallback<void(bool)>;
 using OpenExtensionCallback =
     base::RepeatingCallback<void(const std::string &, int, int)>;
 using OpenExtensionMenuCallback =
@@ -81,6 +84,7 @@ ModalCallbacks();
 std::unordered_map<BrowserWindowInterface *, OpenPopoverCallback> &
 PopoverCallbacks();
 std::unordered_map<BrowserWindowInterface *, OpenPeekCallback> &PeekCallbacks();
+std::unordered_map<BrowserWindowInterface *, OpenMruCallback> &MruCallbacks();
 std::unordered_map<BrowserWindowInterface *, OpenExtensionCallback> &
 OpenExtensionCallbacks();
 std::unordered_map<BrowserWindowInterface *, OpenExtensionMenuCallback> &
@@ -214,6 +218,11 @@ void NotifyAssThemeChanged(Profile *profile);
 SkColor ResolveActiveSpacePageBackground(Profile *profile);
 void SetMacSpacesMenuRefreshCallback(base::RepeatingClosure cb);
 void NotifyMacSpacesMenuChanged();
+
+using LittleAssCallback =
+    base::RepeatingCallback<void(Profile *, const GURL &)>;
+void SetLittleAssCallback(LittleAssCallback cb);
+void OpenLittleAssForProfile(Profile *profile, const GURL &url);
 
 // Toggles per-tab audio mute using TabMutedReason::kAudioIndicator (never
 // writing persistent site-wide CONTENT_SETTING_BLOCK) and clears any legacy
