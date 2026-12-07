@@ -263,7 +263,52 @@ for (const b of themePills) {
 
 // ---- Import ---------------------------------------------------------------------------
 const tiles = $$('.tile');
+const importProfilesRow = $('import-profiles-row');
+const importProfilesList = $('import-profiles-list');
 let browsersLoaded = false;
+let detectedProfiles = [];
+let selectedProfileDirs = new Set();
+let profileQuerySeq = 0;
+
+function renderImportProfiles() {
+  if (!importProfilesRow || !importProfilesList) return;
+  importProfilesList.textContent = '';
+  const show = Boolean(source !== 'fresh' && detectedProfiles.length > 1);
+  importProfilesRow.hidden = !show;
+  if (!show) return;
+  for (const prof of detectedProfiles) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'import-profile-chip';
+    btn.dataset.dir = prof.dirName;
+    btn.setAttribute('aria-pressed', String(selectedProfileDirs.has(prof.dirName)));
+    btn.textContent = prof.displayName || prof.dirName;
+    btn.addEventListener('click', () => {
+      if (selectedProfileDirs.has(prof.dirName)) {
+        if (selectedProfileDirs.size > 1) selectedProfileDirs.delete(prof.dirName);
+      } else {
+        selectedProfileDirs.add(prof.dirName);
+      }
+      renderImportProfiles();
+    });
+    importProfilesList.appendChild(btn);
+  }
+}
+
+function loadSourceProfiles(src) {
+  detectedProfiles = [];
+  selectedProfileDirs = new Set();
+  renderImportProfiles();
+  if (!live || !src || src === 'fresh' || !['chrome', 'brave', 'dia', 'arc', 'edge'].includes(src)) return;
+  const seq = ++profileQuerySeq;
+  send('ass.import.listProfiles', { source: src }).then((res) => {
+    if (seq !== profileQuerySeq || source !== src) return;
+    const list = (res && Array.isArray(res.profiles)) ? res.profiles : [];
+    detectedProfiles = list;
+    selectedProfileDirs = new Set(list.map((p) => p.dirName));
+    renderImportProfiles();
+  }, () => {});
+}
 
 function renderTiles() {
   for (const t of tiles) t.setAttribute('aria-pressed', String(t.dataset.source === source));
@@ -305,6 +350,7 @@ function loadBrowsers() {
 for (const t of tiles) {
   t.addEventListener('click', () => {
     source = t.dataset.source;
+    loadSourceProfiles(source);
     renderTiles();
   });
 }
@@ -319,7 +365,11 @@ $('import-go').addEventListener('click', () => {
   const button = $('import-go');
   button.disabled = true;
   result.textContent = 'Working…';
-  send('ass.importBrowser', { source }).then(
+  const payload = { source };
+  if (detectedProfiles.length > 1 && selectedProfileDirs.size > 0) {
+    payload.profiles = Array.from(selectedProfileDirs);
+  }
+  send('ass.importBrowser', payload).then(
     (res) => {
       result.textContent = res && res.message ? res.message : 'The browser accepted the request.';
     },

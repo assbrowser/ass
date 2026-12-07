@@ -2819,9 +2819,65 @@ $('agent-audit-refresh').addEventListener('click', () => {
 
 // ---- Import & Handover ------------------------------------------------------
 const pills = $$('.sh-import-btn');
+const importProfilesRow = $('import-profiles-row');
+const importProfilesList = $('import-profiles-list');
 let source = null;
 let browsersLoaded = false;
 let installedCount = null;
+let detectedProfiles = [];
+let selectedProfileDirs = new Set();
+let profileQuerySeq = 0;
+
+function renderImportProfiles() {
+  if (!importProfilesRow || !importProfilesList) return;
+  importProfilesList.textContent = '';
+  const show = Boolean(source && detectedProfiles.length > 1);
+  importProfilesRow.hidden = !show;
+  if (!show) return;
+  for (const prof of detectedProfiles) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'import-profile-chip';
+    btn.dataset.dir = prof.dirName;
+    const active = selectedProfileDirs.has(prof.dirName);
+    btn.setAttribute('aria-pressed', String(active));
+    const nameEl = document.createElement('span');
+    nameEl.textContent = prof.displayName || prof.dirName;
+    btn.appendChild(nameEl);
+    if (prof.displayName && prof.displayName !== prof.dirName) {
+      const meta = document.createElement('span');
+      meta.className = 'import-profile-chip-meta';
+      meta.textContent = prof.dirName;
+      btn.appendChild(meta);
+    }
+    btn.addEventListener('click', () => {
+      if (selectedProfileDirs.has(prof.dirName)) {
+        if (selectedProfileDirs.size > 1) selectedProfileDirs.delete(prof.dirName);
+      } else {
+        selectedProfileDirs.add(prof.dirName);
+      }
+      renderImportProfiles();
+      renderPills();
+    });
+    importProfilesList.appendChild(btn);
+  }
+}
+
+function loadSourceProfiles(src) {
+  detectedProfiles = [];
+  selectedProfileDirs = new Set();
+  renderImportProfiles();
+  if (!live || !src || !['chrome', 'brave', 'dia', 'arc', 'edge'].includes(src)) return;
+  const seq = ++profileQuerySeq;
+  send('ass.import.listProfiles', { source: src }).then((res) => {
+    if (seq !== profileQuerySeq || source !== src) return;
+    const list = (res && Array.isArray(res.profiles)) ? res.profiles : [];
+    detectedProfiles = list;
+    selectedProfileDirs = new Set(list.map((p) => p.dirName));
+    renderImportProfiles();
+    renderPills();
+  }, () => {});
+}
 
 function renderPills() {
   for (const p of pills) p.setAttribute('aria-pressed', String(p.dataset.source === source));
@@ -2863,6 +2919,7 @@ function loadBrowsers() {
 for (const p of pills) {
   p.addEventListener('click', () => {
     source = source === p.dataset.source ? null : p.dataset.source;
+    loadSourceProfiles(source);
     renderPills();
   });
 }
@@ -2875,11 +2932,26 @@ function runImport(from, button) {
   }
   button.disabled = true;
   result.textContent = 'Working…';
-  send('ass.importBrowser', { source: from }).then(
+  const payload = { source: from };
+  if (from === source && detectedProfiles.length > 1 && selectedProfileDirs.size > 0) {
+    payload.profiles = Array.from(selectedProfileDirs);
+  }
+  send('ass.importBrowser', payload).then(
     (res) => { result.textContent = res && res.message ? res.message : 'The browser accepted the request.'; },
     (reason) => { result.textContent = 'Not imported: ' + String(reason); },
   ).finally(() => {
     button.disabled = from !== 'ass_bundle' && !source;
+  });
+}
+
+const newProfileWinBtn = $('new-profile-window-btn');
+if (newProfileWinBtn) {
+  newProfileWinBtn.addEventListener('click', () => {
+    if (!live) return;
+    newProfileWinBtn.disabled = true;
+    send('ass.profiles.openNewWindow').catch(() => {}).finally(() => {
+      newProfileWinBtn.disabled = false;
+    });
   });
 }
 
