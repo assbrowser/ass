@@ -1,0 +1,30 @@
+# ass — Official Chromium 158 macOS arm64 Shipping Build (PGO + ThinLTO)
+target_os = "mac"
+target_cpu = "arm64"
+
+is_debug = false
+is_component_build = false
+is_official_build = true
+dcheck_always_on = false
+use_thin_lto = true
+chrome_pgo_phase = 2
+enable_stripping = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_extensions = true
+enable_pdf = true
+enable_rust = true
+
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+use_official_google_api_keys = false
+enable_rlz = false
+enable_reporting = false
+enable_widevine = false
+enable_hangout_services_extension = false
+enable_remoting = false

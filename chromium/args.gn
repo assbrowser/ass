@@ -1,0 +1,41 @@
+# ass — Direct Chromium 158 macOS arm64 Release Build Arguments
+# Bundle ID: dev.ass.browser (applied via chrome/app/theme/chromium/BRANDING MAC_BUNDLE_ID)
+#
+# Clean, de-bloated Chromium 158 + Rust build:
+# - Full Chrome Web Store extensions + H.264/AAC proprietary codecs
+# - Native Chromium Rust toolchain enabled (for ass-agent & ass-sync)
+# - Google telemetry, RLZ, reporting, and API key services stripped at compile time
+
+target_os = "mac"
+target_cpu = "arm64"
+
+# Release optimization with minimal debug symbols for fast SSD builds & low disk usage
+is_debug = false
+is_component_build = false
+is_official_build = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+# Full modern web media & Chrome extension compatibility
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_extensions = true
+enable_pdf = true
+
+# Native Rust inside Chromium (cxx / Rust crates)
+enable_rust = true
+
+# De-bloat: strip Google telemetry, RLZ install tracking, and cloud reporting
+google_api_key = ""
+google_default_client_id = ""
+google_default_client_secret = ""
+use_official_google_api_keys = false
+enable_rlz = false
+enable_reporting = false
+enable_widevine = false
+enable_hangout_services_extension = false
+enable_remoting = false
+# Note: safe_browsing_mode stays at Chromium 158 desktop default (1); setting 0
+# breaks desktop GN deps in chrome/browser/feedback (report_unsafe_site).

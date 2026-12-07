@@ -1,0 +1,99 @@
+# Copyright 2026 Ass Browser Authors. Use of this source code is governed by a
+# BSD-3-Clause license that can be found in the LICENSE file.
+#
+# GN build definition for `chrome/browser/ass_sidebar/`.
+# Installed by `chromium/patches/apply.sh`.
+
+source_set("ass_sidebar") {
+  sources = [
+    "ass_chrome_web_delegate.cc",
+    "ass_chrome_web_delegate.h",
+    "ass_cmdk_widget.cc",
+    "ass_cmdk_widget.h",
+    "ass_library_view.cc",
+    "ass_library_view.h",
+    "ass_modal_widget.cc",
+    "ass_modal_widget.h",
+    "ass_peek_mac.h",
+    "ass_peek_mac.mm",
+    "ass_peek_widget.cc",
+    "ass_peek_widget.h",
+    "ass_popover_widget.cc",
+    "ass_popover_widget.h",
+    "ass_popup_helpers.cc",
+    "ass_popup_helpers.h",
+    "ass_sidebar_view.cc",
+    "ass_sidebar_view.h",
+    "ass_wheel_monitor_mac.h",
+    "ass_wheel_monitor_mac.mm",
+    "ass_zoom_hud_widget.cc",
+    "ass_zoom_hud_widget.h",
+  ]
+
+  deps = [
+    "//base",
+    "//cc/paint",
+    "//chrome/app:command_ids",
+    "//chrome/browser:file_select_helper",
+    "//chrome/browser/ass_agent",
+    "//chrome/browser/ass_webui",
+    "//chrome/browser/favicon",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tabs",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/favicon/content",
+    "//components/favicon/core",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/split_tabs",
+    "//components/tabs:public",
+    "//components/url_formatter",
+    "//components/zoom",
+    "//content/public/browser",
+    "//skia",
+    "//third_party/blink/public/common:headers",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/display",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/menus",
+    "//ui/native_theme",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//url",
+  ]
+}
+
+source_set("ass_extension_bridge") {
+  sources = [
+    "ass_extension_bridge.cc",
+    "ass_extension_bridge.h",
+  ]
+
+  deps = [
+    ":ass_sidebar",
+    "//base",
+    "//chrome/browser/ass_webui",
+    "//chrome/browser/extensions",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/extensions:extension_popup",
+    "//components/sessions",
+    "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
+    "//ui/display",
+    "//ui/menus",
+    "//ui/views",
+    "//url",
+  ]
+}

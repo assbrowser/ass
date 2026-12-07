@@ -1,0 +1,103 @@
+# Copyright 2026 Ass Browser Authors. Use of this source code is governed by a
+# BSD-3-Clause license that can be found in the LICENSE file.
+#
+# GN build definition for `chrome/browser/ass_agent/`.
+# Installed by `chromium/patches/apply.sh`.
+
+import("//build/rust/rust_static_library.gni")
+
+source_set("ass_agent") {
+  sources = [
+    "ass_agent_bridge.cc",
+    "ass_agent_bridge.h",
+    "ass_agent_ffi.h",
+    "ass_agent_service.cc",
+    "ass_agent_service.h",
+    "ass_perf_ffi.h",
+  ]
+
+  public_deps = [
+    ":ass_perf_rs",
+    ":ass_sync_rs",
+  ]
+
+  deps = [
+    ":ass_agent_rs",
+    ":ass_sync_rs",
+    "//base",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_enums",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/keyed_service/core",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+
+rust_static_library("ass_agent_rs") {
+  allow_unsafe = true
+  crate_root = "//ass/crates/ass-agent/src/lib.rs"
+  sources = [
+    "//ass/crates/ass-agent/src/audit.rs",
+    "//ass/crates/ass-agent/src/ffi.rs",
+    "//ass/crates/ass-agent/src/lib.rs",
+    "//ass/crates/ass-agent/src/protocol.rs",
+    "//ass/crates/ass-agent/src/server.rs",
+    "//ass/crates/ass-agent/src/snapshot.rs",
+  ]
+  edition = "2024"
+  deps = [
+    "//third_party/rust/libc/v0_2:lib",
+    "//third_party/rust/serde/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+  ]
+}
+
+rust_static_library("ass_sync_rs") {
+  allow_unsafe = true
+  crate_root = "//ass/crates/ass-sync/src/lib.rs"
+  sources = [
+    "//ass/crates/ass-sync/src/argon2.rs",
+    "//ass/crates/ass-sync/src/client.rs",
+    "//ass/crates/ass-sync/src/crypto.rs",
+    "//ass/crates/ass-sync/src/ffi.rs",
+    "//ass/crates/ass-sync/src/lib.rs",
+    "//ass/crates/ass-sync/src/pairing.rs",
+    "//ass/crates/ass-sync/src/server.rs",
+    "//ass/crates/ass-sync/src/spaces.rs",
+    "//ass/crates/ass-sync/src/state.rs",
+    "//ass/crates/ass-sync/src/transfer.rs",
+    "//ass/crates/ass-sync/src/vault.rs",
+  ]
+  edition = "2024"
+  deps = [
+    "//third_party/rust/serde/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+  ]
+}
+
+rust_static_library("ass_perf_rs") {
+  allow_unsafe = true
+  crate_root = "//ass/crates/ass-perf/src/lib.rs"
+  sources = [
+    "//ass/crates/ass-perf/src/ffi.rs",
+    "//ass/crates/ass-perf/src/importer.rs",
+    "//ass/crates/ass-perf/src/lib.rs",
+    "//ass/crates/ass-perf/src/navigation.rs",
+    "//ass/crates/ass-perf/src/search.rs",
+    "//ass/crates/ass-perf/src/shield.rs",
+    "//ass/crates/ass-perf/src/sleeper.rs",
+    "//ass/crates/ass-perf/src/switches.rs",
+  ]
+  edition = "2024"
+  deps = [
+    "//third_party/rust/serde/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+  ]
+}
