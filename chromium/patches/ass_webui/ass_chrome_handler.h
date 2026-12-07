@@ -184,6 +184,8 @@ private:
   void HandleLibrarySwipe(const base::ListValue &args);
   void HandleTestWheelEvent(const base::ListValue &args);
   void HandleRunCommand(const base::ListValue &args);
+  void HandleRestorePreviousSession(const base::ListValue &args);
+  void HandleDismissRestorePrompt(const base::ListValue &args);
 
   void HandleCmdkClose(const base::ListValue& args);
   void HandleCmdkNavigate(const base::ListValue& args);

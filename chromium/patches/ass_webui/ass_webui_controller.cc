@@ -649,6 +649,8 @@ void AssWebUIController::RegisterProfilePrefs(
   registry->RegisterStringPref(kPrefProfilesJson, std::string());
   registry->RegisterStringPref(kPrefProfileExtensionsJson, "{}");
   registry->RegisterListPref(kPrefPinnedItems);
+  registry->RegisterDictionaryPref(kPrefSessionSnapshot);
+  registry->RegisterListPref(kPrefSessionCrashTimestamps);
 }
 
 AssWebUIController::AssWebUIController(content::WebUI *web_ui, const GURL &url)

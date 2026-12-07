@@ -25,6 +25,7 @@
 #include "chrome/browser/ass_agent/ass_agent_ffi.h"
 #include "chrome/browser/ass_agent/ass_agent_service.h"
 #include "chrome/browser/ass_agent/ass_perf_ffi.h"
+#include "chrome/browser/ass_webui/ass_session_snapshot.h"
 #include "chrome/browser/ass_webui/ass_shield_throttle.h"
 #include "chrome/browser/ass_webui/ass_spaces_store.h"
 #include "chrome/browser/ass_webui/ass_theme_manager.h"
@@ -545,6 +546,10 @@ void AssChromeMessageHandler::RegisterMessages() {
       {"ass.chrome.testWheelEvent",
        &AssChromeMessageHandler::HandleTestWheelEvent},
       {"ass.chrome.runCommand", &AssChromeMessageHandler::HandleRunCommand},
+      {"ass.chrome.restorePreviousSession",
+       &AssChromeMessageHandler::HandleRestorePreviousSession},
+      {"ass.chrome.dismissRestorePrompt",
+       &AssChromeMessageHandler::HandleDismissRestorePrompt},
       {"ass.cmdk.close", &AssChromeMessageHandler::HandleCmdkClose},
       {"ass.cmdk.navigate", &AssChromeMessageHandler::HandleCmdkNavigate},
       {"ass.cmdk.runAction", &AssChromeMessageHandler::HandleCmdkRunAction},
@@ -1699,6 +1704,19 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
   }
   if (!has_pending) {
     state.Set("pendingApproval", base::Value());
+  }
+  if (!is_private && profile) {
+    if (std::optional<StartupRestorePrompt> prompt =
+            GetPendingRestorePrompt(profile)) {
+      base::DictValue rp;
+      rp.Set("tabCount", prompt->tab_count);
+      rp.Set("spaceCount", prompt->space_count);
+      state.Set("restorePrompt", std::move(rp));
+    } else {
+      state.Set("restorePrompt", base::Value());
+    }
+  } else {
+    state.Set("restorePrompt", base::Value());
   }
   return state;
 }
@@ -3886,7 +3904,29 @@ void AssChromeMessageHandler::HandleRunCommand(const base::ListValue &args) {
     chrome::ExecuteCommand(b, IDC_ZOOM_MINUS);
   } else if (*cmd == "zoom_reset") {
     chrome::ExecuteCommand(b, IDC_ZOOM_NORMAL);
+  } else if (*cmd == "close_window") {
+    chrome::ExecuteCommand(b, IDC_CLOSE_WINDOW);
   }
+}
+
+void AssChromeMessageHandler::HandleRestorePreviousSession(
+    const base::ListValue &args) {
+  BrowserWindowInterface *b = ResolveBrowser();
+  if (!b) {
+    return;
+  }
+  RestorePreviousSessionForBrowser(b);
+  PushStateUpdate();
+}
+
+void AssChromeMessageHandler::HandleDismissRestorePrompt(
+    const base::ListValue &args) {
+  BrowserWindowInterface *b = ResolveBrowser();
+  if (!b || !b->GetProfile()) {
+    return;
+  }
+  DismissRestorePrompt(b->GetProfile());
+  PushStateUpdate();
 }
 
 void AssChromeMessageHandler::HandleCmdkClose(const base::ListValue &) {

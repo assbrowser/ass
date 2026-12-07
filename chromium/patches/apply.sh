@@ -114,6 +114,8 @@ EXPECTED_SOURCES="
   $PATCH_ROOT/ass_webui/ass_pq_throttle.cc
   $PATCH_ROOT/ass_webui/ass_pq_updater.h
   $PATCH_ROOT/ass_webui/ass_pq_updater.cc
+  $PATCH_ROOT/ass_webui/ass_session_snapshot.h
+  $PATCH_ROOT/ass_webui/ass_session_snapshot.cc
   $PATCH_ROOT/ass_webui/ass_shield_throttle.h
   $PATCH_ROOT/ass_webui/ass_shield_throttle.cc
   $PATCH_ROOT/ass_webui/ass_spaces_menu_mac.h
@@ -316,6 +318,8 @@ EXPECTED_DESTS="
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_pq_throttle.cc
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_pq_updater.h
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_pq_updater.cc
+  $CHROMIUM_SRC/chrome/browser/ass_webui/ass_session_snapshot.h
+  $CHROMIUM_SRC/chrome/browser/ass_webui/ass_session_snapshot.cc
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_shield_throttle.h
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_shield_throttle.cc
   $CHROMIUM_SRC/chrome/browser/ass_webui/ass_spaces_menu_mac.h

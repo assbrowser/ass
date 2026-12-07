@@ -667,11 +667,249 @@ def run_zen_parity(app_bin: str) -> None:
     print("PASS [5/6] zen_parity")
 
 
+def run_session_restore(app_bin: str) -> None:
+    import shutil
+
+    common.check_machine_health()
+
+    class PageHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            slug = self.path.strip("/") or "alpha"
+            body = (
+                f"<!doctype html><html><head><title>Session {slug.upper()}</title></head>"
+                f"<body><h1>{slug}</h1></body></html>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class ThreadedTCP(socketserver.ThreadingMixIn, socketserver.TCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    web_port = common.pick_port()
+    srv = ThreadedTCP(("127.0.0.1", web_port), PageHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    tmp_root = tempfile.mkdtemp(prefix="ass-restore-e2e-")
+    profile_dir = os.path.join(tmp_root, "profile")
+    home_dir = os.path.join(tmp_root, "home")
+    chromium_tmp = os.path.join(tmp_root, "ctmp")
+    os.makedirs(os.path.join(profile_dir, "Default"), mode=0o700, exist_ok=True)
+    os.makedirs(home_dir, mode=0o700, exist_ok=True)
+    os.makedirs(chromium_tmp, mode=0o700, exist_ok=True)
+
+    active_procs: list[subprocess.Popen] = []
+
+    def launch() -> tuple[subprocess.Popen, int]:
+        common.check_machine_health()
+        port = common.pick_port()
+        env = os.environ.copy()
+        env["ASS_TEST_WINDOW"] = "invisible"
+        env["ASS_PROFILE_DIR"] = profile_dir
+        env["CFFIXED_USER_HOME"] = home_dir
+        env["HOME"] = home_dir
+        env["MAC_CHROMIUM_TMPDIR"] = chromium_tmp
+        env["NO_PROXY"] = "127.0.0.1"
+        cmd = [
+            app_bin,
+            f"--user-data-dir={profile_dir}",
+            "--use-mock-keychain",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--remote-debugging-port={port}",
+            "--disable-background-networking",
+            "--proxy-bypass-list=127.0.0.1",
+        ]
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        active_procs.append(proc)
+        return proc, port
+
+    def read_state(port: int) -> dict:
+        ch_t = common.wait_target(port, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+        cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+        try:
+            return cdp.eval("""(async () => {
+              for (let i = 0; i < 60; i++) {
+                if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                await new Promise(r => setTimeout(r, 100));
+              }
+              return await window.assTheme.sendWithPromise('ass.chrome.getState');
+            })()""")
+        finally:
+            cdp.close()
+
+    def wait_state(port: int, pred, label: str, timeout: float = 18.0) -> dict:
+        deadline = time.time() + timeout
+        last = {}
+        while time.time() < deadline:
+            try:
+                last = read_state(port)
+                if pred(last):
+                    return last
+            except Exception:
+                pass
+            time.sleep(0.25)
+        raise AssertionError(f"session_restore timeout waiting for {label}; last={last}")
+
+    def non_blank_tabs(st: dict) -> list[dict]:
+        return [t for t in st.get("tabs", []) if f"127.0.0.1:{web_port}/" in (t.get("url") or "")]
+
+    def assert_three_tabs_restored(st: dict, stage: str) -> None:
+        tabs = non_blank_tabs(st)
+        by_slug = {t["url"].rstrip("/").split("/")[-1]: t for t in tabs}
+        assert len(tabs) == 3, f"{stage}: expected 3 restored tabs, got {tabs}"
+        assert set(by_slug.keys()) == {"alpha", "beta", "gamma"}, f"{stage}: missing urls in {tabs}"
+        assert by_slug["alpha"]["spaceId"] == "personal", f"{stage}: alpha space mismatch: {by_slug['alpha']}"
+        assert by_slug["beta"]["spaceId"] == "work", f"{stage}: beta space mismatch: {by_slug['beta']}"
+        assert by_slug["gamma"]["spaceId"] == "work", f"{stage}: gamma space mismatch: {by_slug['gamma']}"
+        assert st.get("activeSpaceId") == "work", f"{stage}: activeSpaceId={st.get('activeSpaceId')}"
+        assert by_slug["gamma"].get("active") is True, f"{stage}: gamma not active: {by_slug['gamma']}"
+
+    try:
+        # 1. Multi-Space clean quit: 3 loopback tabs across Personal + Work.
+        p1, port1 = launch()
+        ch_t1 = common.wait_target(port1, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+        cdp1 = common.SimpleCDP(ch_t1["webSocketDebuggerUrl"])
+        try:
+            cdp1.eval(f"""(async () => {{
+              for (let i = 0; i < 60; i++) {{
+                if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                await new Promise(r => setTimeout(r, 100));
+              }}
+              chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/alpha' }}]);
+              await new Promise(r => setTimeout(r, 350));
+              chrome.send('ass.chrome.selectSpace', [{{ id: 'work' }}]);
+              await new Promise(r => setTimeout(r, 300));
+              chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/beta' }}]);
+              await new Promise(r => setTimeout(r, 350));
+              chrome.send('ass.chrome.newTab', []);
+              await new Promise(r => setTimeout(r, 250));
+              chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/gamma' }}]);
+              await new Promise(r => setTimeout(r, 400));
+              const st = await window.assTheme.sendWithPromise('ass.chrome.getState');
+              const g = (st.tabs || []).find(t => (t.url || '').includes('/gamma'));
+              if (g) chrome.send('ass.chrome.activateTab', [{{ index: g.index }}]);
+              await new Promise(r => setTimeout(r, 200));
+              return true;
+            }})()""")
+        finally:
+            cdp1.close()
+
+        common.wait_target(port1, lambda t: "/alpha" in (t.get("url") or ""))
+        common.wait_target(port1, lambda t: "/beta" in (t.get("url") or ""))
+        common.wait_target(port1, lambda t: "/gamma" in (t.get("url") or ""))
+        st1 = wait_state(port1, lambda s: len(non_blank_tabs(s)) == 3 and s.get("activeSpaceId") == "work", "setup 3 tabs")
+        assert_three_tabs_restored(st1, "launch1_before_quit")
+        common.quit_pid(p1)
+        assert p1.returncode == 0, f"launch1 crashed on clean quit: rc={p1.returncode}"
+
+        snap_path = os.path.join(profile_dir, "Default", "AssSessionSnapshot.json")
+        assert os.path.isfile(snap_path), "AssSessionSnapshot.json missing after quit"
+        with open(snap_path, encoding="utf-8") as f:
+            snap_disk = json.load(f)
+        assert snap_disk.get("active_space_id") == "work", snap_disk
+        assert len(snap_disk.get("tabs", [])) == 3, snap_disk
+
+        # 2. Relaunch verifies clean multi-Space restore; then SIGKILL #1.
+        p2, port2 = launch()
+        st2 = wait_state(port2, lambda s: len(non_blank_tabs(s)) == 3, "clean quit restore")
+        assert_three_tabs_restored(st2, "launch2_clean_restore")
+        assert st2.get("restorePrompt") is None, st2
+        p2.kill()
+        p2.wait(timeout=5)
+
+        # 3. Relaunch recovers from single crash automatically; then SIGKILL #2 (<10s).
+        p3, port3 = launch()
+        st3 = wait_state(port3, lambda s: len(non_blank_tabs(s)) == 3, "crash #1 auto-recovery")
+        assert_three_tabs_restored(st3, "launch3_crash1_recover")
+        assert st3.get("restorePrompt") is None, st3
+        p3.kill()
+        p3.wait(timeout=5)
+
+        # 4. Second crash in 10s pauses auto-restore and shows [Restore Previous Tabs].
+        p4, port4 = launch()
+        st4 = wait_state(port4, lambda s: bool(s.get("restorePrompt")), "crash-loop restorePrompt")
+        assert len(non_blank_tabs(st4)) == 0, f"Crash loop must not auto-restore: {st4}"
+        assert st4["restorePrompt"].get("tabCount") == 3, st4["restorePrompt"]
+        assert st4["restorePrompt"].get("spaceCount") == 2, st4["restorePrompt"]
+
+        ch_t4 = common.wait_target(port4, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+        cdp4 = common.SimpleCDP(ch_t4["webSocketDebuggerUrl"])
+        try:
+            toast_ui = cdp4.eval("""(async () => {
+              const el = document.querySelector('.chrome-restore-toast');
+              const btn = document.querySelector('[data-restore-previous]');
+              for (let i = 0; i < 30; i++) {
+                if (el && el.classList.contains('show') && parseFloat(getComputedStyle(el).opacity) > 0.85) break;
+                await new Promise(r => setTimeout(r, 80));
+              }
+              return {
+                shown: Boolean(el && el.classList.contains('show')),
+                btnText: btn ? btn.textContent.trim() : '',
+                opacity: el ? parseFloat(getComputedStyle(el).opacity) : 0,
+              };
+            })()""")
+            assert toast_ui["shown"] and toast_ui["btnText"] == "Restore Previous Tabs" and toast_ui["opacity"] > 0.85, toast_ui
+
+            cdp4.eval("document.querySelector('[data-restore-previous]').click(); true;")
+        finally:
+            cdp4.close()
+
+        st4_restored = wait_state(
+            port4,
+            lambda s: len(non_blank_tabs(s)) == 3 and s.get("restorePrompt") is None,
+            "manual Restore Previous Tabs click",
+        )
+        assert_three_tabs_restored(st4_restored, "launch4_manual_restore")
+
+        # 5. Red-X / close last window before AppKit Quit -> relaunch survives.
+        ch_t4b = common.wait_target(port4, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+        cdp4b = common.SimpleCDP(ch_t4b["webSocketDebuggerUrl"])
+        try:
+            cdp4b.eval("chrome.send('ass.chrome.runCommand', [{ command: 'close_window' }]); true;")
+        finally:
+            cdp4b.close()
+
+        close_deadline = time.time() + 10.0
+        while time.time() < close_deadline:
+            if p4.poll() is not None:
+                break
+            try:
+                targets = common.list_targets(port4)
+                if not any("chrome://ass-chrome" in (t.get("url") or "") for t in targets):
+                    break
+            except Exception:
+                break
+            time.sleep(0.15)
+        time.sleep(0.8)
+        if p4.poll() is None:
+            common.quit_pid(p4)
+        assert p4.returncode == 0, f"launch4 crashed on red-x/quit: rc={p4.returncode}"
+
+        p5, port5 = launch()
+        st5 = wait_state(port5, lambda s: len(non_blank_tabs(s)) == 3, "red-x before quit restore")
+        assert_three_tabs_restored(st5, "launch5_redx_restore")
+        common.quit_pid(p5)
+        assert p5.returncode == 0, f"launch5 crashed on clean quit: rc={p5.returncode}"
+    finally:
+        for pr in active_procs:
+            common.quit_pid(pr)
+        srv.shutdown()
+        shutil.rmtree(tmp_root, ignore_errors=True)
+    print("PASS [6/7] session_restore (clean + SIGKILL + crash-loop toast + red-x)")
+
+
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [6/6] agent_e2e (7/7)")
+    print("PASS [7/7] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -679,7 +917,7 @@ def main() -> int:
     parser.add_argument("--app", default=None, help="Path to signed ass.app bundle")
     parser.add_argument(
         "--only",
-        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "agent_e2e"),
+        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "agent_e2e"),
         default=None,
     )
     args = parser.parse_args()
@@ -691,6 +929,7 @@ def main() -> int:
         "five_baseline_fixes": lambda: run_five_baseline_fixes(app_bin),
         "real_glass_window": lambda: run_real_glass_window(app_bin),
         "zen_parity": lambda: run_zen_parity(app_bin),
+        "session_restore": lambda: run_session_restore(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -699,7 +938,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 6 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 7 INTERACTIVE SUITES PASSED.")
     return 0
 
 

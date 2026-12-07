@@ -96,6 +96,8 @@ source_set("ass_webui") {
     "ass_pq_throttle.h",
     "ass_pq_updater.cc",
     "ass_pq_updater.h",
+    "ass_session_snapshot.cc",
+    "ass_session_snapshot.h",
     "ass_shield_throttle.cc",
     "ass_shield_throttle.h",
     "ass_spaces_menu_mac.h",

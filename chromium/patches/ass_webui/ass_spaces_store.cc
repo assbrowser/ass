@@ -24,6 +24,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ass_agent/ass_agent_service.h"
+#include "chrome/browser/ass_webui/ass_session_snapshot.h"
 #include "chrome/browser/ass_webui/ass_theme_manager.h"
 #include "chrome/browser/ass_webui/ass_webui_common.h"
 #include "chrome/browser/ass_webui/ass_webui_controller.h"
@@ -568,6 +569,14 @@ int FindSharedStartTab(TabStripModel *model) {
   return -1;
 }
 
+namespace {
+TabSpaceSessionSyncFn g_tab_space_session_sync_fn = nullptr;
+}  // namespace
+
+void SetTabSpaceSessionSyncFn(TabSpaceSessionSyncFn fn) {
+  g_tab_space_session_sync_fn = fn;
+}
+
 std::string GetOrAssignTabSpace(content::WebContents *wc,
                                 std::string_view default_space) {
   if (!wc) {
@@ -584,15 +593,10 @@ std::string GetOrAssignTabSpace(content::WebContents *wc,
   std::string assigned = NormalizeSpaceId(default_space);
   wc->SetUserData(kSpaceTabUserDataKey,
                   std::make_unique<SpaceTabUserData>(assigned));
+  if (g_tab_space_session_sync_fn) {
+    g_tab_space_session_sync_fn(wc, assigned);
+  }
   return assigned;
-}
-
-namespace {
-TabSpaceSessionSyncFn g_tab_space_session_sync_fn = nullptr;
-}  // namespace
-
-void SetTabSpaceSessionSyncFn(TabSpaceSessionSyncFn fn) {
-  g_tab_space_session_sync_fn = fn;
 }
 
 void SetTabSpace(content::WebContents *wc, std::string_view space_id) {
@@ -616,6 +620,7 @@ void SetTabSpace(content::WebContents *wc, std::string_view space_id) {
   if (g_tab_space_session_sync_fn) {
     g_tab_space_session_sync_fn(wc, persisted);
   }
+  NotifyTabSpaceChangedForSnapshot(wc);
 }
 
 void TouchTabSpaceActivity(content::WebContents *wc) {
@@ -1100,7 +1105,11 @@ void SwitchBrowserToSpace(BrowserWindowInterface *b, std::string_view space_id,
     if (cur && !model->IsTabPinned(active_idx) &&
         !IsAssBlankStartUrl(cur->GetVisibleURL())) {
       TouchTabSpaceActivity(cur);
-      if (GetOrAssignTabSpace(cur, target) == target) {
+      const std::string prev_fallback =
+          (raw_prev_space.empty() || raw_prev_space == kDraftSpaceId)
+              ? std::string("personal")
+              : NormalizeSpaceId(raw_prev_space);
+      if (GetOrAssignTabSpace(cur, prev_fallback) == target) {
         return;
       }
     }

@@ -177,6 +177,9 @@ inline constexpr char kPrefProfilesJson[] = "ass.profiles.list";
 inline constexpr char kPrefProfileExtensionsJson[] =
     "ass.profile.extensions_json";
 inline constexpr char kPrefPinnedItems[] = "ass.tabs.pinned";
+inline constexpr char kPrefSessionSnapshot[] = "ass.session.snapshot";
+inline constexpr char kPrefSessionCrashTimestamps[] =
+    "ass.session.crash_timestamps";
 
 // Resolves the effective active Space's 2-color pair (`ink`, `ground`) and
 // optional accent overrides (`art_ink`, `button`), falling back to base

@@ -728,6 +728,81 @@ void GaiaCookieManagerService::TriggerListAccounts() {
         '#include "chrome/browser/sessions/session_service_base.h"',
         '#include "chrome/browser/ass_webui/ass_spaces_store.h"\n#include "chrome/browser/sessions/session_service.h"\n#include "chrome/browser/sessions/session_service_base.h"\n#include "chrome/browser/sessions/session_service_factory.h"\n#include "components/sessions/content/session_tab_helper.h"',
     )
+    patch_once(
+        browser_main,
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
+        '#include "components/sessions/content/session_tab_helper.h"',
+        '#include "components/sessions/content/session_tab_helper.h"\n#include "base/strings/utf_string_conversions.h"\n#include "chrome/browser/ass_webui/ass_session_snapshot.h"\n#include "chrome/browser/sessions/exit_type_service.h"\n#include "chrome/browser/ui/startup/startup_browser_creator_impl.h"\n#include "chrome/browser/ui/unload_controller.h"\n#include "components/sessions/core/serialized_navigation_entry.h"\n#include "components/sessions/core/session_types.h"\n#include "ui/base/page_transition_types.h"',
+    )
+    patch_once(
+        browser_main,
+        "ass_webui::SetSessionSnapshotHooks(",
+        """  chrome::SetAssRestoredTabSpaceHooks(
+      &ass_webui::ResolveAssRestoredTabSiteInstance,
+      &ass_webui::SetAssRestoredTabSpace);""",
+        """  chrome::SetAssRestoredTabSpaceHooks(
+      &ass_webui::ResolveAssRestoredTabSiteInstance,
+      &ass_webui::SetAssRestoredTabSpace);
+  ass_webui::SetSessionSnapshotHooks(
+      +[](BrowserWindowInterface* browser,
+          const GURL& url,
+          const std::string& title,
+          const std::string& space_id,
+          bool pinned,
+          bool select) -> content::WebContents* {
+        if (!browser || !url.is_valid() || !browser->GetTabStripModel()) {
+          return nullptr;
+        }
+        TabStripModel* model = browser->GetTabStripModel();
+        const int tab_index =
+            pinned ? model->IndexOfFirstNonPinnedTab() : model->count();
+        sessions::SerializedNavigationEntry nav;
+        nav.set_index(0);
+        nav.set_virtual_url(url);
+        nav.set_original_request_url(url);
+        if (!title.empty()) {
+          nav.set_title(base::UTF8ToUTF16(title));
+        }
+        nav.set_transition_type(ui::PAGE_TRANSITION_RELOAD);
+        std::vector<sessions::SerializedNavigationEntry> navs;
+        navs.push_back(std::move(nav));
+        std::map<std::string, std::string> extra_data;
+        if (!space_id.empty()) {
+          extra_data["ass.space"] = space_id;
+        }
+        return chrome::AddRestoredTab(
+            browser, navs, tab_index, /*selected_navigation=*/0,
+            /*extension_app_id=*/std::string(), /*group=*/std::nullopt, select,
+            pinned, base::TimeTicks(), base::Time(),
+            /*storage_namespace=*/nullptr,
+            sessions::SerializedUserAgentOverride(), extra_data,
+            /*from_session_restore=*/true, /*is_active_browser=*/true);
+      },
+      +[](Profile* profile) {
+        if (ExitTypeService* ets =
+                ExitTypeService::GetInstanceForProfile(profile)) {
+          ets->CreateCrashedLock().reset();
+        }
+      });
+  UnloadController::SetAssBrowserClosingHook(
+      +[](BrowserWindowInterface* browser) {
+        ass_webui::NotifyBrowserClosingForSnapshot(
+            browser, browser_shutdown::IsTryingToQuit());
+      });
+  StartupBrowserCreatorImpl::SetAssStartupSessionReconcileFn(
+      &ass_webui::ReconcileStartupSession);""",
+    )
+    patch_once(
+        browser_main,
+        "ass_webui::EnsureSessionSnapshotTracker(",
+        """  for (auto& chrome_extra_part : chrome_extra_parts_) {
+    chrome_extra_part->PostProfileInit(profile, is_initial_profile);
+  }""",
+        """  for (auto& chrome_extra_part : chrome_extra_parts_) {
+    chrome_extra_part->PostProfileInit(profile, is_initial_profile);
+  }
+  ass_webui::EnsureSessionSnapshotTracker(profile);""",
+    )
 
     # 4a2. Allow Sec-GPC as a CORS-exempt header so GPC never forces OPTIONS preflights.
     sys_net_mgr = os.path.join(
@@ -1692,6 +1767,28 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
         '#include "chrome/browser/ass_webui/ass_spaces_menu_mac.h"',
         '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
         '#include "chrome/browser/ass_webui/ass_spaces_menu_mac.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+    )
+    patch_once(
+        app_controller_mm,
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
+        '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+    )
+    patch_once(
+        app_controller_mm,
+        "ass_webui::FlushAllSessionSnapshotsOnTerminate()",
+        """  _isShuttingDown = true;
+
+  // `_historyMenuBridge` has a dependency on `_lastProfile`, so that's why it's
+  // deleted first.
+  _historyMenuBridge.reset();""",
+        """  _isShuttingDown = true;
+
+  ass_webui::FlushAllSessionSnapshotsOnTerminate();
+
+  // `_historyMenuBridge` has a dependency on `_lastProfile`, so that's why it's
+  // deleted first.
+  _historyMenuBridge.reset();""",
     )
     patch_once(
         app_controller_mm,
@@ -8522,6 +8619,105 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
        (webContents->GetVisibleURL().host() == "ass-chrome" ||
         webContents->GetVisibleURL().host() == "ass-popover"))) {
     return YES;
+  }""",
+    )
+
+    # 4b. UnloadController & StartupBrowserCreatorImpl session snapshot hooks.
+    unload_h = os.path.join(src, "chrome", "browser", "ui", "unload_controller.h")
+    patch_once(
+        unload_h,
+        "SetAssBrowserClosingHook",
+        "  base::WeakPtr<UnloadController> GetWeakPtr();",
+        """  using AssBrowserClosingHook = void (*)(BrowserWindowInterface*);
+  static void SetAssBrowserClosingHook(AssBrowserClosingHook hook);
+
+  base::WeakPtr<UnloadController> GetWeakPtr();""",
+    )
+    unload_cc = os.path.join(src, "chrome", "browser", "ui", "unload_controller.cc")
+    patch_once(
+        unload_cc,
+        "g_ass_browser_closing_hook",
+        """}  // namespace
+
+////////////////////////////////////////////////////////////////////////////////
+// UnloadController, public:""",
+        """UnloadController::AssBrowserClosingHook g_ass_browser_closing_hook = nullptr;
+
+}  // namespace
+
+// static
+void UnloadController::SetAssBrowserClosingHook(AssBrowserClosingHook hook) {
+  g_ass_browser_closing_hook = hook;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// UnloadController, public:""",
+    )
+    patch_once(
+        unload_cc,
+        "g_ass_browser_closing_hook(",
+        """  if (!HandleBeforeClose()) {
+    return;
+  }""",
+        """  if (!HandleBeforeClose()) {
+    return;
+  }
+
+  if (g_ass_browser_closing_hook) {
+    g_ass_browser_closing_hook(browser_);
+  }""",
+    )
+
+    startup_impl_h = os.path.join(
+        src, "chrome", "browser", "ui", "startup", "startup_browser_creator_impl.h"
+    )
+    patch_once(
+        startup_impl_h,
+        "SetAssStartupSessionReconcileFn",
+        "  static void MaybeToggleFullscreen(BrowserWindowInterface* browser);",
+        """  using AssStartupSessionReconcileFn = void (*)(Profile*,
+                                                BrowserWindowInterface*,
+                                                bool,
+                                                bool);
+  static void SetAssStartupSessionReconcileFn(AssStartupSessionReconcileFn fn);
+
+  static void MaybeToggleFullscreen(BrowserWindowInterface* browser);""",
+    )
+    startup_impl_cc = os.path.join(
+        src, "chrome", "browser", "ui", "startup", "startup_browser_creator_impl.cc"
+    )
+    patch_once(
+        startup_impl_cc,
+        "SetAssStartupSessionReconcileFn(",
+        """// static
+void StartupBrowserCreatorImpl::MaybeToggleFullscreen(""",
+        """namespace {
+StartupBrowserCreatorImpl::AssStartupSessionReconcileFn
+    g_ass_startup_session_reconcile_fn = nullptr;
+}  // namespace
+
+// static
+void StartupBrowserCreatorImpl::SetAssStartupSessionReconcileFn(
+    AssStartupSessionReconcileFn fn) {
+  g_ass_startup_session_reconcile_fn = fn;
+}
+
+// static
+void StartupBrowserCreatorImpl::MaybeToggleFullscreen(""",
+    )
+    patch_once(
+        startup_impl_cc,
+        "g_ass_startup_session_reconcile_fn(",
+        """  BrowserWindowInterface* browser = RestoreOrCreateBrowser(
+      tabs, behavior, restore_options, process_startup, is_post_crash_launch);""",
+        """  BrowserWindowInterface* browser = RestoreOrCreateBrowser(
+      tabs, behavior, restore_options, process_startup, is_post_crash_launch);
+  if (g_ass_startup_session_reconcile_fn &&
+      result.launch_result != LaunchResult::kWithGivenUrls) {
+    g_ass_startup_session_reconcile_fn(
+        profile_, browser,
+        process_startup == chrome::startup::IsProcessStartup::kYes,
+        is_post_crash_launch);
   }""",
     )
 
