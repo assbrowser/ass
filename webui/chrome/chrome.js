@@ -15,6 +15,13 @@
 // floating popover (`chrome://ass-popover/`, webui/popover/) through
 // `ass.chrome.openPopover`; this page only anchors them.
 
+import {
+  mountThinkingOrb,
+  updateThinkingOrb,
+  unmountThinkingOrb,
+  orbStateFromAction,
+} from '../thinking-orb.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_SPACES = 12;
 const APPROVAL_DEAD_MS = 500;
@@ -1414,7 +1421,11 @@ function createTabRow() {
 function createAgentPill(owner) {
   const pill = button('agent-pill');
   const rest = el('span', 'agent-pill-rest');
-  rest.append(svg(ICON.orbital, 'orbital-glyph'), el('span', '', 'Agent'));
+  const orb = document.createElement('canvas');
+  orb.className = 'thinking-orb agent-pill-orb';
+  orb.width = 14;
+  orb.height = 14;
+  rest.append(orb, el('span', '', 'Agent'));
   pill.append(rest, el('span', 'agent-pill-act', 'Take over'));
   pill.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1429,12 +1440,48 @@ function updateAgentPill(pill, tab) {
   pill.disabled = !canTake;
   pill.setAttribute('aria-label', canTake ? 'Take over from agent' : 'Agent is using this tab');
   pill.title = canTake ? 'Take over from agent' : 'Agent is using this tab';
+  const orb = $('.agent-pill-orb', pill);
+  if (orb) {
+    if (tab.isAgent) {
+      const ab = state.activeAgentTab;
+      const paused = Boolean(ab && ab.paused);
+      const orbState = orbStateFromAction(ab && ab.liveAction, paused);
+      updateThinkingOrb(orb, {
+        size: 20,
+        displaySize: 13,
+        invert: true,
+        speed: 0.55,
+        state: orbState,
+        paused,
+      });
+    } else {
+      unmountThinkingOrb(orb);
+    }
+  }
+}
+
+function syncAgentTabBeam(node, isAgent) {
+  if (isAgent) {
+    node.dataset.beam = 'sm';
+    node.dataset.beamActive = 'true';
+    const paused = Boolean(state.activeAgentTab && state.activeAgentTab.paused);
+    node.dataset.beamPaused = paused ? 'true' : 'false';
+    if (!node.querySelector(':scope > .ass-beam-bloom')) {
+      const bloom = el('span', 'ass-beam-bloom');
+      bloom.setAttribute('aria-hidden', 'true');
+      node.append(bloom);
+    }
+  } else if (node.dataset.beam) {
+    node.dataset.beamActive = 'false';
+    delete node.dataset.beamPaused;
+  }
 }
 
 function updateTabRow(row, tab) {
   row.classList.toggle('active', Boolean(tab.active));
   row.classList.toggle('loading', Boolean(tab.isLoading));
   row.classList.toggle('is-agent', Boolean(tab.isAgent));
+  syncAgentTabBeam(row, Boolean(tab.isAgent));
   const sleeping = Boolean(tab.isDiscarded) && !tab.active;
   row.classList.toggle('sleeping', sleeping);
   row.setAttribute('aria-selected', String(Boolean(tab.active)));
@@ -3793,6 +3840,7 @@ function updateTopTab(t, tab) {
   t.classList.toggle('loading', Boolean(tab.isLoading));
   t.classList.toggle('sleeping', Boolean(tab.isDiscarded) && !tab.active);
   t.classList.toggle('is-agent', Boolean(tab.isAgent));
+  syncAgentTabBeam(t, Boolean(tab.isAgent));
   t.setAttribute('aria-selected', String(Boolean(tab.active)));
   t.title = tab.title || 'New tab';
   syncIcon(t.firstElementChild, tab);
@@ -3831,14 +3879,25 @@ $('[data-media-jump]').addEventListener('click', () => {
 // ---- Monochrome Whisper Bar (live agent tab controls) ----------------------
 function renderWhisperBar() {
   const ab = state.activeAgentTab;
+  const orb = $('[data-whisper-orb]', whisperBar);
   if (!ab || !ab.agentId) {
     whisperBar.hidden = true;
     whisperBar._d = null;
+    if (orb) unmountThinkingOrb(orb);
     return;
   }
   whisperBar._d = ab;
   whisperBar.hidden = false;
   whisperBar.dataset.paused = String(Boolean(ab.paused));
+  if (orb) {
+    updateThinkingOrb(orb, {
+      size: 20,
+      displaySize: 20,
+      speed: 0.55,
+      state: orbStateFromAction(ab.liveAction, Boolean(ab.paused)),
+      paused: Boolean(ab.paused),
+    });
+  }
   $('[data-whisper-name]', whisperBar).textContent = ab.clientName || 'Local agent';
   const liveAct = (ab.liveAction || '').trim();
   let sub = 'Controlling this tab';
@@ -3892,11 +3951,21 @@ function renderApproval() {
     : kind === 'action'
     ? (p.actionId ? `action:${p.actionId}` : null)
     : (p.agentId ? `conn:${p.agentId}` : null);
+  const approvalOrb = $('[data-approval-orb]', approvalCard);
   if (!key) {
     approvalCard.hidden = true;
+    if (approvalOrb) unmountThinkingOrb(approvalOrb);
     clearTimeout(approval.timer);
     approval = { key: null, kind: 'connection', id: null, handoffId: null, actionId: null, shownAt: 0, timer: 0 };
     return;
+  }
+  if (approvalOrb) {
+    mountThinkingOrb(approvalOrb, {
+      size: 20,
+      displaySize: 20,
+      speed: 0.55,
+      state: orbStateFromAction('', false, kind),
+    });
   }
   const allowBtn = $('[data-approve="true"]', approvalCard);
   approvalCard.dataset.kind = kind;

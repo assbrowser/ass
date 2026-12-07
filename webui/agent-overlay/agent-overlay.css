@@ -1,0 +1,97 @@
+/* ass live agent viewport overlay (chrome://ass-agent-overlay/).
+ *
+ * Click-through native popup layered directly over the active webpage viewport
+ * (`multi_contents_view_`) when an agent controls the current tab.
+ * All colors derive strictly from `tokens.css`.
+ */
+
+* { box-sizing: border-box; }
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.agent-frame {
+  position: fixed;
+  inset: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.agent-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  translate: -50% 0;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(440px, calc(100vw - 48px));
+  height: 34px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raised) 86%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--pop), inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.3;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    transform var(--dur-med) var(--ease-out);
+}
+
+@starting-style {
+  .agent-hud:not([hidden]) {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+.agent-hud[hidden] {
+  display: none;
+}
+
+.agent-hud .thinking-orb {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: none;
+}
+
+.agent-hud[data-paused="true"] .thinking-orb {
+  opacity: 0.5;
+}
+
+.agent-hud-name {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  flex: none;
+}
+
+.agent-hud-sep {
+  color: var(--muted);
+  flex: none;
+}
+
+.agent-hud-action {
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

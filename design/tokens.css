@@ -47,6 +47,30 @@
   --dur-exit: 140ms;
   --dur-slow: 280ms;
   --img-outline: oklch(0 0 0 / 0.1);
+  /* Approved BorderBeam spectral tokens (Libraries.dev colorful variant). */
+  --beam-c1: rgb(255 50 100);
+  --beam-c2: rgb(40 140 255);
+  --beam-c3: rgb(50 200 80);
+  --beam-c4: rgb(30 185 170);
+  --beam-c5: rgb(100 70 255);
+  --beam-c6: rgb(255 120 40);
+  --beam-c7: rgb(240 50 180);
+  --beam-c8: rgb(180 40 240);
+  --beam-mask: #ffffff;
+  --beam-mask-mid: rgba(255, 255, 255, 0.35);
+  --beam-mask-lo: rgba(255, 255, 255, 0.1);
+  --beam-core-hi: rgba(0, 0, 0, 0.55);
+  --beam-core-mid: rgba(0, 0, 0, 0.3);
+  --beam-core-lo: rgba(0, 0, 0, 0.08);
+  --beam-bloom-hi: rgba(0, 0, 0, 0.6);
+  --beam-bloom-mid: rgba(0, 0, 0, 0.25);
+  --beam-bloom-lo: rgba(0, 0, 0, 0.04);
+  --beam-inner-shadow: rgba(0, 0, 0, 0.14);
+  --beam-stroke-op: 0.16;
+  --beam-inner-op: 0.36;
+  --beam-bloom-op: 0.34;
+  --beam-sat: 1.5;
+  --beam-bright: 1.3;
   color-scheme: light;
 }
 
@@ -62,6 +86,18 @@
     --pop-ring: color-mix(in srgb, var(--ink) 15%, transparent);
     --highlight: oklch(1 0 0 / 0.08);
     --img-outline: oklch(1 0 0 / 0.1);
+    --beam-core-hi: rgba(255, 255, 255, 0.75);
+    --beam-core-mid: rgba(255, 255, 255, 0.38);
+    --beam-core-lo: rgba(255, 255, 255, 0.1);
+    --beam-bloom-hi: rgba(255, 255, 255, 0.85);
+    --beam-bloom-mid: rgba(255, 255, 255, 0.35);
+    --beam-bloom-lo: rgba(255, 255, 255, 0.06);
+    --beam-inner-shadow: rgba(255, 255, 255, 0.27);
+    --beam-stroke-op: 0.34;
+    --beam-inner-op: 0.68;
+    --beam-bloom-op: 0.32;
+    --beam-sat: 1.32;
+    --beam-bright: 1.35;
     color-scheme: dark;
   }
 }
@@ -81,6 +117,18 @@
   --pop-ring: color-mix(in srgb, var(--ink) 9%, transparent);
   --highlight: oklch(1 0 0 / 0.55);
   --img-outline: oklch(0 0 0 / 0.1);
+  --beam-core-hi: rgba(0, 0, 0, 0.55);
+  --beam-core-mid: rgba(0, 0, 0, 0.3);
+  --beam-core-lo: rgba(0, 0, 0, 0.08);
+  --beam-bloom-hi: rgba(0, 0, 0, 0.6);
+  --beam-bloom-mid: rgba(0, 0, 0, 0.25);
+  --beam-bloom-lo: rgba(0, 0, 0, 0.04);
+  --beam-inner-shadow: rgba(0, 0, 0, 0.14);
+  --beam-stroke-op: 0.16;
+  --beam-inner-op: 0.36;
+  --beam-bloom-op: 0.34;
+  --beam-sat: 1.5;
+  --beam-bright: 1.3;
   color-scheme: light;
 }
 
@@ -93,6 +141,18 @@
   --pop-ring: color-mix(in srgb, var(--ink) 15%, transparent);
   --highlight: oklch(1 0 0 / 0.08);
   --img-outline: oklch(1 0 0 / 0.1);
+  --beam-core-hi: rgba(255, 255, 255, 0.75);
+  --beam-core-mid: rgba(255, 255, 255, 0.38);
+  --beam-core-lo: rgba(255, 255, 255, 0.1);
+  --beam-bloom-hi: rgba(255, 255, 255, 0.85);
+  --beam-bloom-mid: rgba(255, 255, 255, 0.35);
+  --beam-bloom-lo: rgba(255, 255, 255, 0.06);
+  --beam-inner-shadow: rgba(255, 255, 255, 0.27);
+  --beam-stroke-op: 0.34;
+  --beam-inner-op: 0.68;
+  --beam-bloom-op: 0.32;
+  --beam-sat: 1.32;
+  --beam-bright: 1.35;
   color-scheme: dark;
 }
 
@@ -133,6 +193,18 @@
   --glass-orb-shadow: oklch(0 0 0 / 0.28);
   --highlight: oklch(1 0 0 / 0.55);
   --img-outline: oklch(0 0 0 / 0.1);
+  --beam-core-hi: rgba(0, 0, 0, 0.55);
+  --beam-core-mid: rgba(0, 0, 0, 0.3);
+  --beam-core-lo: rgba(0, 0, 0, 0.08);
+  --beam-bloom-hi: rgba(0, 0, 0, 0.6);
+  --beam-bloom-mid: rgba(0, 0, 0, 0.25);
+  --beam-bloom-lo: rgba(0, 0, 0, 0.04);
+  --beam-inner-shadow: rgba(0, 0, 0, 0.14);
+  --beam-stroke-op: 0.16;
+  --beam-inner-op: 0.36;
+  --beam-bloom-op: 0.34;
+  --beam-sat: 1.5;
+  --beam-bright: 1.3;
   color-scheme: light;
 }
 
@@ -155,6 +227,18 @@
     --glass-orb-shadow: oklch(0 0 0 / 0.50);
     --highlight: oklch(1 0 0 / 0.08);
     --img-outline: oklch(1 0 0 / 0.1);
+    --beam-core-hi: rgba(255, 255, 255, 0.75);
+    --beam-core-mid: rgba(255, 255, 255, 0.38);
+    --beam-core-lo: rgba(255, 255, 255, 0.1);
+    --beam-bloom-hi: rgba(255, 255, 255, 0.85);
+    --beam-bloom-mid: rgba(255, 255, 255, 0.35);
+    --beam-bloom-lo: rgba(255, 255, 255, 0.06);
+    --beam-inner-shadow: rgba(255, 255, 255, 0.27);
+    --beam-stroke-op: 0.34;
+    --beam-inner-op: 0.68;
+    --beam-bloom-op: 0.32;
+    --beam-sat: 1.32;
+    --beam-bright: 1.35;
     color-scheme: dark;
   }
 }
@@ -177,5 +261,17 @@
   --glass-orb-shadow: oklch(0 0 0 / 0.50);
   --highlight: oklch(1 0 0 / 0.08);
   --img-outline: oklch(1 0 0 / 0.1);
+  --beam-core-hi: rgba(255, 255, 255, 0.75);
+  --beam-core-mid: rgba(255, 255, 255, 0.38);
+  --beam-core-lo: rgba(255, 255, 255, 0.1);
+  --beam-bloom-hi: rgba(255, 255, 255, 0.85);
+  --beam-bloom-mid: rgba(255, 255, 255, 0.35);
+  --beam-bloom-lo: rgba(255, 255, 255, 0.06);
+  --beam-inner-shadow: rgba(255, 255, 255, 0.27);
+  --beam-stroke-op: 0.34;
+  --beam-inner-op: 0.68;
+  --beam-bloom-op: 0.32;
+  --beam-sat: 1.32;
+  --beam-bright: 1.35;
   color-scheme: dark;
 }

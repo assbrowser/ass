@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>ass chrome</title>
   <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../border-beam.css">
   <link rel="stylesheet" href="chrome.css">
   <script src="../apply.js"></script>
   <script type="module" src="chrome.js"></script>
@@ -89,7 +90,7 @@
 
         <div class="whisper-bar" role="status" aria-live="polite" hidden>
           <div class="whisper-head">
-            <svg class="orbital-glyph is-live" viewBox="0 0 16 16" aria-hidden="true"><circle class="orb-outer" cx="8" cy="8" r="6.4"></circle><circle class="orb-inner" cx="8" cy="8" r="3.6"></circle><circle class="orb-core" cx="8" cy="8" r="1.5"></circle></svg>
+            <canvas class="thinking-orb" data-whisper-orb width="20" height="20"></canvas>
             <div class="whisper-meta">
               <div class="whisper-name" data-whisper-name></div>
               <div class="whisper-sub" data-whisper-sub></div>
@@ -104,7 +105,7 @@
 
         <div class="approval-card" role="alertdialog" aria-labelledby="approval-title" aria-describedby="approval-peer" data-armed="false" hidden>
           <div class="approval-head">
-            <svg class="orbital-glyph is-live" viewBox="0 0 16 16" aria-hidden="true"><circle class="orb-outer" cx="8" cy="8" r="6.4"></circle><circle class="orb-inner" cx="8" cy="8" r="3.6"></circle><circle class="orb-core" cx="8" cy="8" r="1.5"></circle></svg>
+            <canvas class="thinking-orb" data-approval-orb width="20" height="20"></canvas>
             <div class="approval-text">
               <div class="approval-title" id="approval-title"></div>
               <div class="approval-peer" id="approval-peer"></div>

@@ -1108,6 +1108,7 @@ body:not([data-drag]) .tab-row:not(.is-dragging-item):active:not(:has(button:act
   transition: opacity var(--dur-fast) ease-out;
 }
 .agent-pill svg { width: 11px; height: 11px; }
+.agent-pill .thinking-orb { width: 13px; height: 13px; display: block; flex: none; }
 .agent-pill .orbital-glyph .orb-outer { stroke-width: 1.8; }
 .agent-pill-act { opacity: 0; }
 .agent-pill:not(:disabled):hover,
@@ -1136,7 +1137,11 @@ body:not([data-drag]) .tab-row:not(.is-dragging-item):active:not(:has(button:act
 .tab-row:focus-within .tab-actions { opacity: 1; pointer-events: auto; }
 /* Agent rows keep the pill visible: Pin and Close appear just left of it. */
 .tab-row .agent-pill { width: 66px; }
-.tab-row.is-agent { --actions-w: 124px; }
+.tab-row.is-agent {
+  --actions-w: 124px;
+  --beam-r: max(calc(var(--radius) - 2px), 4px);
+  overflow: hidden;
+}
 .tab-row.is-agent .tab-main { padding-right: 74px; }
 .tab-row.is-agent .agent-pill {
   position: absolute;
@@ -1472,7 +1477,9 @@ body:not([data-drag]) .split-half:not(.is-dragging-item):active:not(:has(button:
   box-shadow: none;
 }
 .whisper-btn.solid:hover { background: color-mix(in srgb, var(--ink) 86%, var(--ground)); }
-.whisper-bar[data-paused="true"] .orbital-glyph { opacity: 0.45; }
+.whisper-bar .thinking-orb { width: 20px; height: 20px; display: block; flex: none; }
+.whisper-bar[data-paused="true"] .orbital-glyph,
+.whisper-bar[data-paused="true"] .thinking-orb { opacity: 0.45; }
 
 .approval-card {
   display: flex;
@@ -1492,6 +1499,7 @@ body:not([data-drag]) .split-half:not(.is-dragging-item):active:not(:has(button:
 }
 .approval-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .approval-head .orbital-glyph { width: 16px; height: 16px; margin-top: 1px; }
+.approval-head .thinking-orb { width: 20px; height: 20px; margin-top: 1px; display: block; flex: none; }
 .approval-text { min-width: 0; }
 .approval-title {
   font-size: 12px;
@@ -1953,7 +1961,12 @@ body:not([data-drag]) .top-tab:not(.is-dragging-item):active:not(:has(button:act
 .top-tab.active .top-tab-close { opacity: 0.72; }
 .top-tab-close:hover { background: var(--active); color: var(--ink); opacity: 1; }
 .top-tab .agent-pill { padding: 0 6px; }
-.top-tab.is-agent { padding: 0 5px 0 8px; gap: 4px; }
+.top-tab.is-agent {
+  --beam-r: max(calc(var(--radius) - 2px), 5px);
+  padding: 0 5px 0 8px;
+  gap: 4px;
+  overflow: hidden;
+}
 .top-tab.is-agent .tab-title { flex: 1 999 0%; }
 .top-tab.is-agent .agent-pill {
   flex: 0 1 auto;

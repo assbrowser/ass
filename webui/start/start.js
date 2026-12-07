@@ -736,13 +736,26 @@ q.addEventListener('input', () => {
   panel.scrollTop = 0;
   query(false);
 });
+const askForm = $('ask');
+const syncAskBeam = (active) => {
+  if (askForm) askForm.dataset.beamActive = active ? 'true' : 'false';
+};
+if (askForm) {
+  askForm.addEventListener('pointerdown', (e) => {
+    if (e.target !== $('cmdk') && !e.target.closest?.('#cmdk')) syncAskBeam(true);
+  });
+}
 q.addEventListener('focus', () => {
+  syncAskBeam(true);
   if (!q.value.trim()) return;
   render();
   query(true);
 });
 // A click outside the field, or the window losing focus, closes the list.
-q.addEventListener('blur', closePanel);
+q.addEventListener('blur', () => {
+  syncAskBeam(false);
+  closePanel();
+});
 addEventListener('resize', () => {
   if (isOpen()) fitPanel();
 });

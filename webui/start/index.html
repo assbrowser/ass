@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="light dark">
     <title>New Tab</title>
     <link rel="stylesheet" href="../tokens.css">
+    <link rel="stylesheet" href="../border-beam.css">
     <link rel="stylesheet" href="start.css">
     <script src="../apply.js"></script>
     <script type="module" src="start.js"></script>
@@ -22,10 +23,11 @@
       </div>
       <canvas class="hero" id="hero" aria-hidden="true" hidden></canvas>
       <div class="ask-wrap" id="ask-wrap">
-        <form class="ask" id="ask" role="search" autocomplete="off">
+        <form class="ask" id="ask" role="search" autocomplete="off" data-beam="md" data-beam-active="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="m10.25 10.25 3 3"></path></svg>
           <input id="q" type="text" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search, or type an address or a file path" aria-label="Search, or type an address or a file path" aria-keyshortcuts="/">
           <button class="key" id="cmdk" type="button" aria-label="Open the command bar" aria-keyshortcuts="Meta+K">⌘K</button>
+          <span class="ass-beam-bloom" aria-hidden="true"></span>
         </form>
         <div class="suggest" id="suggest" role="listbox" aria-label="Suggestions" hidden></div>
       </div>

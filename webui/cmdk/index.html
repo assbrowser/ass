@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>Command Bar</title>
   <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../border-beam.css">
   <link rel="stylesheet" href="cmdk.css">
   <script src="../apply.js"></script>
   <script src="cmdk.js" defer></script>
@@ -13,7 +14,8 @@
 <body>
   <div class="scrim" data-scrim aria-hidden="true"></div>
 
-  <div class="palette" role="dialog" aria-modal="true" aria-label="Command bar">
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command bar" data-beam="md" data-beam-active="true">
+    <span class="ass-beam-bloom" aria-hidden="true"></span>
     <div class="field">
       <span class="field-ico" data-kind="search" aria-hidden="true"></span>
       <input class="field-input" data-input type="text" autocomplete="off" autocapitalize="off" spellcheck="false"

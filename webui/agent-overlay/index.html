@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-surface="neutral">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Agent Overlay</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../border-beam.css">
+  <link rel="stylesheet" href="agent-overlay.css">
+  <script src="../apply.js"></script>
+  <script type="module" src="agent-overlay.js"></script>
+</head>
+<body>
+  <div class="agent-frame" id="frame" data-beam="viewport" data-beam-active="false">
+    <span class="ass-beam-bloom" aria-hidden="true"></span>
+    <div class="agent-hud" id="hud" hidden>
+      <canvas class="thinking-orb" id="orb" width="20" height="20"></canvas>
+      <span class="agent-hud-name" id="name">Local agent</span>
+      <span class="agent-hud-sep" aria-hidden="true">·</span>
+      <span class="agent-hud-action" id="action">Working on this tab</span>
+    </div>
+  </div>
+</body>
+</html>

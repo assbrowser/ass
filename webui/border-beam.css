@@ -1,0 +1,287 @@
+/* BorderBeam — Faithful zero-dependency CSS port of Libraries.dev `border-beam`
+ * (v1.4.1, MIT © Jakub Antalik, https://libraries.dev/beam.html).
+ *
+ * Key optical balance from `border-beam` v1.4.1:
+ *   1. `::after` — Razor-thin 1px hairline stroke (`strokeOpacity: 0.16–0.28`)
+ *      with specular core + radial color pools (never a thick solid rainbow bar).
+ *   2. `::before` — Deep 28px inward glow + luminous inner bevel (`box-shadow:
+ *      inset 0 0 9px 1px`) at `innerOpacity: 0.36–0.52` bleeding softly *inside*
+ *      the search bar, tab row, Cmd+K card, or agent viewport.
+ *   3. `.ass-beam-bloom` — Soft `blur(8px)` specular halo clipped inward around
+ *      the 1px perimeter.
+ *
+ * All colors derive strictly from `--beam-*` variables defined in `tokens.css`.
+ */
+
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: true;
+}
+
+@keyframes ass-beam-spin {
+  from { --beam-angle: 0deg; }
+  to { --beam-angle: 360deg; }
+}
+
+@keyframes ass-beam-hue {
+  0%, 100% {
+    filter: hue-rotate(-30deg) brightness(var(--beam-bright)) saturate(var(--beam-sat));
+  }
+  50% {
+    filter: hue-rotate(30deg) brightness(var(--beam-bright)) saturate(var(--beam-sat));
+  }
+}
+
+[data-beam] {
+  --beam-bw: 1px;
+  --beam-strength: 0.85;
+  --beam-dur: 4.5s;
+  --beam-r: var(--radius);
+  --beam-spill: 28px;
+  /* Exact Libraries.dev `G.colorful.border` radial color pools */
+  --beam-bg-border:
+    radial-gradient(ellipse 26% 24% at 33% -7.4%, var(--beam-c1), transparent),
+    radial-gradient(ellipse 22% 20% at 12% -5%, var(--beam-c2), transparent),
+    radial-gradient(ellipse 16% 36% at 2.1% 68.3%, var(--beam-c3), transparent),
+    radial-gradient(ellipse 10% 20% at 2.1% 68.3%, var(--beam-c4), transparent),
+    radial-gradient(ellipse 42% 20% at 74.4% 100%, var(--beam-c5), transparent),
+    radial-gradient(ellipse 26% 18% at 55% 100%, var(--beam-c2), transparent),
+    radial-gradient(ellipse 26% 20% at 93.9% 0%, var(--beam-c6), transparent),
+    radial-gradient(ellipse 14% 26% at 100% 27.1%, var(--beam-c7), transparent),
+    radial-gradient(ellipse 22% 30% at 100% 27.1%, var(--beam-c8), transparent);
+  /* Exact Libraries.dev `Te('colorful')` soft 45% radial inner spill */
+  --beam-bg-inner:
+    radial-gradient(ellipse 28% 28% at 33% -4%, color-mix(in srgb, var(--beam-c1) 48%, transparent), transparent),
+    radial-gradient(ellipse 24% 24% at 12% -2%, color-mix(in srgb, var(--beam-c2) 48%, transparent), transparent),
+    radial-gradient(ellipse 22% 40% at 2% 68%, color-mix(in srgb, var(--beam-c3) 48%, transparent), transparent),
+    radial-gradient(ellipse 16% 26% at 2% 36%, color-mix(in srgb, var(--beam-c4) 45%, transparent), transparent),
+    radial-gradient(ellipse 46% 24% at 74% 100%, color-mix(in srgb, var(--beam-c5) 48%, transparent), transparent),
+    radial-gradient(ellipse 30% 22% at 50% 100%, color-mix(in srgb, var(--beam-c2) 45%, transparent), transparent),
+    radial-gradient(ellipse 28% 24% at 94% 0%, color-mix(in srgb, var(--beam-c6) 48%, transparent), transparent),
+    radial-gradient(ellipse 18% 30% at 100% 28%, color-mix(in srgb, var(--beam-c7) 48%, transparent), transparent),
+    radial-gradient(ellipse 26% 36% at 100% 68%, color-mix(in srgb, var(--beam-c8) 48%, transparent), transparent);
+  position: relative;
+}
+
+/* Compact preset for sidebar & top-strip agent tabs (36px tall):
+ * 1px hairline stroke + soft glow that washes right across the interior of the tab. */
+[data-beam="sm"] {
+  --beam-bw: 1px;
+  --beam-strength: 0.9;
+  --beam-dur: 5.2s;
+  --beam-spill: 22px;
+  --beam-bg-border:
+    radial-gradient(ellipse 18% 65% at 2% 68%, var(--beam-c3), transparent),
+    radial-gradient(ellipse 12% 45% at 2% 68%, var(--beam-c4), transparent),
+    radial-gradient(ellipse 48% 55% at 72% -3%, var(--beam-c6), transparent),
+    radial-gradient(ellipse 42% 50% at 74% 100%, var(--beam-c5), transparent),
+    radial-gradient(ellipse 20% 65% at 100% 27%, var(--beam-c7), transparent),
+    radial-gradient(ellipse 20% 65% at 100% 27%, var(--beam-c8), transparent),
+    radial-gradient(ellipse 14% 48% at 100% 27%, var(--beam-c2), transparent),
+    radial-gradient(ellipse 22% 55% at 100% 27%, var(--beam-c1), transparent);
+  --beam-bg-inner:
+    radial-gradient(ellipse 24% 72% at 2% 68%, color-mix(in srgb, var(--beam-c3) 50%, transparent), transparent),
+    radial-gradient(ellipse 16% 52% at 2% 35%, color-mix(in srgb, var(--beam-c4) 45%, transparent), transparent),
+    radial-gradient(ellipse 54% 62% at 72% -3%, color-mix(in srgb, var(--beam-c6) 42%, transparent), transparent),
+    radial-gradient(ellipse 48% 58% at 74% 100%, color-mix(in srgb, var(--beam-c5) 42%, transparent), transparent),
+    radial-gradient(ellipse 24% 72% at 100% 27%, color-mix(in srgb, var(--beam-c7) 40%, transparent), transparent),
+    radial-gradient(ellipse 26% 72% at 100% 68%, color-mix(in srgb, var(--beam-c8) 46%, transparent), transparent),
+    radial-gradient(ellipse 24% 60% at 36% 100%, color-mix(in srgb, var(--beam-c2) 40%, transparent), transparent),
+    radial-gradient(ellipse 24% 60% at 28% 0%, color-mix(in srgb, var(--beam-c1) 40%, transparent), transparent);
+}
+
+/* Full-viewport preset for active agent-controlled webpage frame:
+ * Crisp 1px perimeter hairline + soft 36px inward atmospheric glow. */
+[data-beam="viewport"] {
+  --beam-bw: 1px;
+  --beam-strength: 0.95;
+  --beam-dur: 6.5s;
+  --beam-r: 10px;
+  --beam-spill: 36px;
+}
+
+[data-beam]::after,
+[data-beam]::before,
+[data-beam] > .ass-beam-bloom {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms var(--ease-out);
+}
+
+/* Layer 1 (`::before`): Deep inward colored glow + luminous inner bevel that
+ * bleeds *inside* the element around the traveling beam arc. */
+[data-beam]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--beam-r);
+  clip-path: inset(0 round var(--beam-r));
+  background: var(--beam-bg-inner);
+  box-shadow: inset 0 0 9px 1px var(--beam-inner-shadow);
+  -webkit-mask-image:
+    conic-gradient(
+      from var(--beam-angle),
+      transparent 0%, transparent 26%,
+      var(--beam-mask-lo) 34%, var(--beam-mask-mid) 43%,
+      var(--beam-mask) 52%, var(--beam-mask) 80%,
+      var(--beam-mask-mid) 86%, var(--beam-mask-lo) 92%,
+      transparent 96%, transparent 100%
+    ),
+    linear-gradient(
+      var(--beam-mask),
+      transparent var(--beam-spill),
+      transparent calc(100% - var(--beam-spill)),
+      var(--beam-mask)
+    ),
+    linear-gradient(
+      to right,
+      var(--beam-mask),
+      transparent var(--beam-spill),
+      transparent calc(100% - var(--beam-spill)),
+      var(--beam-mask)
+    );
+  -webkit-mask-composite: source-in, source-over;
+  mask-image:
+    conic-gradient(
+      from var(--beam-angle),
+      transparent 0%, transparent 26%,
+      var(--beam-mask-lo) 34%, var(--beam-mask-mid) 43%,
+      var(--beam-mask) 52%, var(--beam-mask) 80%,
+      var(--beam-mask-mid) 86%, var(--beam-mask-lo) 92%,
+      transparent 96%, transparent 100%
+    ),
+    linear-gradient(
+      var(--beam-mask),
+      transparent var(--beam-spill),
+      transparent calc(100% - var(--beam-spill)),
+      var(--beam-mask)
+    ),
+    linear-gradient(
+      to right,
+      var(--beam-mask),
+      transparent var(--beam-spill),
+      transparent calc(100% - var(--beam-spill)),
+      var(--beam-mask)
+    );
+  mask-composite: intersect, add;
+  z-index: 4;
+}
+
+/* Layer 2 (`::after`): Delicate 1px hairline stroke along the exact border radius. */
+[data-beam]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--beam-r);
+  padding: var(--beam-bw);
+  clip-path: inset(0 round var(--beam-r));
+  background:
+    conic-gradient(
+      from var(--beam-angle),
+      transparent 0%, transparent 54%,
+      var(--beam-core-lo) 57%,
+      var(--beam-core-mid) 61%,
+      var(--beam-core-hi) 66%,
+      var(--beam-core-mid) 71%,
+      var(--beam-core-lo) 75%,
+      transparent 78%, transparent 100%
+    ),
+    var(--beam-bg-border);
+  -webkit-mask:
+    conic-gradient(
+      from var(--beam-angle),
+      transparent 0%, transparent 30%,
+      var(--beam-mask-lo) 36%, var(--beam-mask-mid) 44%,
+      var(--beam-mask) 52%, var(--beam-mask) 80%,
+      var(--beam-mask-mid) 86%, var(--beam-mask-lo) 92%,
+      transparent 95%, transparent 100%
+    ),
+    linear-gradient(var(--beam-mask) 0 0) content-box,
+    linear-gradient(var(--beam-mask) 0 0);
+  -webkit-mask-composite: source-in, xor;
+  mask:
+    conic-gradient(
+      from var(--beam-angle),
+      transparent 0%, transparent 30%,
+      var(--beam-mask-lo) 36%, var(--beam-mask-mid) 44%,
+      var(--beam-mask) 52%, var(--beam-mask) 80%,
+      var(--beam-mask-mid) 86%, var(--beam-mask-lo) 92%,
+      transparent 95%, transparent 100%
+    ),
+    linear-gradient(var(--beam-mask) 0 0) content-box,
+    linear-gradient(var(--beam-mask) 0 0);
+  mask-composite: intersect, exclude;
+  z-index: 5;
+}
+
+/* Layer 3 (`.ass-beam-bloom`): Soft 8px specular bloom clipped inward along the rim. */
+[data-beam] > .ass-beam-bloom {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--beam-r);
+  clip-path: inset(0 round var(--beam-r));
+  padding: var(--beam-bw);
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0%, transparent 58%,
+    var(--beam-bloom-lo) 62%,
+    var(--beam-bloom-mid) 67%,
+    var(--beam-bloom-hi) 70%,
+    var(--beam-bloom-hi) 70.5%,
+    var(--beam-bloom-mid) 72%,
+    var(--beam-bloom-lo) 76%,
+    transparent 82%, transparent 100%
+  );
+  -webkit-mask: linear-gradient(var(--beam-mask) 0 0) content-box, linear-gradient(var(--beam-mask) 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(var(--beam-mask) 0 0) content-box, linear-gradient(var(--beam-mask) 0 0);
+  mask-composite: exclude;
+  filter: blur(8px) brightness(var(--beam-bright)) saturate(var(--beam-sat));
+  z-index: 6;
+}
+
+/* Active state */
+[data-beam][data-beam-active="true"] {
+  animation: ass-beam-spin var(--beam-dur) linear infinite;
+}
+
+[data-beam][data-beam-active="true"]::before {
+  opacity: calc(var(--beam-inner-op) * var(--beam-strength));
+  animation: ass-beam-hue 14s ease-in-out infinite;
+}
+
+[data-beam][data-beam-active="true"]::after {
+  opacity: calc(var(--beam-stroke-op) * var(--beam-strength));
+  animation: ass-beam-hue 14s ease-in-out infinite;
+}
+
+[data-beam][data-beam-active="true"] > .ass-beam-bloom {
+  opacity: calc(var(--beam-bloom-op) * var(--beam-strength));
+}
+
+/* Paused state */
+[data-beam][data-beam-paused="true"],
+[data-beam][data-beam-paused="true"]::before,
+[data-beam][data-beam-paused="true"]::after {
+  animation-play-state: paused;
+}
+
+[data-beam][data-beam-paused="true"]::before {
+  opacity: calc(var(--beam-inner-op) * var(--beam-strength) * 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-beam][data-beam-active="true"],
+  [data-beam][data-beam-active="true"]::before,
+  [data-beam][data-beam-active="true"]::after {
+    animation: none;
+  }
+  [data-beam][data-beam-active="true"] {
+    --beam-angle: 42deg;
+  }
+  [data-beam][data-beam-active="true"]::before,
+  [data-beam][data-beam-active="true"]::after {
+    filter: brightness(var(--beam-bright)) saturate(var(--beam-sat));
+  }
+}

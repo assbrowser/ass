@@ -74,6 +74,8 @@ body {
 /* -------------------------------------------------------------- palette */
 
 .palette {
+  --beam-r: var(--radius);
+  --beam-strength: 0.85;
   position: fixed;
   top: 16vh;
   left: 50%;
@@ -84,9 +86,9 @@ body {
   flex-direction: column;
   overflow: hidden;
   background: var(--cmdk-surface);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
-  box-shadow: var(--cmdk-shadow);
+  box-shadow: var(--cmdk-shadow), inset 0 0 0 1px var(--line);
 }
 
 /* ---------------------------------------------------------------- field */
@@ -430,6 +432,7 @@ body {
   }
 
   .palette {
+    --beam-r: max(14px, calc(var(--radius) + 4px));
     inset: 0;
     top: 0;
     left: 0;
