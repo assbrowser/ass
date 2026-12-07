@@ -1318,6 +1318,31 @@ content::WebContents *MoveOrAssignTabToSpaceInternal(
     }
   }
 
+  // Close any stray blank Start placeholder tab in the target Space when
+  // moving a real tab into it so the Space cleanly holds the moved tab.
+  if (result_wc && !IsAssBlankStartUrl(dest_url)) {
+    std::vector<content::WebContents *> blank_placeholders;
+    for (int i = 0; i < model->count(); ++i) {
+      content::WebContents *candidate = model->GetWebContentsAt(i);
+      if (!candidate || candidate == result_wc || model->IsTabPinned(i)) {
+        continue;
+      }
+      if (IsAssBlankStartUrl(candidate->GetVisibleURL()) &&
+          GetOrAssignTabSpace(candidate, "personal") == normalized_target) {
+        blank_placeholders.push_back(candidate);
+      }
+    }
+    for (content::WebContents *ph : blank_placeholders) {
+      if (model->count() <= 1) {
+        break;
+      }
+      const int ph_idx = model->GetIndexOfWebContents(ph);
+      if (ph_idx != TabStripModel::kNoTab) {
+        model->CloseWebContentsAt(ph_idx, TabCloseTypes::CLOSE_NONE);
+      }
+    }
+  }
+
   if (switch_space) {
     SwitchBrowserToSpace(browser, normalized_target, result_wc);
   }

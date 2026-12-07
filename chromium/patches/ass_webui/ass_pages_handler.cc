@@ -5160,7 +5160,7 @@ void AssWebUIMessageHandler::HandleLibraryCloseTab(
   const std::string *pin_id = args[1].GetDict().FindString("pinId");
   const bool unpin = args[1].GetDict().FindBool("unpin").value_or(false);
   if (pin_id && !pin_id->empty() && (!idx || *idx < 0)) {
-    if (profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
+    if (unpin && profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
       RemovePinnedItem(profile->GetPrefs(), *pin_id);
       NotifySpacesChanged(profile);
     }

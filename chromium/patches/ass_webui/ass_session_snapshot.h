@@ -65,6 +65,12 @@ void ReconcileStartupSession(Profile* profile,
                              bool is_process_startup,
                              bool is_post_crash_launch);
 
+// Restores the saved session snapshot into |browser| when macOS reopens the
+// sole browser window after closing all windows via Red-X while the app stayed
+// running in the Dock (and ass.general.startup == "restore").
+void ReconcileSessionOnReopen(Profile* profile,
+                              BrowserWindowInterface* browser);
+
 // Returns non-empty prompt info while the crash-loop guard is paused waiting
 // for user confirmation.
 std::optional<StartupRestorePrompt> GetPendingRestorePrompt(Profile* profile);

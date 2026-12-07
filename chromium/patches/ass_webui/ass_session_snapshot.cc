@@ -350,6 +350,7 @@ class AssSessionSnapshotTracker : public base::SupportsUserData::Data,
   void ReconcileStartup(BrowserWindowInterface* browser,
                         bool is_process_startup,
                         bool is_post_crash_launch);
+  void ReconcileOnReopen(BrowserWindowInterface* browser);
 
   std::optional<StartupRestorePrompt> GetPendingPrompt() const;
   bool RestorePreviousForBrowser(BrowserWindowInterface* browser);
@@ -1186,6 +1187,70 @@ void AssSessionSnapshotTracker::ReconcileStartup(BrowserWindowInterface* browser
   CaptureAndFlush(/*sync_disk=*/false, /*commit_prefs=*/true);
 }
 
+void AssSessionSnapshotTracker::ReconcileOnReopen(
+    BrowserWindowInterface* browser) {
+  if (shut_down_ || !profile_ || restoring_ || pending_prompt_.has_value() ||
+      !browser ||
+      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+      !browser->GetTabStripModel()) {
+    return;
+  }
+
+  PrefService* prefs = profile_->GetPrefs();
+  if (!prefs) {
+    return;
+  }
+  const std::string startup_mode =
+      prefs->FindPreference(kPrefGeneralStartup)
+          ? prefs->GetString(kPrefGeneralStartup)
+          : std::string("restore");
+  if (startup_mode != "restore") {
+    return;
+  }
+
+  // Only auto-restore when |browser| is the sole normal window for this
+  // profile (e.g. reopened via macOS Dock click or Cmd+N after Red-X closed
+  // the last window while the app remained running).
+  int other_normal_windows = 0;
+  if (auto* collection = ProfileBrowserCollection::GetForProfile(profile_)) {
+    collection->ForEach([&](BrowserWindowInterface* b) {
+      if (b && b != browser &&
+          b->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+          !closing_browsers_.contains(b)) {
+        ++other_normal_windows;
+      }
+      return true;
+    });
+  }
+  if (other_normal_windows > 0) {
+    return;
+  }
+
+  ObserveBrowser(browser);
+  TabStripModel* model = browser->GetTabStripModel();
+  for (int i = 0; i < model->count(); ++i) {
+    content::WebContents* wc = model->GetWebContentsAt(i);
+    if (wc &&
+        CanonicalizeUrlForStorage(wc->GetVisibleURL(), profile_).is_valid()) {
+      return;
+    }
+  }
+
+  const base::DictValue snap_dict = LoadBestSnapshotDict();
+  if (snap_dict.empty()) {
+    return;
+  }
+  const base::ListValue spaces = LoadSpacesList(prefs);
+  ParsedSnapshot snap = ParseSnapshotDict(snap_dict, profile_, spaces);
+  if (snap.tabs.empty()) {
+    return;
+  }
+
+  if (RestoreSnapshotIntoBrowser(browser, snap, spaces)) {
+    CaptureAndFlush(/*sync_disk=*/false, /*commit_prefs=*/true);
+  }
+}
+
 std::optional<StartupRestorePrompt>
 AssSessionSnapshotTracker::GetPendingPrompt() const {
   return pending_prompt_;
@@ -1400,6 +1465,13 @@ void ReconcileStartupSession(Profile* profile,
                              bool is_post_crash_launch) {
   if (auto* tracker = GetOrCreateTracker(profile)) {
     tracker->ReconcileStartup(browser, is_process_startup, is_post_crash_launch);
+  }
+}
+
+void ReconcileSessionOnReopen(Profile* profile,
+                              BrowserWindowInterface* browser) {
+  if (auto* tracker = GetOrCreateTracker(profile)) {
+    tracker->ReconcileOnReopen(browser);
   }
 }
 

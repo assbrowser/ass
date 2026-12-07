@@ -2391,7 +2391,7 @@ void AssChromeMessageHandler::HandleToggleMuteTab(const base::ListValue &args) {
   }
   if (content::WebContents *wc =
           b->GetTabStripModel()->GetWebContentsAt(*idx)) {
-    wc->SetAudioMuted(!wc->IsAudioMuted());
+    ToggleTabAudioMuted(wc);
     PushStateUpdate();
   }
 }
@@ -3250,6 +3250,10 @@ void AssChromeMessageHandler::HandleMoveTabToSpace(
   const std::string *pin_id = args[0].GetDict().FindString("pinId");
   std::optional<int> idx = args[0].GetDict().FindInt("index");
   const std::string *space_id = args[0].GetDict().FindString("spaceId");
+  std::optional<int> to_index = args[0].GetDict().FindInt("toIndex");
+  const bool pin_after_move =
+      args[0].GetDict().FindBool("pin").value_or(false);
+  std::optional<int> pin_to_idx = args[0].GetDict().FindInt("pinToIndex");
   TabStripModel *model = b->GetTabStripModel();
   if (!space_id) {
     return;
@@ -3286,8 +3290,21 @@ void AssChromeMessageHandler::HandleMoveTabToSpace(
       Navigate(&params);
       if (content::WebContents *created = model->GetActiveWebContents()) {
         SetTabSpace(created, target_space);
+        if (pin_after_move) {
+          const std::string new_pid = UpsertPinnedItemForWebContents(
+              profile->GetPrefs(), created, target_space,
+              EncodeFaviconDataUrl(created));
+          if (pin_to_idx && *pin_to_idx >= 0 && !new_pid.empty()) {
+            ReorderPinnedItem(profile->GetPrefs(), new_pid, *pin_to_idx);
+          }
+          const int cur = model->GetIndexOfWebContents(created);
+          if (cur != TabStripModel::kNoTab) {
+            model->SetTabPinned(cur, true);
+          }
+        }
       }
       PushStateUpdate();
+      NotifySpacesChanged(profile);
       return;
     }
     idx = model->GetIndexOfWebContents(existing);
@@ -3312,9 +3329,31 @@ void AssChromeMessageHandler::HandleMoveTabToSpace(
   }
   // Switches to target_space AND switches StoragePartition if target Space
   // uses a different Ass Profile!
-  MoveOrAssignTabToSpace(b, *idx, target_space,
-                         /*override_navigate_url=*/nullptr,
-                         /*switch_space=*/true);
+  content::WebContents *moved = MoveOrAssignTabToSpace(
+      b, *idx, target_space, /*override_navigate_url=*/nullptr,
+      /*switch_space=*/true);
+  if (moved) {
+    const int cur = model->GetIndexOfWebContents(moved);
+    if (cur != TabStripModel::kNoTab) {
+      if (pin_after_move) {
+        const std::string new_pid = UpsertPinnedItemForWebContents(
+            profile->GetPrefs(), moved, target_space,
+            EncodeFaviconDataUrl(moved));
+        if (pin_to_idx && *pin_to_idx >= 0 && !new_pid.empty()) {
+          ReorderPinnedItem(profile->GetPrefs(), new_pid, *pin_to_idx);
+        }
+        model->SetTabPinned(cur, true);
+        NotifySpacesChanged(profile);
+      } else if (to_index) {
+        const int first_unpinned = model->IndexOfFirstNonPinnedTab();
+        const int last_unpinned = std::max(first_unpinned, model->count() - 1);
+        const int dest = std::clamp(*to_index, first_unpinned, last_unpinned);
+        if (cur >= first_unpinned && dest != cur) {
+          model->MoveWebContentsAt(cur, dest, /*select_after_move=*/false);
+        }
+      }
+    }
+  }
   PushStateUpdate();
 }
 

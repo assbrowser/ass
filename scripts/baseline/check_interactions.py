@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
 import http.server
 import json
 import os
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
@@ -494,7 +496,10 @@ def run_zen_parity(app_bin: str) -> None:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
 
     class ThreadedTCP(socketserver.ThreadingMixIn, socketserver.TCPServer):
         allow_reuse_address = True
@@ -686,7 +691,10 @@ def run_session_restore(app_bin: str) -> None:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
 
     class ThreadedTCP(socketserver.ThreadingMixIn, socketserver.TCPServer):
         allow_reuse_address = True
@@ -868,7 +876,8 @@ def run_session_restore(app_bin: str) -> None:
         )
         assert_three_tabs_restored(st4_restored, "launch4_manual_restore")
 
-        # 5. Red-X / close last window before AppKit Quit -> relaunch survives.
+        # 5a. Red-X / close last window while app stays running -> macOS Dock
+        # reopen (kAEReopenApplication) must restore all 3 tabs across Spaces!
         ch_t4b = common.wait_target(port4, lambda t: "chrome://ass-chrome" in t.get("url", ""))
         cdp4b = common.SimpleCDP(ch_t4b["webSocketDebuggerUrl"])
         try:
@@ -887,7 +896,33 @@ def run_session_restore(app_bin: str) -> None:
             except Exception:
                 break
             time.sleep(0.15)
-        time.sleep(0.8)
+        time.sleep(0.6)
+        assert p4.poll() is None, f"App exited unexpectedly after Red-X close_window: rc={p4.returncode}"
+
+        _reopen_pid(p4.pid)
+        st4_reopened = wait_state(port4, lambda s: len(non_blank_tabs(s)) == 3, "red-x dock reopen restore")
+        assert_three_tabs_restored(st4_reopened, "launch4_redx_dock_reopen")
+
+        # 5b. Red-X / close last window before AppKit Quit -> relaunch survives.
+        ch_t4c = common.wait_target(port4, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+        cdp4c = common.SimpleCDP(ch_t4c["webSocketDebuggerUrl"])
+        try:
+            cdp4c.eval("chrome.send('ass.chrome.runCommand', [{ command: 'close_window' }]); true;")
+        finally:
+            cdp4c.close()
+
+        close_deadline = time.time() + 10.0
+        while time.time() < close_deadline:
+            if p4.poll() is not None:
+                break
+            try:
+                targets = common.list_targets(port4)
+                if not any("chrome://ass-chrome" in (t.get("url") or "") for t in targets):
+                    break
+            except Exception:
+                break
+            time.sleep(0.15)
+        time.sleep(0.6)
         if p4.poll() is None:
             common.quit_pid(p4)
         assert p4.returncode == 0, f"launch4 crashed on red-x/quit: rc={p4.returncode}"
@@ -902,14 +937,487 @@ def run_session_restore(app_bin: str) -> None:
             common.quit_pid(pr)
         srv.shutdown()
         shutil.rmtree(tmp_root, ignore_errors=True)
-    print("PASS [6/7] session_restore (clean + SIGKILL + crash-loop toast + red-x)")
+    print("PASS [6/8] session_restore (clean + SIGKILL + crash-loop toast + red-x dock reopen + red-x quit)")
+
+
+def _reopen_pid(pid: int) -> None:
+    """Send macOS kAEReopenApplication ('rapp') directly to an isolated PID."""
+    class AEDesc(ctypes.Structure):
+        _fields_ = [("descriptorType", ctypes.c_uint32), ("dataHandle", ctypes.c_void_p)]
+
+    def fourcc(s: str) -> int:
+        return struct.unpack(">I", s.encode("ascii"))[0]
+
+    cs = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+    cs.AECreateDesc.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_long, ctypes.POINTER(AEDesc)]
+    cs.AECreateDesc.restype = ctypes.c_int16
+    cs.AECreateAppleEvent.argtypes = [
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(AEDesc),
+        ctypes.c_int16, ctypes.c_int32, ctypes.POINTER(AEDesc),
+    ]
+    cs.AECreateAppleEvent.restype = ctypes.c_int16
+    cs.AESendMessage.argtypes = [ctypes.POINTER(AEDesc), ctypes.POINTER(AEDesc), ctypes.c_int32, ctypes.c_long]
+    cs.AESendMessage.restype = ctypes.c_int16
+    cs.AEDisposeDesc.argtypes = [ctypes.POINTER(AEDesc)]
+    cs.AEDisposeDesc.restype = ctypes.c_int16
+
+    target = AEDesc()
+    event = AEDesc()
+    pid_val = ctypes.c_int32(pid)
+    err = cs.AECreateDesc(fourcc("kpid"), ctypes.byref(pid_val), ctypes.sizeof(pid_val), ctypes.byref(target))
+    assert err == 0, f"AECreateDesc failed: {err}"
+    try:
+        # kAutoGenerateReturnID = -1, kAnyTransactionID = 0
+        err = cs.AECreateAppleEvent(fourcc("aevt"), fourcc("rapp"), ctypes.byref(target), -1, 0, ctypes.byref(event))
+        assert err == 0, f"AECreateAppleEvent failed: {err}"
+        try:
+            # kAENoReply = 0x00000001
+            err = cs.AESendMessage(ctypes.byref(event), None, 0x1, 300)
+            assert err == 0, f"AESendMessage(rapp) failed: {err}"
+        finally:
+            cs.AEDisposeDesc(ctypes.byref(event))
+    finally:
+        cs.AEDisposeDesc(ctypes.byref(target))
+
+
+def run_core_tab_interactions(app_bin: str) -> None:
+    """Permanent E2E lock for mute tab, right-click menu, sidebar cross-Space drag, and pinned tab '-' unload."""
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            slug = self.path.strip("/") or "home"
+            body = f"<!doctype html><title>Page {slug}</title><h1>{slug}</h1>".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+        def log_message(self, fmt, *args):
+            pass
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), _Handler)
+    web_port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        # Pre-seed a legacy site-wide ContentSettingsType::SOUND = BLOCK (2)
+        # exception in Preferences (exactly what older Mute Site wrote) to prove
+        # Unmute permanently clears it across navigations & other Spaces.
+        seed_prefs = {
+            "profile": {
+                "content_settings": {
+                    "exceptions": {
+                        "sound": {
+                            f"http://127.0.0.1:{web_port},*": {"setting": 2}
+                        }
+                    }
+                }
+            }
+        }
+        with common.isolated_app(
+            app_bin,
+            extra_args=[f"http://127.0.0.1:{web_port}/mute-a"],
+            prefs=seed_prefs,
+        ) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: "chrome://ass-chrome" in t.get("url", ""))
+            cdp = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+
+            def get_state() -> dict:
+                return cdp.eval("""(async () => {
+                  for (let i = 0; i < 60; i++) {
+                    if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                    await new Promise(r => setTimeout(r, 80));
+                  }
+                  return await window.assTheme.sendWithPromise('ass.chrome.getState');
+                })()""")
+
+            def wait_state(pred, label: str, timeout: float = 12.0) -> dict:
+                deadline = time.time() + timeout
+                last = None
+                while time.time() < deadline:
+                    last = get_state()
+                    if pred(last):
+                        return last
+                    time.sleep(0.2)
+                raise AssertionError(f"core_tab_interactions timeout waiting for {label}; last={last}")
+
+            try:
+                # 1. Mute Tab: legacy SOUND=BLOCK starts muted; Unmute heals it permanently
+                # across navigation & other Spaces; re-muting stays per-tab only!
+                st_blk = wait_state(
+                    lambda s: any("/mute-a" in (t.get("url") or "") and t.get("isMuted") for t in s.get("tabs", [])),
+                    "seeded SOUND=BLOCK starts muted",
+                )
+                t_blk = [t for t in st_blk["tabs"] if "/mute-a" in (t.get("url") or "")][0]
+                cdp.eval(f"chrome.send('ass.chrome.toggleMuteTab', [{{ index: {t_blk['index']} }}]); true;")
+                wait_state(
+                    lambda s: any("/mute-a" in (t.get("url") or "") and not t.get("isMuted") for t in s.get("tabs", [])),
+                    "unmute heals legacy SOUND=BLOCK",
+                )
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/mute-healed' }}]); true;")
+                st_healed = wait_state(lambda s: any("/mute-healed" in (t.get("url") or "") for t in s.get("tabs", [])), "healed navigation")
+                t_healed = [t for t in st_healed["tabs"] if "/mute-healed" in (t.get("url") or "")][0]
+                assert t_healed.get("isMuted") is False, f"Legacy SOUND=BLOCK re-muted after unmute: {t_healed}"
+
+                # Per-tab mute persists across in-tab navigation, does NOT leak to Work Space!
+                cdp.eval(f"chrome.send('ass.chrome.toggleMuteTab', [{{ index: {t_healed['index']} }}]); true;")
+                wait_state(lambda s: any("/mute-healed" in (t.get("url") or "") and t.get("isMuted") for t in s.get("tabs", [])), "per-tab mute")
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/mute-b' }}]); true;")
+                st_b = wait_state(lambda s: any("/mute-b" in (t.get("url") or "") for t in s.get("tabs", [])), "mute-b load")
+                t_b = [t for t in st_b["tabs"] if "/mute-b" in (t.get("url") or "")][0]
+                assert t_b.get("isMuted") is True, f"Per-tab mute dropped on navigation: {t_b}"
+
+                # Open same origin in Work Space -> must remain unmuted!
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'work' }]); true;")
+                time.sleep(0.3)
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/work-sound' }}]); true;")
+                st_ws = wait_state(lambda s: any("/work-sound" in (t.get("url") or "") for t in s.get("tabs", [])), "work-sound load")
+                t_ws = [t for t in st_ws["tabs"] if "/work-sound" in (t.get("url") or "")][0]
+                assert t_ws.get("isMuted") is False, f"Per-tab mute leaked to Work Space: {t_ws}"
+                cdp.eval(f"chrome.send('ass.chrome.closeTab', [{{ index: {t_ws['index']} }}]); true;")
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                st_back = wait_state(lambda s: s.get("activeSpaceId") == "personal", "back to personal")
+                t_unm = [t for t in st_back["tabs"] if "/mute-b" in (t.get("url") or "")][0]
+                cdp.eval(f"chrome.send('ass.chrome.toggleMuteTab', [{{ index: {t_unm['index']} }}]); true;")
+                wait_state(lambda s: any("/mute-b" in (t.get("url") or "") and not t.get("isMuted") for t in s.get("tabs", [])), "unmute before context menu")
+
+                # 2. Right-click tab context menu: Duplicate Tab, Mute Tab, Move to Space, Close Tab
+                def click_tab_context_item(label_text: str) -> None:
+                    # Wait for any closing popover target to disappear first.
+                    gone_deadline = time.time() + 4.0
+                    while time.time() < gone_deadline:
+                        if not any("chrome://ass-popover/" in (t.get("url") or "") for t in common.list_targets(port)):
+                            break
+                        time.sleep(0.05)
+                    cdp.eval("""(async () => {
+                      let row = null;
+                      for (let i = 0; i < 40; i++) {
+                        row = document.querySelector('.space-pane.is-current .tab-row');
+                        if (row && row.getBoundingClientRect().height > 0) break;
+                        await new Promise(r => setTimeout(r, 60));
+                      }
+                      if (!row) throw new Error('no tab-row');
+                      const r = row.getBoundingClientRect();
+                      row.dispatchEvent(new MouseEvent('contextmenu', {
+                        bubbles: true, cancelable: true, button: 2,
+                        clientX: r.left + 40, clientY: r.top + r.height / 2,
+                      }));
+                      return true;
+                    })()""")
+                    pop_t = common.wait_target(port, lambda t: "chrome://ass-popover/" in (t.get("url") or "") and "kind=menu" in (t.get("url") or ""), timeout=8.0)
+                    pop = common.SimpleCDP(pop_t["webSocketDebuggerUrl"])
+                    try:
+                        clicked = pop.eval(f"""(async () => {{
+                          for (let i = 0; i < 40; i++) {{
+                            const items = [...document.querySelectorAll('.menu-item')];
+                            const target = items.find(b => b.textContent.trim() === {json.dumps(label_text)});
+                            if (target) {{
+                              setTimeout(() => target.click(), 10);
+                              return true;
+                            }}
+                            await new Promise(r => setTimeout(r, 50));
+                          }}
+                          return false;
+                        }})()""")
+                        assert clicked is True, f"Menu item {label_text!r} not found in popover"
+                    finally:
+                        pop.close()
+                    time.sleep(0.3)
+
+                before_dup = len([t for t in get_state()["tabs"] if t.get("spaceId") == "personal" and not t.get("isBlankStart")])
+                click_tab_context_item("Duplicate Tab")
+                st_dup = wait_state(
+                    lambda s: len([t for t in s["tabs"] if t.get("spaceId") == "personal" and not t.get("isBlankStart")]) == before_dup + 1,
+                    "context menu Duplicate Tab",
+                )
+                # Wait for sidebar DOM to reflect the duplicated row so chrome.js's
+                # state.tabs matches C++ before opening the next context menu.
+                cdp.eval(f"""(async () => {{
+                  for (let i = 0; i < 40; i++) {{
+                    if (document.querySelectorAll('.space-pane.is-current .tab-row').length >= {before_dup + 1}) return true;
+                    await new Promise(r => setTimeout(r, 50));
+                  }}
+                  return false;
+                }})()""")
+                click_tab_context_item("Mute Tab")
+                wait_state(
+                    lambda s: any(t.get("spaceId") == "personal" and t.get("isMuted") for t in s["tabs"]),
+                    "context menu Mute Tab",
+                )
+                click_tab_context_item("Work")
+                wait_state(
+                    lambda s: any(t.get("spaceId") == "work" and not t.get("isBlankStart") for t in s["tabs"]),
+                    "context menu Move to Work",
+                )
+                cdp.eval("""(async () => {
+                  for (let i = 0; i < 40; i++) {
+                    const p = document.querySelector('.space-pane.is-current');
+                    const row = p && p.querySelector('.tab-row');
+                    if (p && p._d && p._d.id === 'work' && row && row._d && row._d.spaceId === 'work' && row._d.index === 0) {
+                      await new Promise(r => setTimeout(r, 260));
+                      return true;
+                    }
+                    await new Promise(r => setTimeout(r, 50));
+                  }
+                  return false;
+                })()""")
+                click_tab_context_item("Close Tab")
+                wait_state(
+                    lambda s: not any(t.get("spaceId") == "work" and not t.get("isBlankStart") for t in s["tabs"]),
+                    "context menu Close Tab",
+                )
+
+                # 3. Sidebar real-mouse drag across Spaces:
+                #    - preview-only Space switch (zero selectSpace focus steal mid-drag),
+                #    - survives window.blur mid-drag (regression lock for visible-window blur bug),
+                #    - unified 1:1 .drag-ghost + crisp .tab-drop-indicator inside target Space,
+                #    - edge-drag shows .drag-edge-hint and moves Work -> Research cleanly.
+                cdp.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true;")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "personal active for drag")
+                cdp.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/drag-me' }}]); true;")
+                wait_state(lambda s: any("/drag-me" in (t.get("url") or "") and t.get("spaceId") == "personal" for t in s["tabs"]), "drag-me ready")
+                time.sleep(0.3)
+
+                cdp.eval("""(() => {
+                  window.__dragSelectSpaceCalls = 0;
+                  if (!window.__origChromeSend) {
+                    window.__origChromeSend = chrome.send;
+                    chrome.send = function(m, a) {
+                      if (m === 'ass.chrome.selectSpace' && document.body.dataset.drag) {
+                        window.__dragSelectSpaceCalls += 1;
+                      }
+                      return window.__origChromeSend.apply(this, arguments);
+                    };
+                  }
+                })()""")
+
+                # Give Work a distinct custom theme so we can lock down color-snap-back
+                # mid-drag (>250ms blendClearTimer) and zero flash-back on drop!
+                cdp.eval("""(() => {
+                  chrome.send('ass.chrome.updateSpace', [{
+                    id: 'work', name: 'Work', icon: 'briefcase', profileLabel: 'Work',
+                    themeId: 'custom', customInk: '#f4efe6', customGround: '#1a2f22',
+                  }]);
+                  return true;
+                })()""")
+                time.sleep(0.25)
+
+                geom = cdp.eval("""(() => {
+                  const row = document.querySelector('.space-pane.is-current .tab-row');
+                  const pane = document.querySelector('.space-pane.is-current');
+                  const carousel = document.querySelector('.spaces-carousel');
+                  const btns = [...document.querySelectorAll('.space-strip-btn')].map(b => ({
+                    id: b._d && b._d.id, rect: b.getBoundingClientRect().toJSON()
+                  }));
+                  return {
+                    row: row.getBoundingClientRect().toJSON(),
+                    pane: pane.getBoundingClientRect().toJSON(),
+                    carousel: carousel.getBoundingClientRect().toJSON(),
+                    btns,
+                  };
+                })()""")
+                work_btn = [b["rect"] for b in geom["btns"] if b["id"] == "work"][0]
+                sx, sy = geom["row"]["left"] + geom["row"]["width"] / 2, geom["row"]["top"] + geom["row"]["height"] / 2
+                wx, wy = work_btn["left"] + work_btn["width"] / 2, work_btn["top"] + work_btn["height"] / 2
+                top_y = geom["pane"]["top"] + 88
+
+                cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": sx, "y": sy, "button": "left", "buttons": 1, "clickCount": 1})
+                # Sideways drag in unpinned Space must NOT pop open the Drop-to-pin box!
+                cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": sx + 18, "y": sy, "button": "left", "buttons": 1})
+                sideways_pin_intent = cdp.eval("document.body.dataset.pinIntent || ''")
+                assert sideways_pin_intent != "true", f"Drop-to-pin box popped up on sideways drag: {sideways_pin_intent}"
+
+                for step in range(1, 11):
+                    cdp.send("Input.dispatchMouseEvent", {
+                        "type": "mouseMoved",
+                        "x": sx + (wx - sx) * step / 10,
+                        "y": sy + (wy - sy) * step / 10,
+                        "button": "left", "buttons": 1,
+                    })
+                    time.sleep(0.015)
+                time.sleep(0.35)  # dwell > 240ms so Work slides in (preview-only)
+                for step in range(1, 6):
+                    cdp.send("Input.dispatchMouseEvent", {
+                        "type": "mouseMoved",
+                        "x": wx,
+                        "y": wy + (top_y - wy) * step / 5,
+                        "button": "left", "buttons": 1,
+                    })
+                    time.sleep(0.015)
+
+                # Wait > 450ms after spring settles (> 250ms legacy blendClearTimer)
+                # and assert Work's custom dark-green theme does NOT snap back to Personal!
+                time.sleep(0.5)
+                mid_drag = cdp.eval("""(() => {
+                  window.dispatchEvent(new Event('blur'));
+                  const ghost = document.querySelector('.drag-ghost');
+                  const line = document.querySelector('.space-pane.is-current .tab-drop-indicator.is-visible');
+                  const cs = getComputedStyle(document.documentElement);
+                  return {
+                    dragAttr: document.body.dataset.drag || '',
+                    curPane: document.querySelector('.space-pane.is-current')?._d?.id || '',
+                    ghostVisible: Boolean(ghost && !ghost.hidden),
+                    dropLineVisible: Boolean(line),
+                    selectSpaceDuringDrag: window.__dragSelectSpaceCalls || 0,
+                    ground: cs.getPropertyValue('--ground').trim().toLowerCase(),
+                  };
+                })()""")
+                assert mid_drag["dragAttr"] == "tab" and mid_drag["curPane"] == "work", mid_drag
+                assert mid_drag["ghostVisible"] and mid_drag["dropLineVisible"], mid_drag
+                assert mid_drag["selectSpaceDuringDrag"] == 0, mid_drag
+                assert _rgb_dist(_hex_to_rgb(mid_drag["ground"]), (0x1a, 0x2f, 0x22)) <= 12, (
+                    f"Previewed Work color snapped back mid-drag: {mid_drag}"
+                )
+
+                # Record every activeSpace pane transition across the drop to assert
+                # ZERO flash-back to Personal!
+                cdp.eval("""(() => {
+                  window.__dropPanes = [];
+                  window.__dropWatch = setInterval(() => {
+                    const id = document.querySelector('.space-pane.is-current')?._d?.id || '';
+                    if (id) window.__dropPanes.push(id);
+                  }, 25);
+                })()""")
+                cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": wx, "y": top_y, "button": "left", "buttons": 0, "clickCount": 1})
+
+                st_moved = wait_state(
+                    lambda s: any("/drag-me" in (t.get("url") or "") and t.get("spaceId") == "work" and not t.get("pinned") for t in s["tabs"]),
+                    "sidebar drag onto Work pane",
+                )
+                time.sleep(0.25)
+                drop_panes = cdp.eval("(() => { clearInterval(window.__dropWatch); return window.__dropPanes || []; })()")
+                assert drop_panes and all(p == "work" for p in drop_panes), f"Sidebar flashed back to source Space on drop: {drop_panes}"
+                work_blanks = [t for t in st_moved["tabs"] if t.get("spaceId") == "work" and t.get("isBlankStart")]
+                assert not work_blanks, f"Stray blank Start tab left in Work after drag: {work_blanks}"
+
+                # Edge-drag from Work -> Research (asserts edge hint + preview switch)
+                time.sleep(0.35)
+                geom2 = cdp.eval("""(() => {
+                  const row = document.querySelector('.space-pane.is-current .tab-row');
+                  const carousel = document.querySelector('.spaces-carousel');
+                  return {
+                    row: row.getBoundingClientRect().toJSON(),
+                    carousel: carousel.getBoundingClientRect().toJSON(),
+                  };
+                })()""")
+                rx0 = geom2["row"]["left"] + geom2["row"]["width"] / 2
+                ry0 = geom2["row"]["top"] + geom2["row"]["height"] / 2
+                edge_x = geom2["carousel"]["right"] - 8
+                cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": rx0, "y": ry0, "button": "left", "buttons": 1, "clickCount": 1})
+                for step in range(1, 9):
+                    cdp.send("Input.dispatchMouseEvent", {
+                        "type": "mouseMoved",
+                        "x": rx0 + (edge_x - rx0) * step / 8,
+                        "y": ry0,
+                        "button": "left", "buttons": 1,
+                    })
+                    time.sleep(0.015)
+                edge_hint = cdp.eval("Boolean(document.querySelector('.drag-edge-hint.is-right.is-visible'))")
+                assert edge_hint is True, "Missing monochrome right edge hint during edge-drag"
+                time.sleep(0.42)  # edge dwell > 320ms switches to Research (preview-only)
+                cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": edge_x, "y": ry0, "button": "left", "buttons": 0, "clickCount": 1})
+                wait_state(
+                    lambda s: any("/drag-me" in (t.get("url") or "") and t.get("spaceId") == "research" and not t.get("pinned") for t in s["tabs"]),
+                    "sidebar edge-drag Work -> Research",
+                )
+
+                # 4. Pinned tabs: minus ('-') icon unloads live tab while keeping pin intact (Sidebar + Library)
+                st_res = get_state()
+                t_pin = [t for t in st_res["tabs"] if "/drag-me" in (t.get("url") or "")][0]
+                cdp.eval(f"chrome.send('ass.chrome.setTabPinned', [{{ index: {t_pin['index']}, pinned: true }}]); true;")
+                wait_state(lambda s: any("/drag-me" in (t.get("url") or "") and t.get("pinned") and not t.get("dormant") for t in s["tabs"]), "pin active")
+                time.sleep(0.25)
+
+                pin_ui = cdp.eval("""(async () => {
+                  for (let i = 0; i < 40; i++) {
+                    const tile = document.querySelector('.space-pane.is-current .pin-tile');
+                    const btn = tile && tile.querySelector('.pin-unpin');
+                    if (btn) {
+                      const path = btn.querySelector('path');
+                      return {
+                        exists: true,
+                        hidden: btn.hidden,
+                        aria: btn.getAttribute('aria-label') || '',
+                        d: path ? path.getAttribute('d') : '',
+                      };
+                    }
+                    await new Promise(r => setTimeout(r, 80));
+                  }
+                  return {
+                    exists: false,
+                    curSpace: document.querySelector('.space-pane.is-current')?._d?.id || '',
+                    allPins: [...document.querySelectorAll('.pin-tile')].length,
+                  };
+                })()""")
+                assert pin_ui == {"exists": True, "hidden": False, "aria": "Close pinned tab", "d": "M4 8h8"}, pin_ui
+
+                # Click '-' in sidebar -> must unload (dormant=true, index=-1) and stay pinned!
+                cdp.eval("document.querySelector('.space-pane.is-current .pin-tile .pin-unpin').click(); true;")
+                wait_state(
+                    lambda s: any("/drag-me" in (t.get("url") or "") and t.get("pinned") and t.get("dormant") and t.get("index") == -1 for t in s["tabs"]),
+                    "sidebar pin '-' unloads while staying pinned",
+                )
+                time.sleep(0.2)
+                dormant_btn_hidden = cdp.eval("document.querySelector('.space-pane.is-current .pin-tile .pin-unpin').hidden")
+                assert dormant_btn_hidden is True, "Dormant pin tile must hide '-' button"
+
+                # Wake pinned tab back up, then test Library Spaces pin '-' unload-only
+                cdp.eval("document.querySelector('.space-pane.is-current .pin-tile').click(); true;")
+                wait_state(
+                    lambda s: any("/drag-me" in (t.get("url") or "") and t.get("pinned") and not t.get("dormant") and t.get("index") >= 0 for t in s["tabs"]),
+                    "wake dormant pin",
+                )
+                cdp.eval("chrome.send('ass.chrome.runCommand', [{ command: 'open_library' }]); true;")
+                lib_t = common.wait_target(port, lambda t: "chrome://ass-library" in (t.get("url") or ""), timeout=10.0)
+                lib = common.SimpleCDP(lib_t["webSocketDebuggerUrl"])
+                try:
+                    lib_pin_ui = lib.eval("""(async () => {
+                      for (let i = 0; i < 40; i++) {
+                        const btn = document.querySelector('.lib-pin-tile .lib-pin-close');
+                        if (btn) {
+                          const p = btn.querySelector('path');
+                          return { hidden: btn.hidden, d: p ? p.getAttribute('d') : '', title: btn.title };
+                        }
+                        await new Promise(r => setTimeout(r, 80));
+                      }
+                      return null;
+                    })()""")
+                    assert lib_pin_ui == {"hidden": False, "d": "M4 8h8", "title": "Close tab (keep pinned)"}, lib_pin_ui
+
+                    lib.eval("document.querySelector('.lib-pin-tile .lib-pin-close').click(); true;")
+                    wait_state(
+                        lambda s: any("/drag-me" in (t.get("url") or "") and t.get("pinned") and t.get("dormant") and t.get("index") == -1 for t in s["tabs"]),
+                        "library pin '-' unloads without deleting pin",
+                    )
+                    lib_after = lib.eval("""(async () => {
+                      for (let i = 0; i < 30; i++) {
+                        const tile = document.querySelector('.lib-pin-tile');
+                        const btn = tile && tile.querySelector('.lib-pin-close');
+                        if (tile && tile.dataset.dormant === 'true' && btn && btn.hidden) {
+                          return { exists: true, dormant: tile.dataset.dormant, btnHidden: btn.hidden };
+                        }
+                        await new Promise(r => setTimeout(r, 80));
+                      }
+                      return null;
+                    })()""")
+                    assert lib_after == {"exists": True, "dormant": "true", "btnHidden": True}, lib_after
+                finally:
+                    lib.close()
+            finally:
+                cdp.close()
+    finally:
+        srv.shutdown()
+    print("PASS [7/8] core_tab_interactions (mute + right-click menu + sidebar cross-Space drag + pinned '-' unload)")
 
 
 def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [7/7] agent_e2e (7/7)")
+    print("PASS [8/8] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -917,7 +1425,7 @@ def main() -> int:
     parser.add_argument("--app", default=None, help="Path to signed ass.app bundle")
     parser.add_argument(
         "--only",
-        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "agent_e2e"),
+        choices=("compact_blend_sync", "compact_overlay_geom", "five_baseline_fixes", "real_glass_window", "zen_parity", "session_restore", "core_tab_interactions", "agent_e2e"),
         default=None,
     )
     args = parser.parse_args()
@@ -930,6 +1438,7 @@ def main() -> int:
         "real_glass_window": lambda: run_real_glass_window(app_bin),
         "zen_parity": lambda: run_zen_parity(app_bin),
         "session_restore": lambda: run_session_restore(app_bin),
+        "core_tab_interactions": lambda: run_core_tab_interactions(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -938,7 +1447,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 7 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 8 INTERACTIVE SUITES PASSED.")
     return 0
 
 

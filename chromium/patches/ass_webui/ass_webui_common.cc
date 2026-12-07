@@ -49,6 +49,8 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -66,6 +68,7 @@
 #include "components/spellcheck/browser/pref_names.h"
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/url_constants.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "net/base/filename_util.h"
@@ -2012,6 +2015,55 @@ void NotifyMacSpacesMenuChanged() {
   if (MacSpacesMenuRefreshCallback()) {
     MacSpacesMenuRefreshCallback().Run();
   }
+}
+
+void ToggleTabAudioMuted(content::WebContents *wc) {
+  if (!wc) {
+    return;
+  }
+  const bool next_muted = !wc->IsAudioMuted();
+  if (!next_muted) {
+    // Clear any persistent site-wide ContentSettingsType::SOUND block so
+    // SoundContentSettingObserver cannot immediately re-mute this tab on
+    // navigation or across Spaces/restarts.
+    if (Profile *profile =
+            Profile::FromBrowserContext(wc->GetBrowserContext())) {
+      auto clear_for_profile = [&](Profile *target_profile) {
+        if (!target_profile) {
+          return;
+        }
+        HostContentSettingsMap *hcsm =
+            HostContentSettingsMapFactory::GetForProfile(target_profile);
+        if (!hcsm) {
+          return;
+        }
+        const GURL urls[] = {wc->GetLastCommittedURL(), wc->GetVisibleURL()};
+        for (const GURL &u : urls) {
+          if (!u.is_valid() || u.is_empty() ||
+              u.SchemeIs(content::kChromeUIScheme)) {
+            continue;
+          }
+          if (hcsm->GetContentSetting(u, u, ContentSettingsType::SOUND) ==
+              CONTENT_SETTING_BLOCK) {
+            hcsm->SetContentSettingDefaultScope(
+                u, u, ContentSettingsType::SOUND, CONTENT_SETTING_DEFAULT);
+            if (hcsm->GetContentSetting(u, u, ContentSettingsType::SOUND) ==
+                CONTENT_SETTING_BLOCK) {
+              hcsm->SetContentSettingDefaultScope(
+                  u, u, ContentSettingsType::SOUND, CONTENT_SETTING_ALLOW);
+            }
+          }
+        }
+      };
+      clear_for_profile(profile);
+      if (profile->IsOffTheRecord() && profile->GetOriginalProfile() &&
+          profile->GetOriginalProfile() != profile) {
+        clear_for_profile(profile->GetOriginalProfile());
+      }
+    }
+  }
+  SetTabAudioMuted(wc, next_muted, TabMutedReason::kAudioIndicator,
+                   std::string());
 }
 
 } // namespace ass_webui

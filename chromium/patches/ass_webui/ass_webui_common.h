@@ -212,6 +212,12 @@ SkColor ResolveActiveSpacePageBackground(Profile *profile);
 void SetMacSpacesMenuRefreshCallback(base::RepeatingClosure cb);
 void NotifyMacSpacesMenuChanged();
 
+// Toggles per-tab audio mute using TabMutedReason::kAudioIndicator (never
+// writing persistent site-wide CONTENT_SETTING_BLOCK) and clears any legacy
+// site-wide SOUND block on unmute so unmuting always sticks across navigations
+// and Spaces.
+void ToggleTabAudioMuted(content::WebContents *wc);
+
 } // namespace ass_webui
 
 #endif // CHROME_BROWSER_ASS_WEBUI_ASS_WEBUI_COMMON_H_

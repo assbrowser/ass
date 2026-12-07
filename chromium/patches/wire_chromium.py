@@ -1792,6 +1792,37 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
     )
     patch_once(
         app_controller_mm,
+        "ass_webui::ReconcileSessionOnReopen(profile, browser);",
+        """        base::BindOnce([](Profile* profile) {
+          if (!profile) {
+            return;
+          }
+          CreateBrowser(profile);
+        }),""",
+        """        base::BindOnce([](Profile* profile) {
+          if (!profile) {
+            return;
+          }
+          BrowserWindowInterface* browser = CreateBrowser(profile);
+          ass_webui::ReconcileSessionOnReopen(profile, browser);
+        }),""",
+    )
+    patch_once(
+        app_controller_mm,
+        "ass_webui::ReconcileSessionOnReopen(profile->GetOriginalProfile(),",
+        """    case IDC_NEW_WINDOW:
+      CreateBrowser(profile->GetOriginalProfile());
+      break;""",
+        """    case IDC_NEW_WINDOW: {
+      BrowserWindowInterface* browser =
+          CreateBrowser(profile->GetOriginalProfile());
+      ass_webui::ReconcileSessionOnReopen(profile->GetOriginalProfile(),
+                                          browser);
+      break;
+    }""",
+    )
+    patch_once(
+        app_controller_mm,
         "ass_webui::RefreshSpacesMenu();",
         """  _lastActiveBrowser = browser->GetWeakPtr();
   [self setLastProfile:profile];
@@ -5591,6 +5622,43 @@ NSMenu* BuildMainMenu(NSApplication* nsapp,
         '#include "chrome/browser/ass_webui/ass_spaces_store.h"',
         '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
         '#include "chrome/browser/ass_webui/ass_spaces_store.h"\n#include "chrome/browser/ass_webui/ass_webui_common.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+    )
+    patch_once(
+        browser_cmds_cc,
+        "ass_webui::ToggleTabAudioMuted(",
+        """void MuteSite(BrowserWindowInterface* browser) {
+  browser->GetTabStripModel()->ExecuteContextMenuCommand(
+      browser->GetTabStripModel()->active_index(),
+      TabStripModel::ContextMenuCommand::CommandToggleSiteMuted);
+}
+
+void MuteSiteForKeyboardFocusedTab(BrowserWindowInterface* browser) {
+  if (!HasKeyboardFocusedTab(browser)) {
+    return;
+  }
+  browser->GetTabStripModel()->ExecuteContextMenuCommand(
+      *GetKeyboardFocusedTabIndex(browser),
+      TabStripModel::ContextMenuCommand::CommandToggleSiteMuted);
+}""",
+        """void MuteSite(BrowserWindowInterface* browser) {
+  if (!browser || !browser->GetTabStripModel()) {
+    return;
+  }
+  if (content::WebContents* active =
+          browser->GetTabStripModel()->GetActiveWebContents()) {
+    ass_webui::ToggleTabAudioMuted(active);
+  }
+}
+
+void MuteSiteForKeyboardFocusedTab(BrowserWindowInterface* browser) {
+  if (!HasKeyboardFocusedTab(browser) || !browser->GetTabStripModel()) {
+    return;
+  }
+  if (content::WebContents* wc = browser->GetTabStripModel()->GetWebContentsAt(
+          *GetKeyboardFocusedTabIndex(browser))) {
+    ass_webui::ToggleTabAudioMuted(wc);
+  }
+}""",
     )
     patch_once(
         browser_cmds_cc,
