@@ -258,6 +258,7 @@ const EMPTY_STATE = {
   tabs: [],
   pendingApproval: null,
   activeAgentTab: null,
+  restorePrompt: null,
   sidebarSide: 'left',
   swipeSensitivity: 0.72,
   pinnedExtensions: [],
@@ -300,6 +301,10 @@ function normalize(raw) {
   s.totalRamMb = Number.isFinite(s.totalRamMb) && s.totalRamMb > 0 ? Math.round(s.totalRamMb) : 0;
   const dl = s.recentDownload;
   s.recentDownload = dl && typeof dl === 'object' && Number.isInteger(dl.id) && dl.id >= 0 ? dl : null;
+  const rp = s.restorePrompt;
+  s.restorePrompt = rp && typeof rp === 'object' && Number.isInteger(rp.tabCount) && rp.tabCount > 0
+    ? { tabCount: rp.tabCount, spaceCount: Number.isInteger(rp.spaceCount) ? Math.max(1, rp.spaceCount) : 1 }
+    : null;
   s.sidebarSide = s.sidebarSide === 'right' ? 'right' : 'left';
   s.swipeSensitivity = typeof s.swipeSensitivity === 'number' && Number.isFinite(s.swipeSensitivity)
     ? Math.max(0.45, Math.min(1.5, s.swipeSensitivity))
@@ -381,6 +386,10 @@ const whisperBar = $('.whisper-bar');
 const approvalCard = $('.approval-card');
 const downloadChip = $('.download-chip');
 const ramPill = $('[data-ram-pill]');
+const restoreToastEl = $('.chrome-restore-toast');
+const restoreMsgEl = $('[data-restore-msg]');
+const restoreBtnEl = $('[data-restore-previous]');
+const restoreDismissEl = $('[data-restore-dismiss]');
 const toastEl = $('.chrome-toast');
 
 // The compact sidebar's floating hover card loads this page with ?overlay=1.
@@ -427,6 +436,7 @@ function render(next) {
   renderApproval();
   renderDownload();
   renderRam();
+  renderRestorePrompt();
   guardApprovalPosition();
 
   const spaceLimitReached = state.spaces.length >= MAX_SPACES;
@@ -4526,6 +4536,26 @@ function toast(text) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), TOAST_MS);
 }
 
+function renderRestorePrompt() {
+  if (!restoreToastEl) return;
+  const rp = !state.isPrivate ? state.restorePrompt : null;
+  const show = Boolean(rp && rp.tabCount > 0);
+  if (show && restoreMsgEl) {
+    const noun = rp.tabCount === 1 ? 'tab' : 'tabs';
+    restoreMsgEl.textContent = `Session paused · ${rp.tabCount} ${noun}`;
+  }
+  restoreToastEl.inert = !show;
+  restoreToastEl.setAttribute('aria-hidden', String(!show));
+  restoreToastEl.classList.toggle('show', show);
+}
+
+restoreBtnEl?.addEventListener('click', () => {
+  send('ass.chrome.restorePreviousSession');
+});
+restoreDismissEl?.addEventListener('click', () => {
+  send('ass.chrome.dismissRestorePrompt');
+});
+
 // --------------------------------------------------------------------------
 // Static controls
 // --------------------------------------------------------------------------
@@ -4654,6 +4684,10 @@ const preview = {
         activate(s.tabs.length - 1);
         break;
       case 'ass.chrome.selectSpace': s.activeSpaceId = p.id; break;
+      case 'ass.chrome.restorePreviousSession':
+      case 'ass.chrome.dismissRestorePrompt':
+        s.restorePrompt = null;
+        break;
       case 'ass.chrome.beginDraftSpace': break;
       case 'ass.chrome.reorderSpaces': {
         if (Array.isArray(p.ids)) {
@@ -4824,6 +4858,9 @@ const preview = {
           }
         : q.get('approval') === '1'
         ? { kind: 'connection', agentId: '42', clientName: 'Agent CLI', peerSummary: 'agent-cli · PID 4242' }
+        : null,
+      restorePrompt: q.get('restore') === '1'
+        ? { tabCount: 3, spaceCount: 2 }
         : null,
       sidebarSide: q.get('side') === 'right' ? 'right' : 'left',
       pinnedExtensions: q.get('ext') === '1'

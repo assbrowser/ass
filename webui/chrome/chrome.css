@@ -2356,6 +2356,97 @@ body[data-mode="top"] .chrome-toast.show {
   transform: translateX(-50%) translateY(0) scale(1);
 }
 
+.chrome-restore-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 52px;
+  z-index: 89;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 7px 9px 7px 11px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--ground);
+  box-shadow: var(--pop);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+  opacity: 0;
+  transform: translateX(-50%) translateY(8px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity var(--dur-exit) var(--ease-out),
+    transform var(--dur-exit) var(--ease-out);
+}
+.chrome-restore-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+  pointer-events: auto;
+  transition:
+    opacity var(--dur-med) var(--ease-out),
+    transform var(--dur-med) var(--ease-out);
+}
+.restore-toast-msg {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--ground) 84%, transparent);
+  white-space: nowrap;
+}
+.restore-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.restore-toast-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.restore-toast-btn:hover { opacity: 0.9; }
+.restore-toast-btn:active { transform: scale(0.97); }
+.restore-toast-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--ground) 72%, transparent);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.restore-toast-dismiss:hover {
+  background: color-mix(in srgb, var(--ground) 14%, transparent);
+  color: var(--ground);
+}
+.restore-toast-dismiss:active { transform: scale(0.94); }
+.restore-toast-dismiss svg { width: 12px; height: 12px; stroke-width: 1.75; }
+body[data-mode="collapsed"] .chrome-restore-toast,
+body[data-mode="top"] .chrome-restore-toast {
+  bottom: auto;
+  top: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  flex-wrap: nowrap;
+  transform: translateX(-50%) translateY(-6px) scale(0.98);
+}
+body[data-mode="top"] .chrome-restore-toast { top: 42px; }
+body[data-mode="collapsed"] .chrome-restore-toast.show,
+body[data-mode="top"] .chrome-restore-toast.show {
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
 /* Top strip: two neighbours of one split read as one joined pill. */
 .top-tab.split-l,
 .top-tab.split-r { box-shadow: inset 0 0 0 1px var(--line); }
@@ -2483,9 +2574,19 @@ body[data-mode="top"] .top-chrome {
   body[data-mode="collapsed"] .chrome-toast,
   body[data-mode="top"] .chrome-toast,
   body[data-mode="collapsed"] .chrome-toast.show,
-  body[data-mode="top"] .chrome-toast.show {
+  body[data-mode="top"] .chrome-toast.show,
+  .chrome-restore-toast,
+  .chrome-restore-toast.show,
+  body[data-mode="collapsed"] .chrome-restore-toast,
+  body[data-mode="top"] .chrome-restore-toast,
+  body[data-mode="collapsed"] .chrome-restore-toast.show,
+  body[data-mode="top"] .chrome-restore-toast.show {
     transform: translateX(-50%);
     transition: opacity 140ms ease-out;
+  }
+  .restore-toast-btn:active,
+  .restore-toast-dismiss:active {
+    transform: none;
   }
   .addr-actions .icon-btn > svg,
   .tab-audio svg {

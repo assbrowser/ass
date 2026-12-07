@@ -287,6 +287,16 @@
   <!-- Tab context menu (sidebar mode), filled on open -->
   <div class="tab-menu" role="menu" aria-label="Tab" tabindex="-1" hidden></div>
 
+  <div class="chrome-restore-toast" role="status" aria-live="polite" aria-hidden="true" inert>
+    <span class="restore-toast-msg" data-restore-msg></span>
+    <span class="restore-toast-actions">
+      <button type="button" class="restore-toast-btn" data-restore-previous>Restore Previous Tabs</button>
+      <button type="button" class="restore-toast-dismiss" data-restore-dismiss aria-label="Dismiss" title="Dismiss">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>
+      </button>
+    </span>
+  </div>
+
   <div class="chrome-toast" role="status" aria-live="polite"></div>
 </body>
 </html>
