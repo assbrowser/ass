@@ -484,3 +484,20 @@ html[data-glass="1"] .row-kbd {
   background: var(--glass-control);
   box-shadow: var(--glass-shadow);
 }
+
+/* Ctrl+Tab Visual MRU Switcher refinements */
+html[data-mru="1"] .field {
+  height: 44px;
+  cursor: default;
+}
+html[data-mru="1"] .field-input {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  caret-color: transparent;
+  cursor: default;
+  user-select: none;
+}
+html[data-mru="1"] .field-ico {
+  opacity: 0.72;
+}

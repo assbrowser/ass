@@ -473,13 +473,14 @@
                   <output class="range-out num" for="swipe-sensitivity" data-out="swipe_sensitivity">72%</output>
                 </div>
               </div>
-              <div class="sh-row" data-search="archive tabs auto 12h 24h never">
+              <div class="sh-row" data-search="archive tabs auto 12h 24h 7d off">
                 <span class="sh-lab" id="lab-archive">Archive tabs after</span>
                 <div class="sh-ctl">
                   <div class="sh-seg" role="group" aria-labelledby="lab-archive" data-key="auto_archive">
                     <button type="button" data-value="12h" aria-pressed="false">12 hours</button>
                     <button type="button" data-value="24h" aria-pressed="false">24 hours</button>
-                    <button type="button" data-value="never" aria-pressed="false">Never</button>
+                    <button type="button" data-value="7d" aria-pressed="false">7 days</button>
+                    <button type="button" data-value="off" aria-pressed="false">Off</button>
                   </div>
                 </div>
               </div>
@@ -537,6 +538,35 @@
                   <span></span>
                   <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-smooth"
                     data-key="smooth_scroll"><span class="switch-thumb"></span></button>
+                </div>
+              </div>
+              <div class="sh-row top" data-search="air traffic control domain route space link rule">
+                <div class="sh-lab-col">
+                  <span class="sh-lab" id="lab-atc">Air Traffic Control</span>
+                  <span class="sh-dim">Automatically route matching domains or paths into a chosen Space.</span>
+                </div>
+                <div class="stack full-w">
+                  <div class="engine-list" id="atc-rules-list" role="list"></div>
+                  <div class="sh-card full-w" id="atc-editor" hidden>
+                    <div class="engine-form-grid">
+                      <input class="sh-input" id="atc-pattern" type="text" maxlength="160"
+                        placeholder="Pattern (e.g. *.github.com or docs.example/eng)" aria-label="URL or domain pattern">
+                      <select class="sh-select" id="atc-space" aria-label="Target Space"></select>
+                    </div>
+                    <div class="clear-actions">
+                      <button class="sh-btn solid" id="atc-save-btn" type="button">Save rule</button>
+                      <button class="sh-btn" id="atc-cancel-btn" type="button">Cancel</button>
+                      <span class="sh-dim" id="atc-err" role="status" aria-live="polite"></span>
+                    </div>
+                  </div>
+                  <div class="engine-form-grid">
+                    <button class="sh-btn" id="atc-add-btn" type="button">+ Add routing rule</button>
+                    <div class="sh-ctl">
+                      <input class="sh-input" id="atc-test-url" type="text" spellcheck="false" autocomplete="off"
+                        placeholder="Test URL…" aria-label="Test routing URL">
+                      <span class="sh-dim" id="atc-test-out">No match</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -865,6 +895,17 @@
                   <span></span>
                   <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-ech"
                     data-key="ech_enabled"><span class="switch-thumb"></span></button>
+                </div>
+              </div>
+              <div class="sh-row" data-search="manifest v2 mv2 legacy extensions addons">
+                <div class="sh-lab-col">
+                  <span class="sh-lab" id="lab-mv2">Allow legacy Manifest V2 extensions</span>
+                  <span class="sh-dim">Opt in to keep deprecated Manifest V2 extensions installed and active locally.</span>
+                </div>
+                <div class="sh-ctl">
+                  <span></span>
+                  <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-mv2"
+                    data-key="allow_mv2_extensions"><span class="switch-thumb"></span></button>
                 </div>
               </div>
             </div>

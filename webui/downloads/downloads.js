@@ -266,7 +266,33 @@
     remove.addEventListener('click', () => onRemove(key));
     actions.append(remove);
 
-    name.addEventListener('click', () => act(key, 'open'));
+    let dlDrag = null;
+    let dlDraggedUntil = 0;
+    const armDrag = (elDrag) => {
+      elDrag.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !live) return;
+        const d = items.find((x) => keyOf(x) === key);
+        if (!d || d.state !== 'complete' || d.fileExternallyRemoved || d.isDangerous) return;
+        dlDrag = { id: d.id, x: e.clientX, y: e.clientY, sent: false };
+      });
+      elDrag.addEventListener('pointermove', (e) => {
+        if (!dlDrag || dlDrag.sent) return;
+        if (Math.hypot(e.clientX - dlDrag.x, e.clientY - dlDrag.y) > 6) {
+          dlDrag.sent = true;
+          dlDraggedUntil = performance.now() + 450;
+          send('ass.downloads.startDrag', { id: dlDrag.id }).catch(() => {});
+          dlDrag = null;
+        }
+      });
+      elDrag.addEventListener('pointerup', () => { dlDrag = null; });
+      elDrag.addEventListener('pointercancel', () => { dlDrag = null; });
+    };
+    armDrag(badge);
+    armDrag(name);
+    name.addEventListener('click', () => {
+      if (performance.now() < dlDraggedUntil) return;
+      act(key, 'open');
+    });
 
     root.append(badge, body, actions);
     const card = { root, badge, name, nameStart, nameEnd, metaIco, metaText, track, fill, buttons, remove, sig: '' };

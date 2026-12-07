@@ -21,8 +21,11 @@
   const hasBridge = typeof chrome !== 'undefined' && typeof chrome.send === 'function';
 
   const params = new URLSearchParams(location.search);
-  const mode = params.get('mode') === 'new_tab' ? 'new_tab' : 'navigate';
-  const wantPrefill = params.get('prefill') === '1';
+  const rawMode = params.get('mode');
+  const isMruMode = rawMode === 'mru';
+  const mruDir = params.get('dir') === 'prev' ? -1 : 1;
+  const mode = rawMode === 'new_tab' ? 'new_tab' : isMruMode ? 'mru' : 'navigate';
+  const wantPrefill = !isMruMode && params.get('prefill') === '1';
 
   // ------------------------------------------------------------------ icons
   // Same 16-unit path data as webui/chrome/chrome.js (this host serves only
@@ -111,6 +114,7 @@
 
   const COMMANDS = [
     { action: 'new_start', title: 'Open Start Page', icon: 'home', words: 'new tab home' },
+    { action: 'little_window', title: 'Open Little Window', icon: 'top', keys: ['⌘', '⌥', 'N'], words: 'mini floating little ass peek' },
     { action: 'theme', title: 'Customize Theme & Art', icon: 'palette', words: 'colors dots appearance ass://theme' },
     { action: 'settings', title: 'Open Settings', icon: 'gear', keys: ['⌘', ','], words: 'preferences options' },
     { action: 'agents', title: 'AI Agents & MCP', icon: 'agent', words: 'mcp agent automation ass://agents' },
@@ -129,9 +133,10 @@
 
   // ----------------------------------------------------------------- state
 
-  let state = { tabs: [], spaces: [], activeSpaceId: '', addressEdit: '', chromeMode: 'sidebar' };
+  let state = { tabs: [], mruTabs: [], spaces: [], activeSpaceId: '', addressEdit: '', chromeMode: 'sidebar' };
   let items = [];
   let selected = 0;
+  let mruInitialized = false;
   let typed = false;
   let prefilled = false;
   let done = false;
@@ -154,8 +159,38 @@
   for (const kind of ['search', 'url', 'file', 'command']) {
     fieldIco.append(svg(ICON[kind], 'ico-' + kind));
   }
-  badge.textContent = mode === 'new_tab' ? 'New Tab' : 'Go to';
+  badge.textContent = isMruMode ? 'Recent Tabs' : mode === 'new_tab' ? 'New Tab' : 'Go to';
   badge.hidden = false;
+  if (isMruMode) {
+    document.documentElement.dataset.mru = '1';
+    const palette = document.querySelector('.palette');
+    if (palette) palette.setAttribute('aria-label', 'Recent Tabs Switcher');
+    input.readOnly = true;
+    input.value = 'Recent Tabs';
+    input.setAttribute('aria-label', 'Recent Tabs Switcher');
+    const escKey = document.querySelector('.key-esc');
+    if (escKey) escKey.textContent = '⌃tab';
+    const foot = document.querySelector('.foot');
+    if (foot) {
+      foot.replaceChildren(
+        (() => {
+          const h = el('span', 'hint');
+          h.append(el('kbd', 'key', '⌃Tab'), document.createTextNode('Cycle'));
+          return h;
+        })(),
+        (() => {
+          const h = el('span', 'hint');
+          h.append(el('kbd', 'key', '↵'), document.createTextNode('Switch'));
+          return h;
+        })(),
+        (() => {
+          const h = el('span', 'hint');
+          h.append(el('kbd', 'key', 'esc'), document.createTextNode('Cancel'));
+          return h;
+        })(),
+      );
+    }
+  }
 
   function send(method, payload) {
     if (hasBridge) chrome.send(method, payload === undefined ? [] : [payload]);
@@ -503,31 +538,74 @@
     return row;
   }
 
+  function buildMruItems() {
+    const source = Array.isArray(state.mruTabs) && state.mruTabs.length
+      ? state.mruTabs
+      : state.tabs.filter((t) => t && !t.dormant && t.index >= 0);
+    return source.map((t, idx) => ({
+      key: `mru:${t.index}:${idx}`,
+      kind: 'mru',
+      tab: t,
+      group: 'Recent Tabs',
+      title: t.title || cleanHost(t) || 'New Tab',
+      sub: cleanHost(t),
+      hint: t.active ? 'Current' : '',
+      space: spaceById(t.spaceId),
+      hits: [],
+      icon: () => favicon(t),
+      run: () => {
+        done = true;
+        send('ass.chrome.cmdkCommitMru', { index: t.index });
+      },
+    }));
+  }
+
+  function stepMru(delta) {
+    if (!isMruMode || !items.length || done) return;
+    kbNav = true;
+    const next = (selected + delta + items.length) % items.length;
+    select(next, true);
+  }
+
+  function commitMruSelection() {
+    if (!isMruMode || done) return;
+    const target = items[selected] || items[0];
+    if (target) {
+      execute(target, false);
+    } else {
+      close();
+    }
+  }
+
   function render() {
     const raw = input.value;
     const q = raw.trim().toLowerCase();
     const prevKey = items[selected] && items[selected].key;
 
-    const primary = primaryItem(raw);
-    const tabs = tabItems(q);
-    const seen = new Set(tabs.map((it) => urlKey(it.tab.url || '')));
-    const pages = [
-      ...remoteItems(q, remote.bookmarks, 'bookmark', 'Bookmarks', seen),
-      ...remoteItems(q, remote.history, 'history', 'History', seen),
-    ];
-    const commands = commandItems(q);
-    // Three or more letters matching a command title at a word start put
-    // Quick Actions above bookmarks and history.
-    const commandFirst = q.length >= 3 && commands.length > 0 && commands[0].strong;
-    items = [
-      ...(primary ? [primary] : []),
-      ...tabs,
-      ...spaceItems(q),
-      ...(commandFirst ? [...commands, ...pages] : [...pages, ...commands]),
-    ];
+    if (isMruMode) {
+      items = buildMruItems();
+    } else {
+      const primary = primaryItem(raw);
+      const tabs = tabItems(q);
+      const seen = new Set(tabs.map((it) => urlKey(it.tab.url || '')));
+      const pages = [
+        ...remoteItems(q, remote.bookmarks, 'bookmark', 'Bookmarks', seen),
+        ...remoteItems(q, remote.history, 'history', 'History', seen),
+      ];
+      const commands = commandItems(q);
+      // Three or more letters matching a command title at a word start put
+      // Quick Actions above bookmarks and history.
+      const commandFirst = q.length >= 3 && commands.length > 0 && commands[0].strong;
+      items = [
+        ...(primary ? [primary] : []),
+        ...tabs,
+        ...spaceItems(q),
+        ...(commandFirst ? [...commands, ...pages] : [...pages, ...commands]),
+      ];
+    }
 
     if (!items.length) {
-      const empty = el('div', 'list-empty', 'Type to search, enter a URL, or run a command');
+      const empty = el('div', 'list-empty', isMruMode ? 'No open tabs to switch between' : 'Type to search, enter a URL, or run a command');
       empty.setAttribute('role', 'status');
       list.replaceChildren(empty);
     } else {
@@ -548,6 +626,19 @@
         current.node.append(rowFor(item, i));
       });
       list.replaceChildren(...groups.map((g) => g.node));
+    }
+
+    if (isMruMode) {
+      let idx = 0;
+      if (!mruInitialized && items.length > 0) {
+        mruInitialized = true;
+        idx = items.length > 1 ? (mruDir < 0 ? items.length - 1 : 1) : 0;
+      } else {
+        const keep = prevKey ? items.findIndex((it) => it.key === prevKey) : -1;
+        idx = keep >= 0 ? keep : 0;
+      }
+      select(idx, true);
+      return;
     }
 
     const keep = prevKey ? items.findIndex((it) => it.key === prevKey) : -1;
@@ -624,7 +715,8 @@
       e.preventDefault();
       kbNav = true;
       fieldIco.dataset.nav = 'true';
-      select(selected + (e.shiftKey ? -1 : 1), true);
+      if (isMruMode) stepMru(e.shiftKey ? -1 : 1);
+      else select(selected + (e.shiftKey ? -1 : 1), true);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       execute(items[selected], e.metaKey || e.altKey);
@@ -641,7 +733,16 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       close();
-    } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+    } else if (isMruMode && e.key === 'Tab') {
+      e.preventDefault();
+      stepMru(e.shiftKey ? -1 : 1);
+    } else if (isMruMode && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      stepMru(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (isMruMode && e.key === 'Enter') {
+      e.preventDefault();
+      commitMruSelection();
+    } else if (!isMruMode && !e.metaKey && !e.ctrlKey && !e.altKey) {
       input.focus();
     }
   });
@@ -687,6 +788,7 @@
     if (!s || typeof s !== 'object') return;
     state = {
       tabs: Array.isArray(s.tabs) ? s.tabs.filter((t) => t && Number.isInteger(t.index)) : [],
+      mruTabs: Array.isArray(s.mruTabs) ? s.mruTabs.filter((t) => t && Number.isInteger(t.index)) : [],
       spaces: Array.isArray(s.spaces) ? s.spaces.filter((sp) => sp && typeof sp.id === 'string') : [],
       activeSpaceId: typeof s.activeSpaceId === 'string' ? s.activeSpaceId : '',
       addressEdit: typeof s.addressEdit === 'string' ? s.addressEdit : '',
@@ -712,9 +814,11 @@
     if (!api) throw new Error('ass-cmdk: apply.js bridge missing');
     api.addWebUIListener('ass-theme-changed', (theme) => api.apply(theme));
     api.addWebUIListener('ass-chrome-state', receive);
+    api.addWebUIListener('ass-mru-step', (dir) => stepMru(dir === 'prev' ? -1 : 1));
+    api.addWebUIListener('ass-mru-commit', () => commitMruSelection());
     api.sendWithPromise('ass.getTheme').then((theme) => api.apply(theme)).catch(() => {});
     api.sendWithPromise('ass.chrome.getState').then(receive).catch(() => {});
-    query(true);
+    if (!isMruMode) query(true);
   } else {
     // ------------------------------------------------------------- preview
     const tone = params.get('tone');

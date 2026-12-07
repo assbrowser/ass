@@ -2692,3 +2692,214 @@ body[data-mode="top"] .top-chrome {
     transition-duration: 0ms;
   }
 }
+
+/* Hierarchical Pinned Folders & Archived Today Disclosure */
+.pin-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 4px;
+  flex: none;
+}
+.pin-folder {
+  border-radius: max(calc(var(--radius) - 2px), 6px);
+  transition: background-color var(--dur-fast) ease-out, box-shadow var(--dur-fast) ease-out;
+}
+.pin-folder.is-drop-target {
+  background: color-mix(in srgb, var(--ink) 8%, var(--hover));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 40%, transparent);
+}
+.pin-folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: max(calc(var(--radius) - 2px), 6px);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out;
+}
+.pin-folder-head:hover,
+.pin-folder-head:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pin-folder-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.pin-folder-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.pin-folder-title {
+  font-size: 12.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pin-folder-rename {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+.pin-folder-count {
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.78;
+}
+.pin-folder-more {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out;
+}
+.pin-folder-head:hover .pin-folder-more,
+.pin-folder-head:focus-within .pin-folder-more {
+  opacity: 1;
+}
+.pin-folder-more:hover {
+  background: var(--active);
+  color: var(--ink);
+}
+.pin-folder-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 160ms ease-out;
+}
+.pin-folder.is-open > .pin-folder-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.pin-folder-inner {
+  overflow: hidden;
+  padding-left: 10px;
+}
+.pin-folder-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 3px;
+}
+.pin-folder-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  width: 100%;
+  padding: 0 8px;
+  border-radius: max(calc(var(--radius) - 2px), 6px);
+  color: var(--muted);
+  text-align: left;
+  transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out;
+}
+.pin-folder-tab:hover { background: var(--hover); color: var(--ink); }
+.pin-folder-tab.active { background: var(--raised); color: var(--ink); box-shadow: var(--elev); }
+.pin-folder-tab.is-dormant { opacity: 0.72; }
+.pin-folder-tab .tab-close { opacity: 0; }
+.pin-folder-tab:hover .tab-close,
+.pin-folder-tab:focus-within .tab-close { opacity: 1; }
+
+.archived-box {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.archived-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 2px;
+}
+.archived-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  flex: 1;
+  transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out;
+}
+.archived-toggle:hover { background: var(--hover); color: var(--ink); }
+.archived-ico { width: 14px; height: 14px; }
+.archived-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 10.5px;
+}
+.archived-clear {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+.archived-clear:hover { background: var(--hover); color: var(--ink); }
+.archived-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 160ms ease-out;
+}
+.archived-box.is-open .archived-body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.archived-inner { overflow: hidden; }
+.archived-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 0 2px;
+}
+.archived-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  width: 100%;
+  padding: 0 8px;
+  border-radius: max(calc(var(--radius) - 2px), 6px);
+  color: var(--muted);
+  text-align: left;
+  transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out;
+}
+.archived-row:hover { background: var(--hover); color: var(--ink); }
+.archived-age { font-size: 11px; opacity: 0.72; }
+.archived-row .tab-close { opacity: 0; }
+.archived-row:hover .tab-close,
+.archived-row:focus-within .tab-close { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-folder-body,
+  .archived-body { transition-duration: 0ms; }
+}

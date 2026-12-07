@@ -78,6 +78,7 @@
 
   // ---- State -----------------------------------------------------------------
   let list = [];
+  let allowMv2 = false;
   let view = 'all';
   let loaded = false;
   let seq = 0;
@@ -292,6 +293,8 @@
 
   function render() {
     if (!loaded) return;
+    const mv2Toggle = $('mv2-toggle');
+    if (mv2Toggle) mv2Toggle.setAttribute('aria-checked', String(allowMv2));
     const total = list.length;
     const pinned = list.filter((e) => e.pinned).length;
 
@@ -362,10 +365,36 @@
     if (!next) return false;
     if (at < applied) return true;
     applied = at;
+    if (snapshot && typeof snapshot.allowMv2 === 'boolean') allowMv2 = snapshot.allowMv2;
     list = next;
     loaded = true;
     render();
     return true;
+  }
+
+  const mv2Btn = $('mv2-toggle');
+  if (mv2Btn) {
+    mv2Btn.addEventListener('click', () => {
+      const nextVal = !allowMv2;
+      allowMv2 = nextVal;
+      render();
+      if (!live) {
+        setStatus('preview', 'Preview only · Manifest V2 ' + (nextVal ? 'enabled' : 'disabled'));
+        return;
+      }
+      const at = ++seq;
+      send('ass.extensions.setAllowMv2', { allowMv2: nextVal }).then(
+        (snapshot) => {
+          if (!adopt(snapshot, at)) failed('Could not update MV2 setting', 'no answer');
+          else setStatus('saved', nextVal ? 'Legacy MV2 extensions enabled' : 'Legacy MV2 extensions disabled');
+        },
+        (reason) => {
+          allowMv2 = !nextVal;
+          render();
+          failed('Could not update MV2 setting', reason);
+        },
+      );
+    });
   }
 
   // Optimistic change: draw `patch` at once, then take the browser's snapshot.
@@ -500,6 +529,7 @@
   }
 
   assTheme.addWebUIListener('ass-theme-changed', (t) => assTheme.apply(t));
+  assTheme.addWebUIListener('ass-extensions-changed', (snap) => adopt(snap, ++seq));
 
   if (live) {
     send('ass.getTheme').then((t) => assTheme.apply(t), () => {});

@@ -334,7 +334,8 @@ function clearScopedTheme(node) {
     const c = el('span', 'lib-chip' + (size ? ' ' + size : ''));
     c.setAttribute('aria-hidden', 'true');
     c.append(document.createTextNode(letter));
-    const list = sources.filter((s) => s.startsWith('data:image/') || s.startsWith('chrome://favicon2/'));
+    const list = (Array.isArray(sources) ? sources : [])
+      .filter((s) => typeof s === 'string' && (s.startsWith('data:image/') || s.startsWith('chrome://favicon2/')));
     const next = () => {
       const src = list.shift();
       if (!src) {
@@ -873,6 +874,8 @@ function clearScopedTheme(node) {
       return {
         isPrivate: res.isPrivate === true,
         activeSpaceId: str(res.activeSpaceId),
+        pinTree: Array.isArray(res.pinTree) ? res.pinTree : [],
+        archivedTabs: Array.isArray(res.archivedTabs) ? res.archivedTabs : [],
         profiles: Array.isArray(res.profiles) ? res.profiles.filter((p) => typeof p === 'string' && p) : [],
         spaces: res.spaces
           .filter((s) => s && typeof s.id === 'string' && s.id)
@@ -1255,10 +1258,31 @@ function clearScopedTheme(node) {
 
       const pinSection = el('div', 'lib-pin-section');
       const pinHead = el('div', 'lib-pin-head');
-      pinHead.append(svg(ICON.pin), el('span', '', 'Pinned'));
+      const pinLabel = el('span', 'lib-pin-label');
+      pinLabel.append(svg(ICON.pin), el('span', '', 'Pinned'));
+      const addFolderBtn = button('icon-btn lib-folder-add');
+      addFolderBtn.setAttribute('aria-label', 'New pinned folder');
+      addFolderBtn.title = 'New folder';
+      addFolderBtn.append(window.assIcons.create('plus', { trigger: 'parent' }));
+      addFolderBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const at = ++seq;
+        if (!live) {
+          previewSnap.pinTree = previewSnap.pinTree || [];
+          previewSnap.pinTree.push({ id: 'fld_' + Date.now(), kind: 'folder', title: 'New Folder', spaceId, expanded: true, children: [] });
+          adopt(previewSnap, at);
+          return;
+        }
+        send('ass.library.createPinFolder', { title: 'New Folder', spaceId }).then(
+          (res) => adopt(res, at),
+          (reason) => failed('Folder not created', reason),
+        );
+      });
+      pinHead.append(pinLabel, addFolderBtn);
+      const pinFolders = el('div', 'lib-pin-folders');
       const pinGrid = el('div', 'lib-pin-grid');
       pinGrid.setAttribute('role', 'list');
-      pinSection.append(pinHead, pinGrid);
+      pinSection.append(pinHead, pinFolders, pinGrid);
 
       const ruleEl = el('div', 'lib-rule');
       ruleEl.setAttribute('role', 'separator');
@@ -1268,6 +1292,40 @@ function clearScopedTheme(node) {
       emptyArt.setAttribute('aria-hidden', 'true');
       const emptyLabel = el('span', 'lib-col-empty-label');
       emptyBox.append(emptyArt, emptyLabel);
+
+      const archivedSection = el('div', 'lib-archived-section');
+      const archivedHead = el('div', 'lib-pin-head');
+      const archivedLabel = el('span', 'lib-pin-label');
+      archivedLabel.append(window.assIcons.create('history', { trigger: 'parent' }), el('span', '', 'Archived'));
+      const archivedActs = el('div', 'lib-archived-acts');
+      const restoreAllBtn = el('button', 'sh-btn lib-arc-btn', 'Restore All');
+      restoreAllBtn.type = 'button';
+      restoreAllBtn.addEventListener('click', () => {
+        const at = ++seq;
+        if (!live) return;
+        send('ass.library.restoreAllArchivedTabs', { spaceId }).then(
+          (res) => adopt(res, at),
+          (reason) => failed('Restore failed', reason),
+        );
+      });
+      const clearArcBtn = el('button', 'sh-btn lib-arc-btn', 'Clear');
+      clearArcBtn.type = 'button';
+      clearArcBtn.addEventListener('click', () => {
+        const at = ++seq;
+        if (!live) {
+          previewSnap.archivedTabs = (previewSnap.archivedTabs || []).filter((a) => (a.spaceId || 'personal') !== spaceId);
+          adopt(previewSnap, at);
+          return;
+        }
+        send('ass.library.clearArchivedTabs', { spaceId }).then(
+          (res) => adopt(res, at),
+          (reason) => failed('Clear failed', reason),
+        );
+      });
+      archivedActs.append(restoreAllBtn, clearArcBtn);
+      archivedHead.append(archivedLabel, archivedActs);
+      const archivedList = el('div', 'lib-archived-list');
+      archivedSection.append(archivedHead, archivedList);
 
       col.append(head, body);
       return {
@@ -1284,7 +1342,10 @@ function clearScopedTheme(node) {
         switchBtn,
         body,
         pinSection,
+        pinFolders,
         pinGrid,
+        archivedSection,
+        archivedList,
         ruleEl,
         emptyBox,
         emptyArt,
@@ -1308,7 +1369,8 @@ function clearScopedTheme(node) {
       }
       const {
         col, head, iconBox, nameEl, meta, countEl,
-        dotEl, switchBtn, body, pinSection, pinGrid, ruleEl, emptyBox, emptyLabel,
+        dotEl, switchBtn, body, pinSection, pinFolders, pinGrid,
+        archivedSection, archivedList, ruleEl, emptyBox, emptyLabel,
         pinTileMap, rowMap,
       } = rec;
 
@@ -1352,14 +1414,134 @@ function clearScopedTheme(node) {
       body.setAttribute('aria-label', 'Tabs in ' + space.name);
       const pinned = space.tabs.filter((t) => t.pinned);
       const rest = space.tabs.filter((t) => !t.pinned);
+      const byPinId = new Map();
+      for (const pt of pinned) {
+        if (pt.pinId) byPinId.set(pt.pinId, pt);
+      }
+      const tree = snap.isPrivate ? [] : (snap.pinTree || []);
+      const spaceFolders = [];
+      const rootPins = [];
+      const consumedPins = new Set();
+      const markSeenPins = (node) => {
+        if (!node || typeof node !== 'object') return;
+        const nk = node.kind || node.type;
+        if (nk === 'folder' && Array.isArray(node.children)) {
+          for (const ch of node.children) markSeenPins(ch);
+        } else if (nk === 'tab' && node.id) {
+          consumedPins.add(node.id);
+        }
+      };
+      for (const node of tree) {
+        if (!node || typeof node !== 'object' || (node.spaceId || 'personal') !== space.id) continue;
+        const nk = node.kind || node.type;
+        if (nk === 'folder') {
+          spaceFolders.push(node);
+          markSeenPins(node);
+        } else if (nk === 'tab' && node.id) {
+          consumedPins.add(node.id);
+          if (byPinId.has(node.id)) rootPins.push(byPinId.get(node.id));
+        }
+      }
+      for (const pt of pinned) {
+        if (!pt.pinId || !consumedPins.has(pt.pinId)) rootPins.push(pt);
+      }
+
+      const buildLibFolderNode = (folder, depth = 0) => {
+        const open = folder.expanded !== false;
+        const wrap = el('div', 'lib-pin-folder' + (open ? ' is-open' : ''));
+        const fHead = el('div', 'lib-pin-folder-head');
+        const fBtn = button('lib-pin-folder-toggle');
+        fBtn.append(
+          window.assIcons.create(open ? 'folder-open' : 'folder', { trigger: 'parent' }),
+          el('span', 'lib-pin-folder-title', folder.title || 'Folder'),
+        );
+        fBtn.addEventListener('click', () => {
+          const at = ++seq;
+          if (!live) {
+            folder.expanded = !open;
+            adopt(previewSnap, at);
+            return;
+          }
+          send('ass.library.togglePinFolder', { id: folder.id, expanded: !open }).then(
+            (res) => adopt(res, at),
+            (reason) => failed('Toggle folder failed', reason),
+          );
+        });
+        const delF = button('icon-btn');
+        delF.setAttribute('aria-label', 'Delete folder');
+        delF.title = 'Delete folder (keep pinned tabs)';
+        delF.append(window.assIcons.create('x', { stroke: 2, trigger: 'parent' }));
+        delF.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const at = ++seq;
+          if (!live) return;
+          send('ass.library.deletePinFolder', { id: folder.id, unpinChildren: false }).then(
+            (res) => adopt(res, at),
+            (reason) => failed('Delete failed', reason),
+          );
+        });
+        fHead.append(fBtn, delF);
+        wrap.append(fHead);
+
+        if (open) {
+          const childrenBox = el('div', 'lib-pin-folder-body');
+          for (const ch of (Array.isArray(folder.children) ? folder.children : [])) {
+            if (!ch) continue;
+            const chKind = ch.kind || ch.type;
+            if (chKind === 'folder' && depth < 3) {
+              childrenBox.append(buildLibFolderNode(ch, depth + 1));
+            } else if (chKind === 'tab') {
+              const t = (ch.id && byPinId.get(ch.id)) || {
+                index: -1,
+                pinId: ch.id || '',
+                dormant: true,
+                pinned: true,
+                title: ch.title || 'Pinned tab',
+                url: ch.url || '',
+                host: '',
+                favicon: ch.favicon || '',
+              };
+              const cRow = el('div', 'lib-pin-folder-row');
+              const act = button('lib-pin-folder-item');
+              act.setAttribute('aria-label', t.title || 'Pinned tab');
+              act.title = t.title || '';
+              act.append(
+                chip([t.favicon, t.favicon2Url], letterOf(t.host || t.title), 'small'),
+                el('span', 'lib-tab-title', t.title || 'Pinned tab'),
+              );
+              act.addEventListener('click', () => activateTab(t));
+              const outBtn = button('icon-btn');
+              outBtn.setAttribute('aria-label', 'Move out of folder');
+              outBtn.title = 'Move to top level';
+              outBtn.append(window.assIcons.create('arrow-up-right', { trigger: 'parent' }));
+              outBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (!t.pinId || !live) return;
+                const at = ++seq;
+                send('ass.library.movePinNode', { id: t.pinId, parentId: '', toIndex: -1 }).then(
+                  (res) => adopt(res, at),
+                  (reason) => failed('Move failed', reason),
+                );
+              });
+              cRow.append(act, outBtn);
+              childrenBox.append(cRow);
+            }
+          }
+          wrap.append(childrenBox);
+        }
+        return wrap;
+      };
+
       const seenPinKeys = new Set();
       const seenKeys = new Set();
       const desired = [];
 
-      if (pinned.length) {
+      if (pinned.length || spaceFolders.length) {
+        pinFolders.replaceChildren(...spaceFolders.map((f) => buildLibFolderNode(f, 0)));
+        pinFolders.hidden = spaceFolders.length === 0;
         pinGrid.setAttribute('aria-label', 'Pinned tabs in ' + space.name);
         const pinNodes = [];
-        for (const t of pinned) {
+        for (const t of rootPins) {
           const k = t.pinId ? 'pin:' + t.pinId : 'idx:' + t.index;
           seenPinKeys.add(k);
           let tile = pinTileMap.get(k);
@@ -1371,6 +1553,7 @@ function clearScopedTheme(node) {
           pinNodes.push(tile);
         }
         reconcileNodes(pinGrid, pinNodes);
+        pinGrid.hidden = pinNodes.length === 0;
         desired.push(pinSection);
       }
       for (const oldPinKey of [...pinTileMap.keys()]) {
@@ -1389,9 +1572,45 @@ function clearScopedTheme(node) {
         return row;
       };
 
-      if (pinned.length && rest.length) desired.push(ruleEl);
+      if ((pinned.length || spaceFolders.length) && rest.length) desired.push(ruleEl);
       for (const t of rest) desired.push(rowForTab(t));
-      if (!n) {
+      const spaceArchived = snap.isPrivate ? [] : (snap.archivedTabs || []).filter((a) => (a.spaceId || 'personal') === space.id);
+      if (spaceArchived.length) {
+        archivedList.replaceChildren(...spaceArchived.map((a) => {
+          const row = el('div', 'lib-archived-row');
+          const rBtn = button('lib-archived-open');
+          rBtn.setAttribute('aria-label', 'Restore ' + (a.title || a.host || 'tab'));
+          rBtn.title = 'Restore ' + (a.title || a.host || 'tab');
+          rBtn.append(
+            chip([a.favicon, ''], letterOf(a.host || a.title), 'small'),
+            el('span', 'lib-tab-title', a.title || a.host || 'Archived tab'),
+          );
+          rBtn.addEventListener('click', () => {
+            const at = ++seq;
+            if (!live) return;
+            send('ass.library.restoreArchivedTab', { id: a.id }).then(
+              (res) => adopt(res, at),
+              (reason) => failed('Restore failed', reason),
+            );
+          });
+          const dBtn = button('icon-btn');
+          dBtn.setAttribute('aria-label', 'Dismiss archived tab');
+          dBtn.title = 'Dismiss archived tab';
+          dBtn.append(window.assIcons.create('x', { stroke: 2, trigger: 'parent' }));
+          dBtn.addEventListener('click', () => {
+            const at = ++seq;
+            if (!live) return;
+            send('ass.library.dismissArchivedTab', { id: a.id }).then(
+              (res) => adopt(res, at),
+              (reason) => failed('Dismiss failed', reason),
+            );
+          });
+          row.append(rBtn, dBtn);
+          return row;
+        }));
+        desired.push(archivedSection);
+      }
+      if (!n && !spaceArchived.length) {
         emptyBox.hidden = false;
         emptyLabel.textContent = space.isDraft ? 'Live preview' : (snap.isPrivate ? 'No tabs' : 'Drop a tab here');
         desired.push(emptyBox);
@@ -3848,6 +4067,26 @@ function clearScopedTheme(node) {
       r.copy = actionButton('Copy link', ICON.copy, () => copyUrl(r.d.url));
       r.remove = actionButton('Remove from list', ICON.trash, () => act(id, 'remove'));
       acts.append(r.peek, r.copy, r.remove);
+      let libDlDrag = null;
+      const armLibDrag = (elDrag) => {
+        if (!elDrag) return;
+        elDrag.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || !live || !r.d || r.d.state !== 'complete' || r.d.fileExternallyRemoved || r.d.isDangerous) return;
+          libDlDrag = { id: r.d.id, x: e.clientX, y: e.clientY, sent: false };
+        });
+        elDrag.addEventListener('pointermove', (e) => {
+          if (!libDlDrag || libDlDrag.sent) return;
+          if (Math.hypot(e.clientX - libDlDrag.x, e.clientY - libDlDrag.y) > 6) {
+            libDlDrag.sent = true;
+            send('ass.downloads.startDrag', { id: libDlDrag.id }).catch(() => {});
+            libDlDrag = null;
+          }
+        });
+        elDrag.addEventListener('pointerup', () => { libDlDrag = null; });
+        elDrag.addEventListener('pointercancel', () => { libDlDrag = null; });
+      };
+      armLibDrag(chipSlot);
+      armLibDrag(c.title);
       r.space = spaceRow(() => (r.d ? r.d.url : ''));
       c.root.append(banner, meter, url, f.dl, acts, r.space);
       return r;

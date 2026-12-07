@@ -56,6 +56,13 @@ const PREVIEW = {
   pinned_reset_on_close: false,
   pip_auto: true,
   smooth_scroll: true,
+  air_traffic_rules: [],
+  spaces: [
+    { id: 'personal', name: 'Personal' },
+    { id: 'work', name: 'Work' },
+    { id: 'research', name: 'Research' },
+  ],
+  allow_mv2_extensions: false,
   search_engine: 'google',
   custom_search_engines: [
     { name: 'GitHub', keyword: '@gh', url: 'https://github.com/search?q=%s', enabled: true },
@@ -1077,9 +1084,11 @@ function render() {
   for (const sw of $$('.switch[data-key]')) {
     sw.setAttribute('aria-checked', String(snap[sw.dataset.key] === true));
   }
+  const normalizedArchive = snap.auto_archive === 'never' ? 'off' : snap.auto_archive;
   for (const seg of $$('.sh-seg[data-key]')) {
+    const val = seg.dataset.key === 'auto_archive' ? normalizedArchive : snap[seg.dataset.key];
     for (const b of seg.querySelectorAll('button')) {
-      b.setAttribute('aria-pressed', String(b.dataset.value === snap[seg.dataset.key]));
+      b.setAttribute('aria-pressed', String(b.dataset.value === val));
     }
   }
   for (const range of $$('input[type="range"][data-key]')) {
@@ -1105,6 +1114,7 @@ function render() {
 
   renderDefaultBrowser();
   renderLayoutCards();
+  renderAirTrafficRules();
   renderCustomEngines();
   renderPermissions();
   renderSpecimen();
@@ -1345,6 +1355,196 @@ $('eng-save-btn').addEventListener('click', () => {
   engEditor.hidden = true;
   save('custom_search_engines', list);
 });
+
+// ---- Tabs: Air Traffic Control Routing -------------------------------------
+let editingAtcIndex = -1;
+const atcEditor = $('atc-editor');
+const atcSpaceSel = $('atc-space');
+const atcTestInput = $('atc-test-url');
+const atcTestOut = $('atc-test-out');
+
+function availableSpacesList() {
+  const sp = Array.isArray(snap && snap.spaces) && snap.spaces.length
+    ? snap.spaces
+    : DEFAULTS.spaces;
+  return sp.filter((x) => x && typeof x.id === 'string' && x.id);
+}
+
+function spaceNameForId(id) {
+  const found = availableSpacesList().find((x) => x.id === id);
+  return found ? (found.name || found.id) : id;
+}
+
+function matchAtcGlob(patternRaw, urlRaw) {
+  let pat = String(patternRaw || '').trim().toLowerCase();
+  if (!pat) return false;
+  pat = pat.replace(/^https?:\/\//, '');
+  let parsed;
+  try {
+    const candidate = /^https?:\/\//i.test(urlRaw) ? urlRaw : ('https://' + String(urlRaw || '').trim());
+    parsed = new URL(candidate);
+  } catch {
+    return false;
+  }
+  const host = (parsed.hostname || '').toLowerCase();
+  const hostPort = (parsed.host || host).toLowerCase();
+  const target = host + (parsed.pathname || '/');
+  const slash = pat.indexOf('/');
+  const hasPath = slash >= 0;
+  const hostPat = hasPath ? pat.slice(0, slash) : pat;
+  const globMatch = (pattern, text) => {
+    const esc = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp('^' + esc + '$', 'i').test(text);
+  };
+  if (hasPath) {
+    return globMatch(pat, target) || globMatch(pat, hostPort + (parsed.pathname || '/'));
+  }
+  if (hostPat.startsWith('*.')) {
+    const bare = hostPat.slice(2);
+    return host === bare || host.endsWith('.' + bare);
+  }
+  if (hostPat.includes('*')) {
+    return globMatch(hostPat, host) || globMatch(hostPat, hostPort);
+  }
+  return host === hostPat || hostPort === hostPat || host.endsWith('.' + hostPat);
+}
+
+function updateAtcTestResult() {
+  if (!atcTestInput || !atcTestOut) return;
+  const raw = atcTestInput.value.trim();
+  if (!raw) {
+    atcTestOut.textContent = 'Type a URL to test';
+    return;
+  }
+  const rules = Array.isArray(snap && snap.air_traffic_rules) ? snap.air_traffic_rules : [];
+  const hit = rules.find((r) => r && r.enabled !== false && matchAtcGlob(r.pattern, raw));
+  atcTestOut.textContent = hit ? ('→ ' + spaceNameForId(hit.spaceId)) : 'No match (stays active Space)';
+}
+
+function renderAirTrafficRules() {
+  const list = $('atc-rules-list');
+  if (!list) return;
+  if (atcSpaceSel) {
+    const spaces = availableSpacesList();
+    const curVal = atcSpaceSel.value;
+    atcSpaceSel.replaceChildren(...spaces.map((sp) => new Option(sp.name || sp.id, sp.id)));
+    if (curVal && spaces.some((sp) => sp.id === curVal)) atcSpaceSel.value = curVal;
+  }
+  const rules = Array.isArray(snap && snap.air_traffic_rules) ? snap.air_traffic_rules : [];
+  if (!rules.length) {
+    const empty = document.createElement('span');
+    empty.className = 'sh-dim';
+    empty.textContent = 'No Air Traffic rules yet. Matching links route into their assigned Space.';
+    list.replaceChildren(empty);
+    updateAtcTestResult();
+    return;
+  }
+  list.replaceChildren(...rules.map((rule, idx) => {
+    const row = document.createElement('div');
+    row.className = 'engine-row';
+    row.setAttribute('role', 'listitem');
+
+    const lead = document.createElement('div');
+    lead.className = 'engine-lead';
+    const meta = document.createElement('div');
+    meta.className = 'engine-meta';
+    const titleLine = document.createElement('div');
+    titleLine.className = 'engine-title-line';
+    const pat = document.createElement('kbd');
+    pat.className = 'key';
+    pat.textContent = rule.pattern;
+    const arrow = document.createElement('span');
+    arrow.className = 'sh-dim';
+    arrow.textContent = '→ ' + spaceNameForId(rule.spaceId);
+    titleLine.append(pat, arrow);
+    meta.append(titleLine);
+    lead.append(meta);
+
+    const acts = document.createElement('div');
+    acts.className = 'engine-acts';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'sh-btn pq-clear-btn';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => openAtcEditor(idx));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'sh-btn pq-clear-btn';
+    delBtn.textContent = 'Remove';
+    delBtn.addEventListener('click', () => {
+      save('air_traffic_rules', rules.filter((_, i) => i !== idx));
+    });
+
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'switch';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', String(rule.enabled !== false));
+    sw.setAttribute('aria-label', 'Enable routing rule ' + rule.pattern);
+    const thumb = document.createElement('span');
+    thumb.className = 'switch-thumb';
+    sw.appendChild(thumb);
+    sw.addEventListener('click', () => {
+      const next = rules.map((r, i) => (i === idx ? { ...r, enabled: r.enabled === false } : r));
+      save('air_traffic_rules', next);
+    });
+    acts.append(editBtn, delBtn, sw);
+    row.append(lead, acts);
+    return row;
+  }));
+  updateAtcTestResult();
+}
+
+function openAtcEditor(index = -1) {
+  editingAtcIndex = index;
+  $('atc-err').textContent = '';
+  const spaces = availableSpacesList();
+  if (atcSpaceSel) {
+    atcSpaceSel.replaceChildren(...spaces.map((sp) => new Option(sp.name || sp.id, sp.id)));
+  }
+  const rules = Array.isArray(snap && snap.air_traffic_rules) ? snap.air_traffic_rules : [];
+  if (index >= 0 && rules[index]) {
+    $('atc-pattern').value = rules[index].pattern || '';
+    if (atcSpaceSel && rules[index].spaceId) atcSpaceSel.value = rules[index].spaceId;
+  } else {
+    $('atc-pattern').value = '';
+  }
+  atcEditor.hidden = false;
+  $('atc-pattern').focus();
+}
+
+if ($('atc-add-btn')) $('atc-add-btn').addEventListener('click', () => openAtcEditor(-1));
+if ($('atc-cancel-btn')) $('atc-cancel-btn').addEventListener('click', () => { atcEditor.hidden = true; });
+if (atcTestInput) atcTestInput.addEventListener('input', updateAtcTestResult);
+if ($('atc-save-btn')) {
+  $('atc-save-btn').addEventListener('click', () => {
+    const pattern = $('atc-pattern').value.trim();
+    const spaceId = atcSpaceSel ? atcSpaceSel.value : 'personal';
+    const err = $('atc-err');
+    if (!pattern || pattern.length > 160) {
+      err.textContent = 'Enter a domain or path pattern (e.g. *.github.com).';
+      return;
+    }
+    const rules = Array.isArray(snap && snap.air_traffic_rules) ? [...snap.air_traffic_rules] : [];
+    const entry = {
+      id: (editingAtcIndex >= 0 && rules[editingAtcIndex] && rules[editingAtcIndex].id)
+        ? rules[editingAtcIndex].id
+        : ('atc_' + Date.now()),
+      pattern,
+      spaceId,
+      enabled: true,
+    };
+    if (editingAtcIndex >= 0 && editingAtcIndex < rules.length) {
+      entry.enabled = rules[editingAtcIndex].enabled !== false;
+      rules[editingAtcIndex] = entry;
+    } else {
+      rules.push(entry);
+    }
+    atcEditor.hidden = true;
+    save('air_traffic_rules', rules);
+  });
+}
 
 // ---- Downloads --------------------------------------------------------------
 $('choose-download-dir').addEventListener('click', () => {

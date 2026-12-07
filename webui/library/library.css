@@ -2236,3 +2236,99 @@ html[data-modal="1"] .sh-surface { border-radius: 0; box-shadow: none; }
     align-items: stretch;
   }
 }
+
+.lib-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lib-pin-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lib-pin-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.lib-pin-folder {
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.lib-pin-folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+.lib-pin-folder-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+  text-align: left;
+}
+.lib-pin-folder-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-pin-folder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px 4px 12px;
+}
+.lib-pin-folder-row,
+.lib-archived-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lib-pin-folder-item,
+.lib-archived-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--muted);
+  text-align: left;
+}
+.lib-pin-folder-item:hover,
+.lib-archived-open:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.lib-archived-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.lib-archived-acts {
+  display: inline-flex;
+  gap: 4px;
+}
+.lib-arc-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.lib-archived-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}

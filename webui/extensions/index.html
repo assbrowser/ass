@@ -51,6 +51,15 @@
         </div>
 
         <main class="ext-scroll" id="scroll">
+          <div class="ext-mv2-bar" id="mv2-bar">
+            <div class="ext-mv2-meta">
+              <span class="ext-mv2-title" id="mv2-label">Allow legacy Manifest V2 extensions</span>
+              <span class="sh-dim ext-mv2-sub">Opt in to keep deprecated Manifest V2 extensions enabled locally.</span>
+            </div>
+            <button class="switch" id="mv2-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="mv2-label">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
           <div class="ext-grid" id="grid" aria-label="Installed extensions" role="list"></div>
           <p class="sh-dim ext-none" id="none" hidden></p>
 

@@ -222,6 +222,9 @@ function normalize(raw) {
     if (!s.spaces.some((x) => x.id === s.activeSpaceId)) s.activeSpaceId = s.spaces[0].id;
   }
   s.tabs = Array.isArray(s.tabs) ? s.tabs.filter((t) => t && Number.isInteger(t.index)) : [];
+  s.pinTree = Array.isArray(s.pinTree) ? s.pinTree : [];
+  s.archivedTabs = Array.isArray(s.archivedTabs) ? s.archivedTabs : [];
+  s.mruTabs = Array.isArray(s.mruTabs) ? s.mruTabs : [];
   if (!['standard', 'strict', 'off'].includes(s.shieldLevel)) s.shieldLevel = 'standard';
   s.ramInspector = s.ramInspector !== false;
   s.totalRamMb = Number.isFinite(s.totalRamMb) && s.totalRamMb > 0 ? Math.round(s.totalRamMb) : 0;
@@ -968,6 +971,414 @@ function renderPinned() {
   syncList(topPinned, pins, createTopPin, updateTopPin);
 }
 
+function splitPinnedTreeForSpace(s, spaceId) {
+  const flatPins = pinnedTabsOfSpace(s, spaceId);
+  const byPinId = new Map();
+  for (const t of flatPins) {
+    if (t.pinId) byPinId.set(t.pinId, t);
+  }
+  const tree = s.isPrivate ? [] : (Array.isArray(s.pinTree) ? s.pinTree : []);
+  const folders = [];
+  const rootPins = [];
+  const consumedIds = new Set();
+
+  const nodeKind = (n) => (n && (n.kind || n.type)) || '';
+  const markConsumed = (node) => {
+    if (!node || typeof node !== 'object') return;
+    const nk = nodeKind(node);
+    if (nk === 'folder' && Array.isArray(node.children)) {
+      for (const c of node.children) markConsumed(c);
+    } else if (nk === 'tab' && node.id) {
+      consumedIds.add(node.id);
+    }
+  };
+
+  for (const node of tree) {
+    if (!node || typeof node !== 'object') continue;
+    const sp = node.spaceId || 'personal';
+    if (sp !== spaceId) continue;
+    const nk = nodeKind(node);
+    if (nk === 'folder') {
+      folders.push(node);
+      markConsumed(node);
+    } else if (nk === 'tab' && node.id) {
+      consumedIds.add(node.id);
+      if (byPinId.has(node.id)) {
+        rootPins.push(byPinId.get(node.id));
+      } else {
+        let host = '';
+        try {
+          host = new URL(node.url || '').hostname || '';
+        } catch {}
+        rootPins.push({
+          index: -1,
+          pinId: node.id,
+          pinned: true,
+          dormant: true,
+          active: false,
+          spaceId,
+          url: node.url || '',
+          host,
+          title: node.title || host || 'Pinned tab',
+          favicon: node.favicon || '',
+        });
+      }
+    }
+  }
+  for (const t of flatPins) {
+    if (!t.pinId || !consumedIds.has(t.pinId)) {
+      rootPins.push(t);
+    }
+  }
+  return { folders, rootPins, byPinId };
+}
+
+function collectFoldersInSpace(nodes, spaceId, out = []) {
+  for (const node of (Array.isArray(nodes) ? nodes : [])) {
+    if (!node || (node.kind || node.type) !== 'folder') continue;
+    if ((node.spaceId || 'personal') === spaceId) {
+      out.push(node);
+    }
+    if (Array.isArray(node.children)) {
+      collectFoldersInSpace(node.children, spaceId, out);
+    }
+  }
+  return out;
+}
+
+function resolveFolderChildTab(node, byPinId, spaceId) {
+  if (node.id && byPinId.has(node.id)) return byPinId.get(node.id);
+  let host = '';
+  try {
+    host = new URL(node.url || '').hostname || '';
+  } catch {}
+  return {
+    index: -1,
+    pinId: node.id || '',
+    pinned: true,
+    dormant: true,
+    active: false,
+    spaceId,
+    url: node.url || '',
+    host,
+    title: node.title || host || 'Pinned tab',
+    favicon: node.favicon || '',
+  };
+}
+
+function countFolderTabs(node) {
+  if (!node || (node.kind || node.type) !== 'folder' || !Array.isArray(node.children)) return 0;
+  let total = 0;
+  for (const ch of node.children) {
+    if (!ch) continue;
+    const k = ch.kind || ch.type;
+    if (k === 'folder') total += countFolderTabs(ch);
+    else if (k === 'tab') total += 1;
+  }
+  return total;
+}
+
+function startInlineFolderRename(folderRow, folder) {
+  if (!folderRow || !folder) return;
+  const titleSpan = $('.pin-folder-title', folderRow);
+  if (!titleSpan) return;
+  const existing = $('.pin-folder-rename', folderRow);
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  const input = el('input', 'pin-folder-rename');
+  input.type = 'text';
+  input.maxLength = 40;
+  input.value = folder.title || 'Folder';
+  input.setAttribute('aria-label', 'Rename folder');
+  titleSpan.hidden = true;
+  titleSpan.after(input);
+  let finished = false;
+  const done = (save) => {
+    if (finished) return;
+    finished = true;
+    const nextTitle = input.value.trim();
+    input.remove();
+    titleSpan.hidden = false;
+    if (save && nextTitle && nextTitle !== folder.title) {
+      send('ass.chrome.renamePinFolder', { id: folder.id, title: nextTitle });
+    }
+  };
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('pointerdown', (e) => e.stopPropagation());
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      done(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      done(false);
+    }
+  });
+  input.addEventListener('blur', () => done(true), { once: true });
+  input.focus();
+  input.select();
+}
+
+function reconcileDirectChildren(container, desired) {
+  let cursor = container.firstElementChild;
+  for (const elNode of desired) {
+    if (cursor === elNode) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    container.insertBefore(elNode, cursor);
+  }
+  while (cursor) {
+    const nxt = cursor.nextElementSibling;
+    if (!desired.includes(cursor)) cursor.remove();
+    cursor = nxt;
+  }
+}
+
+function createPinFolderTabRow(t, folderId, childList) {
+  const row = button(`pin-folder-tab${t.active ? ' active' : ''}${t.dormant ? ' is-dormant' : ''}`, t.title || 'Pinned tab', t.title || '');
+  row._d = t;
+  row.dataset.parentId = folderId;
+  const ico = el('span', 'tab-ico');
+  syncPinIcon(ico, t);
+  const title = el('span', 'tab-title', t.title || t.host || 'Pinned tab');
+  const unpin = el('span', 'tab-close');
+  unpin.setAttribute('role', 'button');
+  unpin.setAttribute('aria-label', 'Unpin tab');
+  unpin.title = 'Unpin tab';
+  unpin.append(svg(ICON.minus, null, { stroke: 2, trigger: 'parent' }));
+  unpin.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    unpinPinOrTab(row._d);
+  });
+  row.append(ico, title, unpin);
+  row.addEventListener('click', () => {
+    if (performance.now() < suppressTabClickUntil) return;
+    activatePinOrTab(row._d);
+  });
+  row.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || dragCandidate || isSpaceReordering() || nativeSwipe.active) return;
+    if (ev.target.closest && ev.target.closest('.tab-close')) return;
+    if (drag && drag.settling && typeof drag.completeSettle === 'function') drag.completeSettle();
+    if (drag) return;
+    dragCandidate = {
+      kind: 'pinned',
+      axis: 'xy',
+      reorder: false,
+      fromFolderId: row.dataset.parentId || folderId,
+      item: row,
+      list: childList,
+      scrollEl: null,
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      lastClientX: ev.clientX,
+      lastClientY: ev.clientY,
+      shiftKey: ev.shiftKey,
+    };
+  });
+  return row;
+}
+
+function syncPinFolderElement(wrap, folder, byPinId, spaceId, depth = 0) {
+  const open = folder.expanded !== false;
+  wrap.classList.toggle('is-open', open);
+  wrap.dataset.folderId = folder.id;
+  wrap._folder = folder;
+  wrap._spaceId = spaceId;
+
+  const head = wrap._head;
+  head.dataset.folderId = folder.id;
+  head.setAttribute('aria-expanded', String(open));
+  head.setAttribute('aria-label', `${folder.title || 'Folder'} folder`);
+  const nextIconName = open ? 'folder-open' : 'folder';
+  if (wrap._ico && wrap._ico.getAttribute('name') !== nextIconName) {
+    wrap._ico.setAttribute('name', nextIconName);
+  }
+  if (wrap._title) wrap._title.textContent = folder.title || 'Folder';
+  if (wrap._count) wrap._count.textContent = String(countFolderTabs(folder));
+
+  const bodyWrap = wrap._bodyWrap;
+  const inner = wrap._inner;
+  const childList = wrap._childList;
+  bodyWrap.setAttribute('aria-hidden', String(!open));
+  childList.dataset.folderId = folder.id;
+
+  const existingFolders = new Map();
+  for (const elChild of [...inner.children]) {
+    if (elChild.classList.contains('pin-folder') && elChild.dataset.folderId) {
+      existingFolders.set(elChild.dataset.folderId, elChild);
+    }
+  }
+  const existingTabs = new Map();
+  for (const elTab of [...childList.children]) {
+    const tid = elTab._d && elTab._d.pinId;
+    if (tid) existingTabs.set(tid, elTab);
+  }
+
+  const desiredInner = [];
+  const desiredTabs = [];
+  for (const ch of (Array.isArray(folder.children) ? folder.children : [])) {
+    if (!ch) continue;
+    const chKind = ch.kind || ch.type;
+    if (chKind === 'folder' && depth < 3) {
+      const subWrap = existingFolders.get(ch.id) || createPinFolderElement();
+      syncPinFolderElement(subWrap, ch, byPinId, spaceId, depth + 1);
+      desiredInner.push(subWrap);
+    } else if (chKind === 'tab') {
+      const t = resolveFolderChildTab(ch, byPinId, spaceId);
+      let row = t.pinId ? existingTabs.get(t.pinId) : null;
+      if (!row) {
+        row = createPinFolderTabRow(t, folder.id, childList);
+      } else {
+        row._d = t;
+        row.dataset.parentId = folder.id;
+        row.className = `pin-folder-tab${t.active ? ' active' : ''}${t.dormant ? ' is-dormant' : ''}`;
+        row.setAttribute('aria-label', t.title || 'Pinned tab');
+        row.title = t.title || '';
+        const ico = $('.tab-ico', row);
+        if (ico) syncPinIcon(ico, t);
+        const titleEl = $('.tab-title', row);
+        if (titleEl) titleEl.textContent = t.title || t.host || 'Pinned tab';
+      }
+      desiredTabs.push(row);
+    }
+  }
+  reconcileDirectChildren(childList, desiredTabs);
+  desiredInner.push(childList);
+  reconcileDirectChildren(inner, desiredInner);
+  return wrap;
+}
+
+function createPinFolderElement() {
+  const wrap = el('div', 'pin-folder');
+
+  const head = el('div', 'pin-folder-head');
+  head.setAttribute('role', 'button');
+  head.setAttribute('tabindex', '0');
+  const toggleBtn = el('span', 'pin-folder-left');
+  const icoEl = svg('folder', 'pin-folder-ico', { trigger: 'parent' });
+  const titleEl = el('span', 'pin-folder-title', 'Folder');
+  toggleBtn.append(icoEl, titleEl);
+  const countEl = el('span', 'pin-folder-count num', '0');
+  const moreBtn = button('pin-folder-more', 'Folder options', 'Folder options');
+  moreBtn.append(svg(ICON.more, null, { trigger: 'parent' }));
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const r = moreBtn.getBoundingClientRect();
+    openMenu(pinFolderMenuSpec(wrap._folder, wrap._spaceId, wrap), moreBtn, r.right, r.bottom + 2, false);
+  });
+  head.append(toggleBtn, countEl, moreBtn);
+
+  const toggle = () => {
+    if (!wrap._folder) return;
+    const nextOpen = !wrap.classList.contains('is-open');
+    wrap.classList.toggle('is-open', nextOpen);
+    head.setAttribute('aria-expanded', String(nextOpen));
+    wrap._bodyWrap.setAttribute('aria-hidden', String(!nextOpen));
+    const nextIcon = nextOpen ? 'folder-open' : 'folder';
+    if (icoEl.getAttribute('name') !== nextIcon) icoEl.setAttribute('name', nextIcon);
+    send('ass.chrome.togglePinFolder', { id: wrap._folder.id, expanded: nextOpen });
+  };
+  head.addEventListener('click', (e) => {
+    if (e.target.closest('.pin-folder-rename, .pin-folder-more')) return;
+    toggle();
+  });
+  head.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.target.closest('.pin-folder-rename')) return;
+      e.preventDefault();
+      toggle();
+    }
+  });
+  head.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenu(pinFolderMenuSpec(wrap._folder, wrap._spaceId, wrap), head, e.clientX, e.clientY, false);
+  });
+
+  const bodyWrap = el('div', 'pin-folder-body');
+  const inner = el('div', 'pin-folder-inner');
+  const childList = el('div', 'pin-folder-tabs');
+  inner.append(childList);
+  bodyWrap.append(inner);
+  wrap.append(head, bodyWrap);
+
+  wrap._head = head;
+  wrap._ico = icoEl;
+  wrap._title = titleEl;
+  wrap._count = countEl;
+  wrap._bodyWrap = bodyWrap;
+  wrap._inner = inner;
+  wrap._childList = childList;
+  return wrap;
+}
+
+function renderPinFolders(container, folders, byPinId, spaceId) {
+  if (!container) return;
+  const list = state.isPrivate ? [] : folders;
+  container.hidden = list.length === 0;
+  if (!list.length) {
+    if (container.childElementCount) container.replaceChildren();
+    return;
+  }
+  const existing = new Map();
+  for (const child of [...container.children]) {
+    if (child.dataset && child.dataset.folderId) existing.set(child.dataset.folderId, child);
+  }
+  const desired = list.map((f) => {
+    const wrap = existing.get(f.id) || createPinFolderElement();
+    return syncPinFolderElement(wrap, f, byPinId, spaceId, 0);
+  });
+  reconcileDirectChildren(container, desired);
+}
+
+function formatArchiveAge(tsMs) {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return '';
+  const diffMin = Math.max(1, Math.round((Date.now() - tsMs) / 60000));
+  if (diffMin < 60) return `${diffMin}m`;
+  const hrs = Math.round(diffMin / 60);
+  if (hrs < 48) return `${hrs}h`;
+  return `${Math.round(hrs / 24)}d`;
+}
+
+function renderArchivedBox(box, items, spaceId) {
+  if (!box) return;
+  const list = state.isPrivate ? [] : items;
+  box.hidden = list.length === 0;
+  if (!list.length) return;
+  const countEl = $('.archived-count', box);
+  if (countEl) countEl.textContent = String(list.length);
+  const listEl = $('.archived-list', box);
+  if (!listEl) return;
+  const rows = list.map((a) => {
+    const row = button('archived-row', `Restore ${a.title || a.host || 'tab'}`, a.url || a.title || '');
+    row._a = a;
+    const ico = el('span', 'tab-ico');
+    syncIcon(ico, { favicon: a.favicon, url: a.url, host: a.host, title: a.title });
+    const title = el('span', 'tab-title', a.title || a.host || 'Archived tab');
+    const age = el('span', 'archived-age num', formatArchiveAge(a.archivedAtMs));
+    const dismiss = el('span', 'tab-close');
+    dismiss.setAttribute('role', 'button');
+    dismiss.setAttribute('aria-label', 'Remove from archive');
+    dismiss.title = 'Remove';
+    dismiss.append(svg(ICON.close, null, { stroke: 2, trigger: 'parent' }));
+    dismiss.addEventListener('click', (e) => {
+      e.stopPropagation();
+      send('ass.chrome.dismissArchivedTab', { id: a.id });
+    });
+    row.append(ico, title, age, dismiss);
+    row.addEventListener('click', () => {
+      send('ass.chrome.restoreArchivedTab', { id: a.id });
+    });
+    return row;
+  });
+  listEl.replaceChildren(...rows);
+  box.dataset.spaceId = spaceId;
+}
+
 function activatePinOrTab(tab) {
   if (!tab) return;
   if (tab.pinId && (tab.dormant || tab.index < 0)) {
@@ -1108,6 +1519,37 @@ function createPane() {
   const scroll = el('div', 'tabs-scroll');
   const list = el('div', 'tab-list');
   list.setAttribute('role', 'tablist');
+  const archiveBox = el('section', 'archived-box');
+  archiveBox.hidden = true;
+  const archiveHead = el('div', 'archived-head');
+  const archiveToggle = button('archived-toggle', 'Toggle archived tabs');
+  archiveToggle.setAttribute('aria-expanded', 'false');
+  archiveToggle.append(
+    svg('history', 'archived-ico', { trigger: 'parent' }),
+    el('span', 'archived-label', 'Archived'),
+    el('span', 'archived-count num', '0'),
+  );
+  const archiveClear = button('archived-clear', 'Clear archived tabs', 'Clear all archived tabs');
+  archiveClear.textContent = 'Clear';
+  archiveHead.append(archiveToggle, archiveClear);
+  const archiveBody = el('div', 'archived-body');
+  archiveBody.setAttribute('aria-hidden', 'true');
+  const archiveInner = el('div', 'archived-inner');
+  const archiveList = el('div', 'archived-list');
+  archiveInner.append(archiveList);
+  archiveBody.append(archiveInner);
+  archiveToggle.addEventListener('click', () => {
+    const next = !archiveBox.classList.contains('is-open');
+    archiveBox.classList.toggle('is-open', next);
+    archiveToggle.setAttribute('aria-expanded', String(next));
+    archiveBody.setAttribute('aria-hidden', String(!next));
+  });
+  archiveClear.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (pane._d) send('ass.chrome.clearArchivedTabs', { spaceId: pane._d.id });
+  });
+  archiveBox.append(archiveHead, archiveBody);
+
   const newRow = button('new-tab-row');
   newRow.append(svg(ICON.plus, null, { trigger: 'parent' }), el('span', '', 'New tab'), el('kbd', '', '⌘T'));
   newRow.addEventListener('click', () => {
@@ -1120,7 +1562,7 @@ function createPane() {
     }
     openNewTabBar();
   });
-  scroll.append(list);
+  scroll.append(list, archiveBox);
   scroll.addEventListener('scroll', () => updateTabsScrollOverflow(scroll), { passive: true });
   new ResizeObserver(() => updateTabsScrollOverflow(scroll)).observe(scroll);
   wireTabDrag(list, 'y');
@@ -1143,6 +1585,9 @@ function createPane() {
   const pinDropSub = el('span', 'pin-drop-sub', 'Keep your favorite tabs a click away');
   panePinDrop.append(svg(ICON.pin), pinDropTitle, pinDropSub);
 
+  const paneFolders = el('div', 'pin-folders');
+  paneFolders.hidden = true;
+
   const panePins = el('div', 'pinned-grid');
   panePins.setAttribute('role', 'tablist');
   panePins.setAttribute('aria-label', 'Pinned tabs');
@@ -1160,7 +1605,7 @@ function createPane() {
     lastPinCols = nextCols;
   }).observe(panePins);
 
-  pane.append(paneExtBar, head, panePinDrop, panePins, rule, newRow, scroll);
+  pane.append(paneExtBar, head, panePinDrop, paneFolders, panePins, rule, newRow, scroll);
   return pane;
 }
 
@@ -1191,9 +1636,14 @@ function updatePane(pane, space) {
   $('.space-head-name', pane).textContent = space.name;
   const edit = $('.space-edit-btn', pane);
   edit.setAttribute('aria-label', `Edit ${space.name} Space`);
-  const pins = pinnedTabsOfSpace(state, space.id);
-  pane.dataset.hasPins = String(pins.length > 0);
-  renderPinnedGrid($('.pinned-grid', pane), pins);
+  const { folders, rootPins, byPinId } = splitPinnedTreeForSpace(state, space.id);
+  pane.dataset.hasPins = String(folders.length > 0 || rootPins.length > 0);
+  renderPinFolders($('.pin-folders', pane), folders, byPinId, space.id);
+  renderPinnedGrid($('.pinned-grid', pane), rootPins);
+  const archived = state.isPrivate
+    ? []
+    : (state.archivedTabs || []).filter((a) => (a.spaceId || 'personal') === space.id);
+  renderArchivedBox($('.archived-box', pane), archived, space.id);
   const tabs = realTabsOfSpace(state, space.id);
   $('.archive-btn', pane).hidden = state.isPrivate || tabs.length <= 1 || space.id !== state.activeSpaceId;
   const list = $('.tab-list', pane);
@@ -1869,11 +2319,24 @@ function resolveExternalDropTarget(d) {
     }
   }
 
+  if (body.dataset.mode === 'sidebar' && curPane && curPane._d) {
+    const folderHeads = $$('.pin-folder-head', curPane);
+    for (const fh of folderHeads) {
+      const fid = fh.dataset.folderId;
+      if (!fid || fid === d.fromFolderId) continue;
+      const fr = fh.getBoundingClientRect();
+      if (fr.width > 0 && x >= fr.left && x <= fr.right && y >= fr.top && y <= fr.bottom) {
+        target = { kind: 'pin-folder', node: fh.closest('.pin-folder') || fh, folderId: fid, space: curPane._d };
+        break;
+      }
+    }
+  }
+
   // Dragging an unpinned tab UP onto the current visible Space's pinned-grid
   // (live FLIP placeholder!) or empty pin-drop overlay. Works in BOTH the
   // source Space AND any target Space you switched into while dragging!
   let showEmptyPinDrop = false;
-  if (body.dataset.mode === 'sidebar' && !d.pinned && curPane && curPane._d) {
+  if (!target && body.dataset.mode === 'sidebar' && (!d.pinned || d.fromFolderId) && curPane && curPane._d) {
     const activePins = $('.pinned-grid', curPane);
     const activePinDrop = $('.pin-drop', curPane);
     const activeRule = $('.space-rule', curPane);
@@ -1889,7 +2352,7 @@ function resolveExternalDropTarget(d) {
       ) {
         const toIndex = computePinInsertIndex(activePins, x, y);
         syncPinPlaceholder(d, activePins, toIndex);
-        target = { kind: 'pin', node: activePins, space: curPane._d, toIndex };
+        target = { kind: d.fromFolderId ? 'pin-root' : 'pin', node: activePins, space: curPane._d, toIndex };
       } else {
         clearPinPlaceholder(d, true);
       }
@@ -1901,7 +2364,7 @@ function resolveExternalDropTarget(d) {
       const inX = x >= paneRect.left - 6 && x <= paneRect.right + 6;
       showEmptyPinDrop = inX && y >= topEdge - 24 && y <= botEdge + 18;
       if (inX && y >= topEdge && y <= botEdge) {
-        target = { kind: 'pin', node: activePinDrop, space: curPane._d, toIndex: 0 };
+        target = { kind: d.fromFolderId ? 'pin-root' : 'pin', node: activePinDrop, space: curPane._d, toIndex: 0 };
       }
     } else {
       clearPinPlaceholder(d, true);
@@ -2306,6 +2769,7 @@ function activatePointerDrag(c, e) {
     from: item._d.index,
     url: item._d.url || '',
     pinId: item._d.pinId || '',
+    fromFolderId: c.fromFolderId || '',
     pinned: Boolean(item._d.pinned),
     dormant: Boolean(item._d.dormant),
     spaceId: item._d.spaceId,
@@ -2413,9 +2877,22 @@ function finishPointerDrag(commit) {
 
   let didExternalOrSplit = false;
   let switchedSpaceId = '';
-  if (commit && target && isLive) {
+  if (commit && target && (isLive || d.fromFolderId || target.kind === 'pin-folder' || target.kind === 'pin-root')) {
     didExternalOrSplit = true;
-    if (target.kind === 'pin') {
+    if (target.kind === 'pin-folder') {
+      if (d.pinned && d.pinId) {
+        send('ass.chrome.movePinNode', { id: d.pinId, parentId: target.folderId, toIndex: -1, spaceId: target.space.id });
+        toast('Moved into folder');
+      } else if (isLive && liveIdx >= 0) {
+        send('ass.chrome.setTabPinned', { index: liveIdx, pinned: true, parentId: target.folderId });
+        toast('Pinned in folder');
+      }
+    } else if (target.kind === 'pin-root') {
+      if (d.pinId) {
+        send('ass.chrome.movePinNode', { id: d.pinId, parentId: '', toIndex: target.toIndex >= 0 ? target.toIndex : -1, spaceId: target.space.id });
+        toast('Moved to top level pins');
+      }
+    } else if (target.kind === 'pin') {
       const targetSpId = target.space ? target.space.id : d.spaceId;
       if (targetSpId !== d.spaceId) {
         switchedSpaceId = targetSpId;
@@ -4296,7 +4773,26 @@ function renderDownload() {
   open.title = `Show ${name} in Finder`;
 }
 
-$('[data-dl-open]').addEventListener('click', () => {
+let dlDrag = null;
+let dlDraggedUntil = 0;
+const dlOpenBtn = $('[data-dl-open]');
+dlOpenBtn.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !downloadChip._d || downloadChip._d.inProgress) return;
+  dlDrag = { id: downloadChip._d.id, x: e.clientX, y: e.clientY, sent: false };
+});
+dlOpenBtn.addEventListener('pointermove', (e) => {
+  if (!dlDrag || dlDrag.sent) return;
+  if (Math.hypot(e.clientX - dlDrag.x, e.clientY - dlDrag.y) > 6) {
+    dlDrag.sent = true;
+    dlDraggedUntil = performance.now() + 450;
+    send('ass.chrome.startDownloadDrag', { id: dlDrag.id });
+    dlDrag = null;
+  }
+});
+dlOpenBtn.addEventListener('pointerup', () => { dlDrag = null; });
+dlOpenBtn.addEventListener('pointercancel', () => { dlDrag = null; });
+dlOpenBtn.addEventListener('click', () => {
+  if (performance.now() < dlDraggedUntil) return;
   if (downloadChip._d) send('ass.chrome.openDownload', { id: downloadChip._d.id });
 });
 $('[data-dl-dismiss]').addEventListener('click', () => {
@@ -4446,13 +4942,37 @@ function extMenuSpec(ext) {
   };
 }
 
+function pinFolderMenuSpec(folder, spaceId, folderEl) {
+  return {
+    shape: null,
+    items: [
+      mItem('New Subfolder', 'ass.chrome.createPinFolder', { title: 'New Folder', spaceId, parentId: folder.id }),
+      {
+        label: 'Rename Folder…',
+        onClick: () => startInlineFolderRename(folderEl, folder),
+      },
+      SEP,
+      mItem('Delete Folder (Keep Tabs)', 'ass.chrome.deletePinFolder', { id: folder.id, unpinChildren: false }),
+      mItem('Delete Folder & Unpin', 'ass.chrome.deletePinFolder', { id: folder.id, unpinChildren: true }, { toast: 'Folder & pins removed' }),
+    ],
+  };
+}
+
 function tabMenuSpec(tab) {
   const i = tab.index;
+  const spFolders = state.isPrivate ? [] : collectFoldersInSpace(state.pinTree, tab.spaceId || state.activeSpaceId);
   if (tab.pinned && (tab.dormant || i < 0)) {
     const items = [
       mItem('Open Pinned Tab', 'ass.chrome.activatePin', { id: tab.pinId || '' }),
       mItem('Unpin Tab', 'ass.chrome.unpinPin', { id: tab.pinId || '', index: -1 }, { toast: 'Tab unpinned' }),
     ];
+    if (spFolders.length && tab.pinId) {
+      items.push(SEP, { type: 'head', label: 'Move to Folder' });
+      items.push(mItem('Top Level', 'ass.chrome.movePinNode', { id: tab.pinId, parentId: '', toIndex: -1 }));
+      for (const f of spFolders) {
+        items.push(mItem(f.title || 'Folder', 'ass.chrome.movePinNode', { id: tab.pinId, parentId: f.id, toIndex: -1 }));
+      }
+    }
     const targets = state.isPrivate ? [] : state.spaces;
     if (targets.length) {
       items.push(SEP, { type: 'head', label: 'Move to Space' });
@@ -4504,11 +5024,21 @@ function tabMenuSpec(tab) {
   if (!tab.pinned) {
     filteredItems.push(
       SEP,
+      !state.isPrivate && !tab.isBlankStart
+        ? mItem('Archive Tab', 'ass.chrome.archiveTab', { index: i }, { toast: 'Tab archived' })
+        : null,
       mItem('Close Tab', 'ass.chrome.closeTab', { index: i }),
       mItem('Close Other Tabs', 'ass.chrome.closeOtherTabs', { index: i }, { disabled: !others }),
     );
   }
-  return { shape: stripShape(state), items: filteredItems };
+  if (tab.pinned && tab.pinId && spFolders.length) {
+    filteredItems.push(SEP, { type: 'head', label: 'Move to Folder' });
+    filteredItems.push(mItem('Top Level', 'ass.chrome.movePinNode', { id: tab.pinId, parentId: '', toIndex: -1 }));
+    for (const f of spFolders) {
+      filteredItems.push(mItem(f.title || 'Folder', 'ass.chrome.movePinNode', { id: tab.pinId, parentId: f.id, toIndex: -1 }));
+    }
+  }
+  return { shape: stripShape(state), items: filteredItems.filter(Boolean) };
 }
 
 const libraryArg = () => (state.isPrivate ? 'history' : 'spaces');
@@ -4517,7 +5047,11 @@ function sidebarMenuSpec(spaceId) {
   const right = state.sidebarSide === 'right';
   const items = [
     cmd('New Tab', 'new_tab'),
+    cmd('New Little Window', 'open_little_window'),
     cmd('Reopen Closed Tab', 'reopen_closed_tab'),
+    !state.isPrivate
+      ? mItem('New Pinned Folder', 'ass.chrome.createPinFolder', { title: 'New Folder', spaceId })
+      : null,
     SEP,
     cmd('Compact Mode', 'toggle_compact', { checked: Boolean(state.isCompactHover) }),
     cmd('Switch to Top Bar', 'layout_top'),
@@ -4535,7 +5069,7 @@ function sidebarMenuSpec(spaceId) {
     cmd('New Private Window', 'new_private_window'),
     cmd('Toggle Full Screen', 'toggle_fullscreen'),
   );
-  return { shape: null, items };
+  return { shape: null, items: items.filter(Boolean) };
 }
 
 function barMenuSpec() {
@@ -4665,7 +5199,7 @@ document.addEventListener('contextmenu', (e) => {
     return;
   }
   const extNode = t.closest('.side-ext-btn, .top-ext-btn');
-  const tabNode = t.closest('.tab-row, .pin-tile, .split-half, .top-tab, .top-pin-btn');
+  const tabNode = t.closest('.tab-row, .pin-tile, .pin-folder-tab, .split-half, .top-tab, .top-pin-btn');
   let spec = null;
   let anchor = extNode || tabNode;
   if (extNode && extNode._d) {
@@ -4975,6 +5509,68 @@ const preview = {
         s.activeAgentTab = null;
         break;
       case 'ass.chrome.dismissDownload': s.recentDownload = null; break;
+      case 'ass.chrome.createPinFolder': {
+        if (!Array.isArray(s.pinTree)) s.pinTree = [];
+        s.pinTree.push({
+          id: `fld_preview_${Date.now()}`,
+          kind: 'folder',
+          title: p.title || 'New Folder',
+          spaceId: p.spaceId || s.activeSpaceId,
+          expanded: true,
+          children: [],
+        });
+        break;
+      }
+      case 'ass.chrome.togglePinFolder': {
+        const flip = (nodes) => {
+          for (const n of (nodes || [])) {
+            if ((n.kind || n.type) === 'folder' && n.id === p.id) n.expanded = Boolean(p.expanded);
+            if (n.children) flip(n.children);
+          }
+        };
+        flip(s.pinTree);
+        break;
+      }
+      case 'ass.chrome.archiveTab': {
+        const cur = tab(p.index);
+        if (cur && !cur.pinned) {
+          if (!Array.isArray(s.archivedTabs)) s.archivedTabs = [];
+          s.archivedTabs.unshift({
+            id: `arc_${Date.now()}`,
+            title: cur.title,
+            url: cur.url,
+            host: cur.host,
+            spaceId: cur.spaceId,
+            archivedAtMs: Date.now(),
+          });
+          s.tabs = s.tabs.filter((x) => x !== cur);
+          reindex();
+        }
+        break;
+      }
+      case 'ass.chrome.restoreArchivedTab': {
+        const a = (s.archivedTabs || []).find((x) => x.id === p.id);
+        if (a) {
+          s.archivedTabs = s.archivedTabs.filter((x) => x.id !== p.id);
+          s.tabs.push({
+            index: s.tabs.length,
+            spaceId: a.spaceId || s.activeSpaceId,
+            title: a.title,
+            host: a.host,
+            url: a.url,
+            pinned: false,
+            active: true,
+          });
+          reindex();
+        }
+        break;
+      }
+      case 'ass.chrome.dismissArchivedTab':
+        s.archivedTabs = (s.archivedTabs || []).filter((x) => x.id !== p.id);
+        break;
+      case 'ass.chrome.clearArchivedTabs':
+        s.archivedTabs = (s.archivedTabs || []).filter((x) => (x.spaceId || 'personal') !== p.spaceId);
+        break;
       case 'ass.chrome.clearSpaceTabs':
         s.tabs = s.tabs.filter((t) => t.pinned || t.active || t.spaceId !== s.activeSpaceId);
         reindex();
