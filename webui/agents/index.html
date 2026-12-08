@@ -489,6 +489,25 @@
 
         <!-- ==================== VIEW 3: LIVE ACTIVITY ==================== -->
         <div class="ag-body ag-scroll-pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+          <section class="ag-metrics" aria-label="Live agent telemetry">
+            <div class="ag-metric">
+              <span class="ag-metric-label">Actions</span>
+              <span class="ag-metric-val num" id="stat-actions">0</span>
+            </div>
+            <div class="ag-metric">
+              <span class="ag-metric-label">HITL gates</span>
+              <span class="ag-metric-val num" id="stat-hitl">0</span>
+            </div>
+            <div class="ag-metric">
+              <span class="ag-metric-label">Median latency</span>
+              <span class="ag-metric-val num" id="stat-latency">—</span>
+            </div>
+            <div class="ag-metric">
+              <span class="ag-metric-label">Tokens saved</span>
+              <span class="ag-metric-val num" id="stat-tokens">0</span>
+            </div>
+          </section>
+
           <section class="ag-list-sec">
             <div class="ag-sec-top">
               <div>
@@ -509,14 +528,48 @@
             </div>
           </section>
 
+          <section class="ag-list-sec" id="replays-sec">
+            <div class="ag-sec-top">
+              <div>
+                <h2 class="ag-row-heading">Zero-token replays</h2>
+                <p class="ag-sec-desc" id="replays-count">Run recorded <code>ass record</code> recipes locally inside Agent Space with zero LLM tokens.</p>
+              </div>
+              <div class="ag-log-tools">
+                <button type="button" class="ag-btn-quiet" id="replay-import-toggle">Import JSON…</button>
+                <button type="button" class="ag-btn-quiet" id="replay-refresh">Refresh</button>
+              </div>
+            </div>
+
+            <div class="ag-replay-import" id="replay-import-panel" hidden>
+              <div class="ag-replay-import-row">
+                <input type="text" class="ag-input" id="replay-id-input" placeholder="Recipe name (e.g. sprint-triage)" aria-label="Recipe name" maxlength="48">
+                <button type="button" class="ag-btn-solid" id="replay-save-btn">Save recipe</button>
+                <button type="button" class="ag-btn-quiet" id="replay-cancel-btn">Cancel</button>
+              </div>
+              <textarea class="ag-textarea num" id="replay-json-input" rows="5" spellcheck="false"
+                placeholder='{"version":1,"steps":[{"action":"open","url":"http://127.0.0.1:8080/"},{"action":"snap"}]}'
+                aria-label="Replay recipe JSON"></textarea>
+              <span class="ag-sec-desc" id="replay-import-status" role="status" aria-live="polite"></span>
+            </div>
+
+            <div class="ag-recorded-wrap" id="recorded-tabs-wrap" hidden>
+              <div class="ag-sub-label">Recorded live sessions</div>
+              <div class="ag-recorded-list" id="recorded-tabs-list"></div>
+            </div>
+
+            <div class="ag-replay-list" id="replays-list" role="list"></div>
+            <p class="ag-empty-inline" id="replays-empty">No saved replays yet. Run <code>ass record &lt;tab_id&gt; flow.json</code> or import recipe JSON above.</p>
+          </section>
+
           <section class="ag-list-sec">
             <div class="ag-sec-top">
               <div>
-                <h2 class="ag-row-heading">Recent actions</h2>
+                <h2 class="ag-row-heading">Activity timeline</h2>
                 <p class="ag-sec-desc" id="log-count">Local audit log rotated automatically at 1 MiB.</p>
               </div>
               <div class="ag-log-tools">
-                <input type="search" class="ag-input" id="filter" placeholder="Filter actions or sites…" aria-label="Filter recent actions">
+                <input type="search" class="ag-input" id="filter" placeholder="Filter actions, clients, or sites…" aria-label="Filter recent actions">
+                <button type="button" class="ag-btn-quiet" id="filter-hitl" aria-pressed="false">HITL only</button>
                 <button type="button" class="ag-btn-quiet" id="refresh">Refresh</button>
               </div>
             </div>

@@ -97,7 +97,7 @@ body { background: var(--ground); user-select: none; }
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 24px 28px 16px;
+  padding: 20px 28px 14px;
 }
 
 /* About is only ever a modal, so its close button always shows. */
@@ -145,7 +145,7 @@ body { background: var(--ground); user-select: none; }
 }
 
 .about-specs {
-  margin: 16px 0 0;
+  margin: 12px 0 0;
   border-radius: var(--radius);
   background: var(--chrome);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -156,8 +156,8 @@ body { background: var(--ground); user-select: none; }
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  min-height: 32px;
-  padding: 7px 14px;
+  min-height: 30px;
+  padding: 6px 14px;
 }
 .spec + .spec { border-top: 1px solid var(--line); }
 .spec dt { flex: none; font-size: 12px; color: var(--muted); }
@@ -175,13 +175,22 @@ body { background: var(--ground); user-select: none; }
 .actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 8px;
-  margin-top: 16px;
+  margin-top: 12px;
+}
+.foot-row {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 16px;
 }
 .copy-status {
-  margin-right: auto;
-  font-size: 11.5px;
+  position: absolute;
+  left: 0;
+  font-size: 11px;
   color: var(--muted);
   opacity: 0;
   transition: opacity var(--dur-med) var(--ease-out);
@@ -189,7 +198,6 @@ body { background: var(--ground); user-select: none; }
 .copy-status.is-shown { opacity: 1; }
 
 .foot {
-  margin-top: auto;
   text-align: center;
   font-size: 11px;
   color: var(--muted);

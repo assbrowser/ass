@@ -88,6 +88,39 @@ const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const PLATFORM_NAMES = { mac: 'macOS', macos: 'macOS', darwin: 'macOS' };
 
 let info = { ass: null, chromium: null, platform: null, trust: null };
+let updaterMode = 'check';
+
+function applyUpdaterState(u) {
+  const upd = u && typeof u === 'object' ? u : {};
+  const cur = text(upd.updater_current_version) || '0.1.0';
+  const avail = text(upd.updater_available_version);
+  const stagedStatus = text(upd.updater_staged_status);
+  const stagedVer = text(upd.updater_staged_version);
+  const epoch = Number(upd.updater_last_epoch) || 0;
+  const out = $('v-update');
+  const btn = $('about-update-btn');
+  if (stagedStatus === 'staged' && stagedVer) {
+    updaterMode = 'apply';
+    if (out) out.textContent = `v${stagedVer} staged · ready`;
+    if (btn) btn.textContent = 'Install and relaunch…';
+  } else if (avail && avail !== cur) {
+    updaterMode = 'stage';
+    if (out) out.textContent = `v${avail} verified · ready`;
+    if (btn) btn.textContent = `Download v${avail}`;
+  } else if (stagedStatus === 'rolled_back') {
+    updaterMode = 'check';
+    if (out) out.textContent = `Rolled back to v${cur}`;
+    if (btn) btn.textContent = 'Check updates';
+  } else if (epoch > 0) {
+    updaterMode = 'check';
+    if (out) out.textContent = `Up to date · check #${epoch}`;
+    if (btn) btn.textContent = 'Check updates';
+  } else {
+    updaterMode = 'check';
+    if (out) out.textContent = 'Manual check · 0/0 startup';
+    if (btn) btn.textContent = 'Check updates';
+  }
+}
 
 function showInfo(r) {
   const o = r && typeof r === 'object' ? r : {};
@@ -109,6 +142,7 @@ function showInfo(r) {
   $('v-platform').textContent = info.platform || '—';
   $('v-trust').textContent = info.trust;
   $('v-license').textContent = text(o.license) || 'BSD-3-Clause';
+  applyUpdaterState(o.updater);
 }
 
 if (live) send('ass.getAboutInfo').then(showInfo, () => {});
@@ -160,7 +194,41 @@ $('copy-diag').addEventListener('click', async () => {
   if (ok) flash('Copied');
 });
 
-// ---- Settings and close --------------------------------------------------
+// ---- Updates & Settings and close ----------------------------------------
+const aboutUpdateBtn = $('about-update-btn');
+if (aboutUpdateBtn) {
+  aboutUpdateBtn.addEventListener('click', () => {
+    const out = $('v-update');
+    if (!live) {
+      if (out) out.textContent = 'Preview only';
+      return;
+    }
+    aboutUpdateBtn.disabled = true;
+    aboutUpdateBtn.setAttribute('aria-busy', 'true');
+    let call;
+    if (updaterMode === 'apply') {
+      if (out) out.textContent = 'Installing…';
+      call = send('ass.updater.apply', { relaunch: true });
+    } else if (updaterMode === 'stage') {
+      if (out) out.textContent = 'Downloading…';
+      call = send('ass.updater.stage');
+    } else {
+      if (out) out.textContent = 'Checking…';
+      call = send('ass.updater.check');
+    }
+    call.then(
+      (res) => {
+        if (res && res.settings) applyUpdaterState(res.settings);
+        else if (out && res && res.message) out.textContent = res.message;
+      },
+      (err) => { if (out) out.textContent = String(err); },
+    ).finally(() => {
+      aboutUpdateBtn.disabled = false;
+      aboutUpdateBtn.removeAttribute('aria-busy');
+    });
+  });
+}
+
 $('open-settings').addEventListener('click', () => {
   if (live) send('ass.about.openSettings').catch(() => {});
 });

@@ -1528,12 +1528,21 @@
                     data-key="mtc_enabled"><span class="switch-thumb"></span></button>
                 </div>
               </div>
-              <div class="sh-row top" data-search="updates pq dual signed ml-dsa slh-dsa check">
+              <div class="sh-row top" data-search="updates pq dual signed ml-dsa slh-dsa check stage install rollback feed">
                 <span class="sh-lab-wrap"><span class="sh-lab">Updates</span><button class="info-btn" type="button" data-info="updates" aria-label="About double-locked updates" aria-expanded="false">?</button></span>
                 <div class="stack">
-                  <div class="sh-ctl">
+                  <div class="sh-ctl updater-actions">
+                    <span class="sh-dim num" id="updater-version">v0.1.0</span>
                     <span class="sh-dim num" id="updater-feed">updates.assbrowser.com</span>
                     <button class="sh-btn" id="updater-check" type="button">Check for updates</button>
+                    <button class="sh-btn" id="updater-stage" type="button" hidden>Download update</button>
+                    <button class="sh-btn solid" id="updater-apply" type="button" hidden>Install and relaunch…</button>
+                  </div>
+                  <div class="sh-ctl updater-feed-row">
+                    <input class="sh-input num" id="updater-feed-input" type="url" inputmode="url" spellcheck="false" autocomplete="off"
+                      placeholder="https://updates.assbrowser.com/manifest.json" aria-label="Custom HTTPS update feed URL">
+                    <button class="sh-btn" id="updater-feed-save" type="button">Use feed</button>
+                    <button class="sh-btn pq-clear-btn" id="updater-feed-reset" type="button" hidden>Default</button>
                   </div>
                   <span class="sh-dim">Only checks when you click — zero background requests on startup.</span>
                   <span class="sh-dim num" id="updater-status" role="status" aria-live="polite">Not checked yet.</span>

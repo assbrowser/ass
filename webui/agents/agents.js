@@ -3,8 +3,9 @@
 // Registered messages: ass.getTheme, ass.getSettings, ass.setSettings,
 // ass.stopAllAgents, ass.setAgentCapabilities, ass.setAgentPaused,
 // ass.setAllAgentsPaused, ass.setSpaceAllowAgents, ass.openAgentSpace,
-// ass.getAgentAuditLog, ass.getAgentCliStatus, ass.installAgentCli,
-// ass.configureAgentClient, ass.closeSelf.
+// ass.getAgentAuditLog, ass.listAgentReplays, ass.saveAgentReplay,
+// ass.deleteAgentReplay, ass.runAgentReplay, ass.getAgentCliStatus,
+// ass.installAgentCli, ass.configureAgentClient, ass.closeSelf.
 
 const live = typeof chrome !== 'undefined' && typeof chrome.send === 'function';
 const $ = (id) => document.getElementById(id);
@@ -54,6 +55,9 @@ const TOOL_LABELS = {
   space_handoff: 'Share login',
   knowledge_search: 'Search history',
   webmcp_call: 'Run site action',
+  replay_run: 'Zero-token replay',
+  consequential_action_gate: 'Safety check (HITL)',
+  tab_recorded_actions: 'Record actions',
 };
 
 const CLIENT_LABELS = {
@@ -95,6 +99,11 @@ let cliInfo = {
 };
 let snap = null;
 let log = [];
+let replays = [];
+let recordedTabs = [];
+const replayProgress = new Map();
+const expandedReplays = new Set();
+let hitlOnly = false;
 const configuredClients = new Set();
 
 function resolvedCliCommand() {
@@ -176,7 +185,10 @@ function selectPane(rawId, { focus = false, hash = true } = {}) {
   }
   positionSegThumb(activeBtn);
   if (hash && location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
-  if (id === 'live') refreshLog();
+  if (id === 'live') {
+    refreshLog();
+    refreshReplays();
+  }
 }
 
 for (const btn of segTabs) {
@@ -446,29 +458,92 @@ function formatTime(raw) {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function formatTokens(n) {
+  const num = Number(n) || 0;
+  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
+  if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
+  return String(Math.round(num));
+}
+
+function renderTelemetry() {
+  const actionsEl = $('stat-actions');
+  const hitlEl = $('stat-hitl');
+  const latEl = $('stat-latency');
+  const tokEl = $('stat-tokens');
+  if (!actionsEl) return;
+
+  let hitlCount = 0;
+  let totalTokens = 0;
+  const latencies = [];
+  for (const e of log) {
+    if (e.hitl || e.tool === 'consequential_action_gate' || e.outcome === 'denied') hitlCount += 1;
+    const tok = Number(e.tokens_saved) || 0;
+    if (tok > 0) totalTokens += tok;
+    const lat = Number(e.latency_ms) || 0;
+    if (lat > 0) latencies.push(lat);
+  }
+  latencies.sort((a, b) => a - b);
+  const median = latencies.length ? latencies[Math.floor(latencies.length / 2)] : 0;
+
+  actionsEl.textContent = String(log.length);
+  if (hitlEl) hitlEl.textContent = String(hitlCount);
+  if (latEl) latEl.textContent = median > 0 ? `${median} ms` : '—';
+  if (tokEl) tokEl.textContent = formatTokens(totalTokens);
+}
+
 function renderLog() {
+  renderTelemetry();
   const q = $('filter').value.trim().toLowerCase();
-  const entries = q
-    ? log.filter((e) =>
-      ['time', 'agent_id', 'tool', 'tab', 'address', 'outcome']
+  const entries = log.filter((e) => {
+    if (hitlOnly && !(e.hitl || e.tool === 'consequential_action_gate' || e.outcome === 'denied')) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      ['time', 'agent_id', 'client', 'domain', 'tool', 'tab', 'address', 'outcome', 'hitl', 'detail']
         .some((k) => String(e[k] ?? '').toLowerCase().includes(q)) ||
-      friendlyTool(e.tool).toLowerCase().includes(q))
-    : log;
+      friendlyTool(e.tool).toLowerCase().includes(q)
+    );
+  });
 
   const rows = entries.map((e) => {
     const li = el('li', 'ag-feed-row');
     const time = el('span', 'ag-feed-time num', formatTime(e.time));
     if (e.time) time.title = e.time;
+
+    const actionWrap = el('div', 'ag-feed-action');
     const tool = el('span', 'ag-feed-tool', friendlyTool(e.tool));
     if (e.tool) tool.title = e.tool + (e.tab ? ` · tab ${e.tab}` : '');
-    const addr = el('span', 'ag-feed-addr', friendlyAddress(e.address));
+    actionWrap.append(tool);
+    if (e.client) {
+      actionWrap.append(el('span', 'ag-feed-client', e.client));
+    }
+
+    const siteText = e.detail && e.tool === 'replay_run'
+      ? `${e.detail}${e.domain ? ` · ${e.domain}` : ''}`
+      : (e.domain || friendlyAddress(e.address));
+    const addr = el('span', 'ag-feed-addr', siteText);
     if (e.address) addr.title = e.address;
-    const ok = !e.outcome || e.outcome === 'ok';
+
+    const meta = el('div', 'ag-feed-meta num');
+    if (e.hitl) {
+      const h = String(e.hitl).toLowerCase();
+      const label = h.charAt(0).toUpperCase() + h.slice(1);
+      const pill = el('span', 'ag-pill-hitl', `HITL ${label}`);
+      pill.dataset.decision = h;
+      meta.append(pill);
+    }
+    const lat = Number(e.latency_ms) || 0;
+    if (lat > 0) meta.append(el('span', 'ag-pill-meta', `${lat} ms`));
+    const tok = Number(e.tokens_saved) || 0;
+    if (tok > 0) meta.append(el('span', 'ag-pill-meta', `-${formatTokens(tok)} tok`));
+
+    const ok = !e.outcome || e.outcome === 'ok' || e.outcome === 'approved';
     const rawOut = String(e.outcome || 'ok');
-    const prettyOut = ok ? 'Done' : rawOut.charAt(0).toUpperCase() + rawOut.slice(1).replace(/_/g, ' ');
+    const prettyOut = ok ? (rawOut === 'approved' ? 'Approved' : 'Done') : rawOut.charAt(0).toUpperCase() + rawOut.slice(1).replace(/_/g, ' ');
     const outcome = el('span', 'ag-outcome', prettyOut);
     outcome.dataset.ok = String(ok);
-    li.append(time, tool, addr, outcome);
+    li.append(time, actionWrap, addr, meta, outcome);
     return li;
   });
 
@@ -479,8 +554,240 @@ function renderLog() {
     ? 'No activity matches that filter.'
     : 'Nothing yet. Actions taken by connected agents appear here in real time.';
   $('log-count').textContent = log.length
-    ? `${q ? `${rows.length} of ` : ''}${log.length} ${log.length === 1 ? 'event' : 'events'} (keeps latest 100)`
+    ? `${(q || hitlOnly) ? `${rows.length} of ` : ''}${log.length} ${log.length === 1 ? 'event' : 'events'} · live stream`
     : 'Local audit log rotated automatically at 1 MiB.';
+}
+
+function summarizeStepTarget(step) {
+  if (!step || typeof step !== 'object') return '—';
+  if (step.url) return friendlyAddress(step.url);
+  if (step.role && step.name) {
+    const base = `${step.role} "${step.name}"`;
+    return step.text ? `${base} · "${step.text}"` : base;
+  }
+  if (step.ref) return step.text ? `${step.ref} · "${step.text}"` : String(step.ref);
+  if (step.key) return `key ${step.key}`;
+  if (step.direction) return `${step.direction} ${step.amount || 600}px`;
+  if (step.seconds) return `${step.seconds}s`;
+  return 'active tab';
+}
+
+function renderReplays() {
+  const recWrap = $('recorded-tabs-wrap');
+  const recList = $('recorded-tabs-list');
+  if (recWrap && recList) {
+    recWrap.hidden = recordedTabs.length === 0;
+    recList.replaceChildren(
+      ...recordedTabs.map((t) => {
+        const row = el('div', 'ag-recorded-row');
+        const info = el('div', 'ag-replay-info');
+        info.append(
+          el('span', 'ag-replay-title', t.title || `Tab ${t.tabId}`),
+          el('span', 'ag-replay-meta num', `${friendlyAddress(t.url)} · ${t.stepCount} recorded ${t.stepCount === 1 ? 'step' : 'steps'}`),
+        );
+        const btn = el('button', 'ag-btn-quiet', 'Save as replay');
+        btn.type = 'button';
+        btn.addEventListener('click', () => saveRecordedTab(t.tabId, t.title || `tab-${t.tabId}`, btn));
+        row.append(info, btn);
+        return row;
+      }),
+    );
+  }
+
+  const list = $('replays-list');
+  const empty = $('replays-empty');
+  const countEl = $('replays-count');
+  if (!list || !empty) return;
+
+  if (countEl) {
+    countEl.textContent = replays.length
+      ? `${replays.length} saved ${replays.length === 1 ? 'recipe' : 'recipes'} · run locally in Agent Space with zero LLM tokens.`
+      : 'Run recorded ass record recipes locally inside Agent Space with zero LLM tokens.';
+  }
+
+  const cards = replays.map((r) => {
+    const id = String(r.id || 'recipe');
+    const prog = replayProgress.get(id);
+    const running = Boolean(prog && prog.status === 'running');
+    const card = el('div', 'ag-replay-card');
+    card.setAttribute('role', 'listitem');
+    card.dataset.replayId = id;
+
+    const head = el('div', 'ag-replay-head');
+    const info = el('div', 'ag-replay-info');
+    info.append(el('span', 'ag-replay-title', r.title || id));
+    const stepsCount = Number(r.step_count) || (Array.isArray(r.steps) ? r.steps.length : 0);
+    const estTok = Number(r.estimated_tokens_saved) || stepsCount * 1400;
+    const metaParts = [];
+    if (r.domain) metaParts.push(r.domain);
+    metaParts.push(`${stepsCount} ${stepsCount === 1 ? 'step' : 'steps'}`);
+    metaParts.push(`~${formatTokens(estTok)} tokens saved`);
+    info.append(el('span', 'ag-replay-meta num', metaParts.join(' · ')));
+
+    const actions = el('div', 'ag-replay-actions');
+    const runBtn = el('button', 'ag-btn-solid');
+    runBtn.type = 'button';
+    runBtn.disabled = running;
+    runBtn.dataset.replayRun = id;
+    const playIcon = document.createElement('kubai-icon');
+    playIcon.setAttribute('name', 'play');
+    playIcon.setAttribute('size', '12');
+    runBtn.append(playIcon, document.createTextNode(running ? 'Running…' : 'Run Replay'));
+    runBtn.addEventListener('click', () => runSavedReplay(id));
+
+    const expanded = expandedReplays.has(id);
+    const stepsBtn = el('button', 'ag-btn-quiet', expanded ? 'Hide steps' : 'Steps');
+    stepsBtn.type = 'button';
+    stepsBtn.setAttribute('aria-expanded', String(expanded));
+    stepsBtn.addEventListener('click', () => {
+      if (expandedReplays.has(id)) expandedReplays.delete(id);
+      else expandedReplays.add(id);
+      renderReplays();
+    });
+
+    const delBtn = el('button', 'ag-btn-quiet', 'Delete');
+    delBtn.type = 'button';
+    delBtn.disabled = running;
+    delBtn.addEventListener('click', () => deleteSavedReplay(id));
+
+    actions.append(runBtn, stepsBtn, delBtn);
+    head.append(info, actions);
+    card.append(head);
+
+    if (prog) {
+      const pWrap = el('div', 'ag-replay-progress-wrap');
+      const bar = el('div', 'ag-replay-bar');
+      const fill = el('div', 'ag-replay-bar-fill');
+      const total = Math.max(1, Number(prog.stepCount) || stepsCount || 1);
+      const frac = prog.status === 'completed'
+        ? 1
+        : Math.max(0.08, Math.min(1, ((Number(prog.stepIndex) || 0) + (running ? 0.5 : 0)) / total));
+      fill.style.transform = `scaleX(${frac})`;
+      bar.append(fill);
+
+      let statusText = prog.message || '';
+      if (running) {
+        statusText = `Step ${(Number(prog.stepIndex) || 0) + 1} of ${total} · ${prog.action || 'running'}`;
+      } else if (prog.status === 'completed') {
+        const ms = Number(prog.elapsedMs) || 0;
+        const tok = Number(prog.tokensSaved) || estTok;
+        statusText = `Completed in ${ms} ms · ${formatTokens(tok)} tokens saved · 0 LLM calls`;
+      } else if (prog.status === 'failed') {
+        statusText = `Stopped: ${prog.message || prog.error || 'step failed'}`;
+      }
+      pWrap.append(bar, el('span', 'ag-replay-status num', statusText));
+      card.append(pWrap);
+    }
+
+    if (expanded && Array.isArray(r.steps)) {
+      const ol = el('ol', 'ag-replay-steps');
+      r.steps.forEach((step, idx) => {
+        const row = el('li', 'ag-replay-step');
+        row.append(
+          el('span', 'ag-replay-step-idx num', `${idx + 1}.`),
+          el('span', 'ag-replay-step-act', step.action || 'step'),
+          el('span', 'ag-replay-step-target', summarizeStepTarget(step)),
+        );
+        ol.append(row);
+      });
+      card.append(ol);
+    }
+
+    return card;
+  });
+
+  list.replaceChildren(...cards);
+  empty.hidden = cards.length > 0;
+}
+
+function refreshReplays() {
+  if (!live) {
+    renderReplays();
+    return;
+  }
+  send('ass.listAgentReplays').then(
+    (res) => {
+      if (res && res.ok) {
+        replays = Array.isArray(res.replays) ? res.replays : [];
+        recordedTabs = Array.isArray(res.recordedTabs) ? res.recordedTabs : [];
+        renderReplays();
+      }
+    },
+    () => {},
+  );
+}
+
+function saveRecordedTab(tabId, title, btn) {
+  if (!live) {
+    showToast('Preview only');
+    return;
+  }
+  if (btn) btn.disabled = true;
+  send('ass.saveAgentReplay', { tabId, title }).then(
+    (res) => {
+      if (res && res.ok) {
+        showToast('Saved replay recipe');
+        refreshReplays();
+      } else {
+        failed('Could not save replay', (res && res.error) || 'invalid recording');
+      }
+    },
+    (err) => failed('Could not save replay', err),
+  ).finally(() => {
+    if (btn) btn.disabled = false;
+  });
+}
+
+function deleteSavedReplay(id) {
+  if (!live) {
+    replays = replays.filter((r) => r.id !== id);
+    renderReplays();
+    return;
+  }
+  send('ass.deleteAgentReplay', { id }).then(
+    () => {
+      replayProgress.delete(id);
+      expandedReplays.delete(id);
+      showToast('Replay deleted');
+      refreshReplays();
+    },
+    (err) => failed('Delete failed', err),
+  );
+}
+
+function runSavedReplay(id) {
+  if (!live) {
+    replayProgress.set(id, { replayId: id, status: 'completed', stepIndex: 3, stepCount: 3, elapsedMs: 184, tokensSaved: 4200 });
+    renderReplays();
+    showToast('Preview: replay completed (0 tokens)');
+    return;
+  }
+  replayProgress.set(id, { replayId: id, status: 'running', stepIndex: 0, stepCount: 1, action: 'starting' });
+  renderReplays();
+  send('ass.runAgentReplay', { id }).then(
+    (res) => {
+      if (res) {
+        replayProgress.set(id, {
+          replayId: id,
+          status: res.ok ? 'completed' : 'failed',
+          stepIndex: res.stepIndex ?? 0,
+          stepCount: res.stepCount ?? 1,
+          elapsedMs: res.elapsedMs ?? 0,
+          tokensSaved: res.tokensSaved ?? 0,
+          message: res.message || res.error || '',
+        });
+        renderReplays();
+        if (res.ok) showToast(`Replay finished in ${res.elapsedMs || 0} ms · 0 tokens`);
+        else failed('Replay stopped', res.error || res.message || 'failed');
+      }
+      refreshLog();
+    },
+    (err) => {
+      replayProgress.set(id, { replayId: id, status: 'failed', message: String(err) });
+      renderReplays();
+      failed('Replay failed', err);
+    },
+  );
 }
 
 // ---- Backend actions --------------------------------------------------------
@@ -816,12 +1123,104 @@ $('guard-allow').addEventListener('click', () => showToast('Allowed once for che
 
 $('filter').addEventListener('input', renderLog);
 $('refresh').addEventListener('click', refreshLog);
+const filterHitlBtn = $('filter-hitl');
+if (filterHitlBtn) {
+  filterHitlBtn.addEventListener('click', () => {
+    hitlOnly = !hitlOnly;
+    filterHitlBtn.setAttribute('aria-pressed', String(hitlOnly));
+    renderLog();
+  });
+}
+
+const replayImportToggle = $('replay-import-toggle');
+const replayImportPanel = $('replay-import-panel');
+const replayCancelBtn = $('replay-cancel-btn');
+const replaySaveBtn = $('replay-save-btn');
+const replayRefreshBtn = $('replay-refresh');
+const replayIdInput = $('replay-id-input');
+const replayJsonInput = $('replay-json-input');
+const replayImportStatus = $('replay-import-status');
+
+if (replayImportToggle && replayImportPanel) {
+  replayImportToggle.addEventListener('click', () => {
+    replayImportPanel.hidden = !replayImportPanel.hidden;
+    if (!replayImportPanel.hidden && replayJsonInput) replayJsonInput.focus();
+  });
+}
+if (replayCancelBtn && replayImportPanel) {
+  replayCancelBtn.addEventListener('click', () => {
+    replayImportPanel.hidden = true;
+    if (replayImportStatus) replayImportStatus.textContent = '';
+  });
+}
+if (replayRefreshBtn) {
+  replayRefreshBtn.addEventListener('click', refreshReplays);
+}
+if (replaySaveBtn && replayJsonInput) {
+  replaySaveBtn.addEventListener('click', () => {
+    const rawJson = replayJsonInput.value.trim();
+    const id = replayIdInput ? replayIdInput.value.trim() : '';
+    if (!rawJson) {
+      if (replayImportStatus) replayImportStatus.textContent = 'Paste a version 1 replay recipe JSON first.';
+      return;
+    }
+    if (!live) {
+      try {
+        const parsed = JSON.parse(rawJson);
+        const steps = Array.isArray(parsed.steps) ? parsed.steps : [];
+        replays.unshift({
+          id: id || parsed.id || 'preview-flow',
+          title: parsed.title || id || 'Preview Flow',
+          domain: '127.0.0.1',
+          step_count: steps.length,
+          estimated_tokens_saved: steps.length * 1400,
+          steps,
+        });
+        replayImportPanel.hidden = true;
+        renderReplays();
+      } catch {
+        if (replayImportStatus) replayImportStatus.textContent = 'Invalid JSON.';
+      }
+      return;
+    }
+    replaySaveBtn.disabled = true;
+    send('ass.saveAgentReplay', { id, rawJson }).then(
+      (res) => {
+        if (res && res.ok) {
+          replayJsonInput.value = '';
+          if (replayIdInput) replayIdInput.value = '';
+          if (replayImportStatus) replayImportStatus.textContent = '';
+          replayImportPanel.hidden = true;
+          showToast('Replay recipe saved');
+          refreshReplays();
+        } else if (replayImportStatus) {
+          replayImportStatus.textContent = (res && res.error) || 'Could not save recipe.';
+        }
+      },
+      (err) => {
+        if (replayImportStatus) replayImportStatus.textContent = String(err);
+      },
+    ).finally(() => {
+      replaySaveBtn.disabled = false;
+    });
+  });
+}
 
 // ---- Start ------------------------------------------------------------------
 assTheme.addWebUIListener('ass-theme-changed', (t) => assTheme.apply(t));
 assTheme.addWebUIListener('ass-settings-changed', (next) => {
   snap = next;
   render();
+});
+assTheme.addWebUIListener('ass-agent-activity', (entry) => {
+  if (!entry || typeof entry !== 'object') return;
+  log = [entry, ...log].slice(0, 100);
+  renderLog();
+});
+assTheme.addWebUIListener('ass-agent-replay-progress', (ev) => {
+  if (!ev || typeof ev !== 'object' || !ev.replayId) return;
+  replayProgress.set(String(ev.replayId), ev);
+  renderReplays();
 });
 
 const params = new URLSearchParams(location.search);
@@ -879,10 +1278,25 @@ if (live) {
       },
     ],
     audit_log: [
-      { time: '2026-12-05T14:21:08Z', agent_id: '1', tool: 'tab_click', tab: 4, address: 'https://checkout.stripe.com/pay', outcome: 'denied' },
-      { time: '2026-12-05T14:20:54Z', agent_id: '1', tool: 'tab_split', tab: 4, address: 'https://linear.app/ass/sprint-14', outcome: 'ok' },
-      { time: '2026-12-05T14:18:12Z', agent_id: '1', tool: 'space_handoff', tab: 2, address: 'https://github.com/unrlzd', outcome: 'ok' },
+      { time: '2026-12-05T14:21:08Z', agent_id: '1', client: 'Claude Desktop', tool: 'consequential_action_gate', tab: 4, domain: 'checkout.stripe.com', address: 'https://checkout.stripe.com/pay', hitl: 'denied', latency_ms: 412, outcome: 'denied' },
+      { time: '2026-12-05T14:20:54Z', agent_id: '1', client: 'Claude Desktop', tool: 'tab_snapshot', tab: 4, domain: 'linear.app', address: 'https://linear.app/ass/sprint-14', latency_ms: 28, tokens_saved: 4180, outcome: 'ok' },
+      { time: '2026-12-05T14:18:12Z', agent_id: '1', client: 'Zero-Token Replay · Daily Standup', tool: 'replay_run', tab: 2, domain: 'github.com', address: 'https://github.com/unrlzd', latency_ms: 196, tokens_saved: 4200, detail: 'Daily Standup', outcome: 'ok' },
     ],
   };
+  replays = [
+    {
+      id: 'daily-standup',
+      title: 'Daily Standup Triage',
+      domain: 'linear.app',
+      step_count: 3,
+      estimated_tokens_saved: 4200,
+      steps: [
+        { action: 'open', url: 'https://linear.app/ass/sprint-14' },
+        { action: 'wait', seconds: 2 },
+        { action: 'snap' },
+      ],
+    },
+  ];
   render();
+  renderReplays();
 }

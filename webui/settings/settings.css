@@ -370,6 +370,19 @@ code {
   max-width: 420px;
 }
 .sync-import-row .sh-input { flex: 1 1 auto; width: auto; min-width: 0; max-width: none; }
+.updater-actions { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.updater-actions > :first-child { font-weight: 560; color: var(--ink); }
+.updater-actions > button[id="updater-check"] { margin-left: auto; }
+.updater-feed-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  max-width: 460px;
+}
+.updater-feed-row .sh-input { flex: 1 1 auto; width: auto; min-width: 0; max-width: none; font-size: 12px; }
+.updater-actions [hidden],
+.updater-feed-row [hidden] { display: none; }
 /* ---- End shared controls ---- */
 
 html, body { height: 100%; }

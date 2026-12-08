@@ -7,7 +7,7 @@
 // ass.getStartPrefs, ass.start.openPage, ass.openNativePage,
 // ass.setDefaultBrowser, ass.chooseDownloadDir, ass.getStorageUsage,
 // ass.clearSiteDataForHost, ass.getPermissionExceptions,
-// ass.removePermissionException, ass.sync.*, ass.updater.check, ass.passwords.*.
+// ass.removePermissionException, ass.sync.*, ass.updater.*, ass.passwords.*.
 // Listeners: 'ass-settings-changed', 'ass-theme-changed'.
 
 const live = typeof chrome !== 'undefined' && typeof chrome.send === 'function';
@@ -1214,6 +1214,10 @@ function render() {
   }
 
   // Dual PQ Update & Trust Feed + MTC status
+  const verEl = $('updater-version');
+  const curVer = String(snap.updater_current_version || '0.1.0').trim();
+  if (verEl) verEl.textContent = `v${curVer}`;
+
   const feedEl = $('updater-feed');
   if (feedEl && snap.updater_feed_url) {
     try {
@@ -1222,6 +1226,32 @@ function render() {
       feedEl.textContent = String(snap.updater_feed_url);
     }
   }
+  const feedInput = $('updater-feed-input');
+  const feedResetBtn = $('updater-feed-reset');
+  const customFeed = String(snap.updater_custom_feed_url || '').trim();
+  if (feedInput && document.activeElement !== feedInput) {
+    feedInput.value = customFeed;
+  }
+  if (feedResetBtn) feedResetBtn.hidden = !customFeed;
+
+  const availVer = String(snap.updater_available_version || '').trim();
+  const stagedVer = String(snap.updater_staged_version || '').trim();
+  const stagedStatus = String(snap.updater_staged_status || '').trim();
+  const stageBtn = $('updater-stage');
+  const applyBtn = $('updater-apply');
+  if (stageBtn) {
+    const showStage = Boolean(availVer && availVer !== curVer && stagedStatus !== 'staged');
+    stageBtn.hidden = !showStage;
+    if (showStage) stageBtn.textContent = `Download v${availVer}`;
+  }
+  if (applyBtn) {
+    const showApply = stagedStatus === 'staged';
+    applyBtn.hidden = !showApply;
+    if (showApply) {
+      applyBtn.textContent = stagedVer ? `Install v${stagedVer} and relaunch…` : 'Install and relaunch…';
+    }
+  }
+
   const mtcEl = $('updater-mtc');
   if (mtcEl && snap.updater_mtc) {
     const crs = Number(snap.updater_mtc.crsVersion) || 0;
@@ -1236,7 +1266,18 @@ function render() {
   if (updStatus && !updStatus.dataset.liveMessage) {
     const epoch = Number(snap.updater_last_epoch) || 0;
     const ver = String(snap.updater_last_app_version || '').trim();
-    if (epoch > 0) {
+    const rbReason = String(snap.updater_rollback_reason || '').trim();
+    if (stagedStatus === 'rolled_back') {
+      updStatus.textContent = rbReason
+        ? `Rolled back to v${curVer} · ${rbReason}`
+        : `Rolled back cleanly to v${curVer}`;
+    } else if (stagedStatus === 'staged' && stagedVer) {
+      updStatus.textContent = `Staged v${stagedVer} · SHA-256 & codesign verified · ready to install`;
+    } else if (stagedStatus === 'healthy') {
+      updStatus.textContent = `Running verified v${curVer} · Double-locked`;
+    } else if (availVer && availVer !== curVer) {
+      updStatus.textContent = `Update v${availVer} verified · click Download v${availVer}`;
+    } else if (epoch > 0) {
       const parts = [`Up to date · check #${epoch}`];
       if (ver) parts.push(`v${ver}`);
       parts.push('Double-locked');
@@ -3220,31 +3261,114 @@ if (shBody) {
   }, { passive: true });
 }
 
+function runUpdaterAction(btn, busyText, method, ...args) {
+  const out = $('updater-status');
+  if (!live) {
+    if (out) {
+      out.dataset.liveMessage = '1';
+      out.textContent = 'Preview only · no network request sent.';
+    }
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+  }
+  if (out) {
+    out.dataset.liveMessage = '1';
+    out.textContent = busyText;
+  }
+  send(method, ...args).then(
+    (res) => {
+      if (res && res.settings) snap = res.settings;
+      if (out) {
+        if (res && res.ok) out.textContent = res.message || `Verified epoch ${res.epoch}`;
+        else out.textContent = (res && res.message) ? res.message : 'Update action failed.';
+      }
+      render();
+    },
+    (reason) => {
+      if (out) out.textContent = `Update action failed: ${String(reason)}`;
+    },
+  ).finally(() => {
+    if (btn) {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+    }
+  });
+}
+
 const updaterCheckBtn = $('updater-check');
 if (updaterCheckBtn) {
   updaterCheckBtn.addEventListener('click', () => {
-    const out = $('updater-status');
-    if (!live) {
-      out.dataset.liveMessage = '1';
-      out.textContent = 'Preview only · no network request sent.';
-      return;
-    }
-    updaterCheckBtn.disabled = true;
-    updaterCheckBtn.setAttribute('aria-busy', 'true');
-    out.dataset.liveMessage = '1';
-    out.textContent = 'Checking dual PQ feed (ML-DSA-87 + SLH-DSA-SHAKE-256f)…';
-    send('ass.updater.check').then(
-      (res) => {
-        if (res && res.settings) snap = res.settings;
-        if (res && res.ok) out.textContent = res.message || `Verified epoch ${res.epoch}`;
-        else out.textContent = (res && res.message) ? res.message : 'Update verification failed.';
-        render();
-      },
-      (reason) => { out.textContent = 'Update check failed: ' + String(reason); },
-    ).finally(() => {
-      updaterCheckBtn.disabled = false;
-      updaterCheckBtn.removeAttribute('aria-busy');
-    });
+    runUpdaterAction(
+      updaterCheckBtn,
+      'Checking dual PQ feed (ML-DSA-87 + SLH-DSA-SHAKE-256f)…',
+      'ass.updater.check',
+    );
+  });
+}
+
+const updaterStageBtn = $('updater-stage');
+if (updaterStageBtn) {
+  updaterStageBtn.addEventListener('click', () => {
+    runUpdaterAction(
+      updaterStageBtn,
+      'Downloading update and verifying SHA-256 + codesign…',
+      'ass.updater.stage',
+    );
+  });
+}
+
+const updaterApplyBtn = $('updater-apply');
+if (updaterApplyBtn) {
+  updaterApplyBtn.addEventListener('click', () => {
+    runUpdaterAction(
+      updaterApplyBtn,
+      'Performing atomic swap and relaunching…',
+      'ass.updater.apply',
+      { relaunch: true },
+    );
+  });
+}
+
+const updaterFeedInput = $('updater-feed-input');
+const updaterFeedSaveBtn = $('updater-feed-save');
+const updaterFeedResetBtn = $('updater-feed-reset');
+function saveUpdaterFeed(urlValue) {
+  const out = $('updater-status');
+  if (!live) return;
+  if (updaterFeedSaveBtn) updaterFeedSaveBtn.disabled = true;
+  send('ass.updater.setFeedUrl', { url: urlValue }).then(
+    (res) => {
+      if (res && res.settings) snap = res.settings;
+      if (out) {
+        out.dataset.liveMessage = '1';
+        out.textContent = urlValue
+          ? 'Custom HTTPS feed saved · click Check for updates.'
+          : 'Reset to updates.assbrowser.com.';
+      }
+      render();
+    },
+    (reason) => {
+      if (out) {
+        out.dataset.liveMessage = '1';
+        out.textContent = String(reason);
+      }
+    },
+  ).finally(() => {
+    if (updaterFeedSaveBtn) updaterFeedSaveBtn.disabled = false;
+  });
+}
+if (updaterFeedSaveBtn && updaterFeedInput) {
+  updaterFeedSaveBtn.addEventListener('click', () => {
+    saveUpdaterFeed(updaterFeedInput.value.trim());
+  });
+}
+if (updaterFeedResetBtn) {
+  updaterFeedResetBtn.addEventListener('click', () => {
+    if (updaterFeedInput) updaterFeedInput.value = '';
+    saveUpdaterFeed('');
   });
 }
 
