@@ -355,16 +355,23 @@ fn verify_bundle_signature(bundle: &Path, required_team: Option<&str>) -> Result
 }
 
 fn copy_bundle_via_ditto(src: &Path, dst: &Path) -> Result<(), String> {
-    let status = Command::new("/usr/bin/ditto")
-        .arg(src)
-        .arg(dst)
+    #[cfg(target_os = "macos")]
+    let (tool, args): (&str, Vec<&std::ffi::OsStr>) =
+        ("/usr/bin/ditto", vec![src.as_os_str(), dst.as_os_str()]);
+    #[cfg(not(target_os = "macos"))]
+    let (tool, args): (&str, Vec<&std::ffi::OsStr>) = (
+        "cp",
+        vec![std::ffi::OsStr::new("-a"), src.as_os_str(), dst.as_os_str()],
+    );
+    let status = Command::new(tool)
+        .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .status()
-        .map_err(|e| format!("failed spawning ditto: {e}"))?;
+        .map_err(|e| format!("failed spawning {tool}: {e}"))?;
     if !status.success() {
         return Err(format!(
-            "ditto failed copying {} -> {}",
+            "{tool} failed copying {} -> {}",
             src.display(),
             dst.display()
         ));
