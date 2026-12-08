@@ -422,6 +422,18 @@ void AssWebUIMessageHandler::RegisterMessages() {
           "ass.updater.check",
           base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterCheck,
                               base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.stage",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterStage,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.apply",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterApply,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.setFeedUrl",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterSetFeedUrl,
+                              base::Unretained(this)));
     }
     if (allow_agent_writes_) {
       web_ui()->RegisterMessageCallback(
@@ -453,6 +465,22 @@ void AssWebUIMessageHandler::RegisterMessages() {
       web_ui()->RegisterMessageCallback(
           "ass.getAgentAuditLog",
           base::BindRepeating(&AssWebUIMessageHandler::HandleGetAgentAuditLog,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.listAgentReplays",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleListAgentReplays,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.saveAgentReplay",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleSaveAgentReplay,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.deleteAgentReplay",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleDeleteAgentReplay,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.runAgentReplay",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleRunAgentReplay,
                               base::Unretained(this)));
       web_ui()->RegisterMessageCallback(
           "ass.getAgentCliStatus",
@@ -778,6 +806,20 @@ void AssWebUIMessageHandler::RegisterMessages() {
         "ass.about.openSettings",
         base::BindRepeating(&AssWebUIMessageHandler::HandleAboutOpenSettings,
                             base::Unretained(this)));
+    if (!welcome_gated_) {
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.check",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterCheck,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.stage",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterStage,
+                              base::Unretained(this)));
+      web_ui()->RegisterMessageCallback(
+          "ass.updater.apply",
+          base::BindRepeating(&AssWebUIMessageHandler::HandleUpdaterApply,
+                              base::Unretained(this)));
+    }
   }
 }
 
@@ -938,6 +980,22 @@ void AssWebUIMessageHandler::OnAgentAccessChanged(bool enabled) {
 void AssWebUIMessageHandler::OnAgentTabsChanged() { PushSettingsUpdate(); }
 void AssWebUIMessageHandler::OnPendingApprovalChanged() {
   PushSettingsUpdate();
+}
+
+void AssWebUIMessageHandler::OnAgentAuditEvent(const base::DictValue &entry) {
+  if (!IsJavascriptAllowed() ||
+      !(allow_agent_writes_ || allow_settings_writes_)) {
+    return;
+  }
+  FireWebUIListener("ass-agent-activity", entry);
+}
+
+void AssWebUIMessageHandler::OnAgentReplayProgress(
+    const base::DictValue &progress) {
+  if (!IsJavascriptAllowed() || !allow_agent_writes_) {
+    return;
+  }
+  FireWebUIListener("ass-agent-replay-progress", progress);
 }
 
 void AssWebUIMessageHandler::OnURLVisited(
@@ -2195,7 +2253,8 @@ void AssWebUIMessageHandler::HandleUpdaterCheck(const base::ListValue &args) {
   }
   AllowJavascript();
   Profile *profile = Profile::FromWebUI(web_ui());
-  if (!profile || profile->IsOffTheRecord() || !allow_settings_writes_ ||
+  const bool permitted = allow_settings_writes_ || allow_about_access_;
+  if (!profile || profile->IsOffTheRecord() || !permitted ||
       welcome_gated_ || IsWelcomeLocked(profile)) {
     RejectJavascriptCallback(args[0],
                              base::Value("update check not permitted"));
@@ -2205,6 +2264,79 @@ void AssWebUIMessageHandler::HandleUpdaterCheck(const base::ListValue &args) {
       profile,
       base::BindOnce(&AssWebUIMessageHandler::OnUpdaterCheckDone,
                      weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::HandleUpdaterStage(const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const bool permitted = allow_settings_writes_ || allow_about_access_;
+  if (!profile || profile->IsOffTheRecord() || !permitted ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0],
+                             base::Value("update staging not permitted"));
+    return;
+  }
+  StageDualPqUpdate(
+      profile,
+      base::BindOnce(&AssWebUIMessageHandler::OnUpdaterCheckDone,
+                     weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::HandleUpdaterApply(const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const bool permitted = allow_settings_writes_ || allow_about_access_;
+  if (!profile || profile->IsOffTheRecord() || !permitted ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0],
+                             base::Value("update install not permitted"));
+    return;
+  }
+  bool relaunch = true;
+  if (args.size() >= 2 && args[1].is_dict()) {
+    relaunch = args[1].GetDict().FindBool("relaunch").value_or(true);
+  }
+  ApplyStagedUpdateAndRelaunch(
+      profile, relaunch,
+      base::BindOnce(&AssWebUIMessageHandler::OnUpdaterCheckDone,
+                     weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::HandleUpdaterSetFeedUrl(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !allow_settings_writes_ ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0],
+                             base::Value("update endpoint change not permitted"));
+    return;
+  }
+  const std::string *raw_url = args[1].GetDict().FindString("url");
+  std::string canonical;
+  if (!raw_url || !ValidateCustomUpdateFeedUrl(*raw_url, &canonical)) {
+    RejectJavascriptCallback(
+        args[0],
+        base::Value("invalid update feed URL (must be https:// or blank for default)"));
+    return;
+  }
+  Profile *orig = profile->GetOriginalProfile();
+  if (PrefService *prefs = orig ? orig->GetPrefs() : profile->GetPrefs()) {
+    prefs->SetString(kPrefUpdaterFeedUrl, canonical);
+  }
+  base::DictValue res;
+  res.Set("ok", true);
+  res.Set("settings", BuildSettingsSnapshot(profile));
+  ResolveJavascriptCallback(args[0], base::Value(std::move(res)));
 }
 
 void AssWebUIMessageHandler::OnUpdaterCheckDone(std::string callback_id,
@@ -2412,6 +2544,148 @@ void AssWebUIMessageHandler::HandleGetAgentAuditLog(
   AllowJavascript();
   Profile *profile = Profile::FromWebUI(web_ui());
   ResolveJavascriptCallback(args[0], base::Value(ReadAgentAuditTail(profile)));
+}
+
+void AssWebUIMessageHandler::OnAgentReplayResult(std::string callback_id,
+                                                 base::DictValue result) {
+  if (!IsJavascriptAllowed()) {
+    return;
+  }
+  ResolveJavascriptCallback(base::Value(callback_id),
+                            base::Value(std::move(result)));
+}
+
+void AssWebUIMessageHandler::HandleListAgentReplays(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !allow_agent_writes_ ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("replay access not permitted"));
+    return;
+  }
+  auto *agent_service =
+      ass_agent::AssAgentServiceFactory::GetForProfile(profile);
+  if (!agent_service) {
+    base::DictValue empty;
+    empty.Set("ok", true);
+    empty.Set("replays", base::ListValue());
+    empty.Set("recordedTabs", base::ListValue());
+    ResolveJavascriptCallback(args[0], base::Value(std::move(empty)));
+    return;
+  }
+  agent_service->ListAgentReplays(
+      base::BindOnce(&AssWebUIMessageHandler::OnAgentReplayResult,
+                     weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::HandleSaveAgentReplay(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !allow_agent_writes_ ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("replay write not permitted"));
+    return;
+  }
+  auto *agent_service =
+      ass_agent::AssAgentServiceFactory::GetForProfile(profile);
+  if (!agent_service) {
+    RejectJavascriptCallback(args[0], base::Value("agent service unavailable"));
+    return;
+  }
+  const base::DictValue &d = args[1].GetDict();
+  auto cb = base::BindOnce(&AssWebUIMessageHandler::OnAgentReplayResult,
+                           weak_factory_.GetWeakPtr(), args[0].GetString());
+  if (std::optional<int> tab_id = d.FindInt("tabId"); tab_id && *tab_id > 0) {
+    const std::string *title = d.FindString("title");
+    agent_service->SaveRecordedTabAsReplay(
+        static_cast<uint32_t>(*tab_id), title ? *title : std::string(),
+        std::move(cb));
+    return;
+  }
+  const std::string *raw_json = d.FindString("rawJson");
+  if (!raw_json || raw_json->empty()) {
+    RejectJavascriptCallback(args[0], base::Value("missing recipe JSON"));
+    return;
+  }
+  const std::string *pref_id = d.FindString("id");
+  agent_service->SaveAgentReplay(pref_id ? *pref_id : std::string(), *raw_json,
+                                 std::move(cb));
+}
+
+void AssWebUIMessageHandler::HandleDeleteAgentReplay(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !allow_agent_writes_ ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("replay delete not permitted"));
+    return;
+  }
+  const std::string *replay_id = args[1].GetDict().FindString("id");
+  if (!replay_id || replay_id->empty()) {
+    RejectJavascriptCallback(args[0], base::Value("missing replay id"));
+    return;
+  }
+  auto *agent_service =
+      ass_agent::AssAgentServiceFactory::GetForProfile(profile);
+  if (!agent_service) {
+    RejectJavascriptCallback(args[0], base::Value("agent service unavailable"));
+    return;
+  }
+  agent_service->DeleteAgentReplay(
+      *replay_id,
+      base::BindOnce(
+          [](base::WeakPtr<AssWebUIMessageHandler> self, std::string cb_id,
+             bool deleted) {
+            if (!self || !self->IsJavascriptAllowed()) {
+              return;
+            }
+            base::DictValue res;
+            res.Set("ok", deleted);
+            self->ResolveJavascriptCallback(base::Value(cb_id),
+                                            base::Value(std::move(res)));
+          },
+          weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::HandleRunAgentReplay(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || profile->IsOffTheRecord() || !allow_agent_writes_ ||
+      welcome_gated_ || IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("replay run not permitted"));
+    return;
+  }
+  const std::string *replay_id = args[1].GetDict().FindString("id");
+  if (!replay_id || replay_id->empty()) {
+    RejectJavascriptCallback(args[0], base::Value("missing replay id"));
+    return;
+  }
+  auto *agent_service =
+      ass_agent::AssAgentServiceFactory::GetForProfile(profile);
+  if (!agent_service) {
+    RejectJavascriptCallback(args[0], base::Value("agent service unavailable"));
+    return;
+  }
+  agent_service->StartAgentReplay(
+      *replay_id,
+      base::BindOnce(&AssWebUIMessageHandler::OnAgentReplayResult,
+                     weak_factory_.GetWeakPtr(), args[0].GetString()));
 }
 
 namespace {
@@ -3428,7 +3702,7 @@ void AssWebUIMessageHandler::HandleGetAboutInfo(const base::ListValue &args) {
   }
   AllowJavascript();
   base::DictValue info;
-  info.Set("appVersion", "0.2.0");
+  info.Set("appVersion", CurrentAssAppVersion());
   info.Set("buildChannel", "Official");
   info.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   info.Set("platform", "macOS");
@@ -3442,6 +3716,7 @@ void AssWebUIMessageHandler::HandleGetAboutInfo(const base::ListValue &args) {
   info.Set("license", "BSD-3-Clause");
   info.Set("updaterPolicy", "ML-DSA-87 + SLH-DSA-SHAKE-256f");
   info.Set("mtc", GetMtcTrustStatusDict());
+  info.Set("updater", GetUpdaterStatusDict(Profile::FromWebUI(web_ui())));
   ResolveJavascriptCallback(args[0], base::Value(std::move(info)));
 }
 

@@ -102,6 +102,8 @@ source_set("ass_webui") {
     "ass_pq_throttle.h",
     "ass_pq_updater.cc",
     "ass_pq_updater.h",
+    "ass_pq_verify.cc",
+    "ass_pq_verify.h",
     "ass_session_snapshot.cc",
     "ass_session_snapshot.h",
     "ass_shield_throttle.cc",
@@ -200,9 +202,27 @@ source_set("ass_webui") {
 }
 
 executable("ass_pq_sign") {
-  sources = [ "ass_pq_sign_main.cc" ]
+  sources = [
+    "ass_pq_sign_main.cc",
+    "ass_pq_verify.cc",
+    "ass_pq_verify.h",
+  ]
   deps = [
     "//base",
     "//third_party/boringssl",
+    "//url",
+  ]
+}
+
+executable("ass_pq_updater_unittest") {
+  sources = [
+    "ass_pq_updater_unittest_main.cc",
+    "ass_pq_verify.cc",
+    "ass_pq_verify.h",
+  ]
+  deps = [
+    "//base",
+    "//third_party/boringssl",
+    "//url",
   ]
 }

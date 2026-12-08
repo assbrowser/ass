@@ -45,7 +45,7 @@ git diff --check "$(git hash-object -t tree /dev/null)" HEAD -- \
   chromium crates deploy design/app-icon design/chrome-spec.html \
   design/shell-prototype.html design/tokens.css docs/ARCHITECTURE.md \
   docs/CODEBASE_MAP.md docs/DESIGN.md docs/SELF_HOSTING.md \
-  resources rust-toolchain.toml scripts webui
+  packaging resources rust-toolchain.toml scripts webui
 BAD_TRACKED="$(git ls-files -- ':(glob)**/.DS_Store' ':(glob)**/*.pyc' ':(glob)**/__pycache__/**')"
 if [ -n "$BAD_TRACKED" ]; then
   printf '%s\n' "$BAD_TRACKED" >&2

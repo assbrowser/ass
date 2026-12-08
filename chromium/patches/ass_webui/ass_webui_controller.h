@@ -147,6 +147,18 @@ inline constexpr char kPrefUpdaterLastAppVersion[] =
 inline constexpr char kPrefUpdaterLastCheckedUnix[] =
     "ass.updater.last_checked_unix";
 inline constexpr char kPrefUpdaterLastTls[] = "ass.updater.last_tls";
+inline constexpr char kPrefUpdaterFeedUrl[] = "ass.updater.feed_url";
+inline constexpr char kPrefUpdaterAvailableVersion[] =
+    "ass.updater.available_version";
+inline constexpr char kPrefUpdaterAvailableSha256[] =
+    "ass.updater.available_sha256";
+inline constexpr char kPrefUpdaterAvailableSizeBytes[] =
+    "ass.updater.available_size_bytes";
+inline constexpr char kPrefUpdaterStagedVersion[] =
+    "ass.updater.staged_version";
+inline constexpr char kPrefUpdaterStagedStatus[] = "ass.updater.staged_status";
+inline constexpr char kPrefUpdaterRollbackReason[] =
+    "ass.updater.rollback_reason";
 inline constexpr char kPrefSearchEngine[] = "ass.search.engine";
 inline constexpr char kPrefShortcutSidebar[] = "ass.shortcuts.sidebar_toggle";
 inline constexpr char kPrefShortcutCommandBar[] = "ass.shortcuts.command_bar";

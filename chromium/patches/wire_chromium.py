@@ -771,6 +771,12 @@ void GaiaCookieManagerService::TriggerListAccounts() {
     )
     patch_once(
         browser_main,
+        '#include "chrome/browser/ass_webui/ass_pq_updater.h"',
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
+        '#include "chrome/browser/ass_webui/ass_pq_updater.h"\n#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
+    )
+    patch_once(
+        browser_main,
         "ass_webui::SetSessionSnapshotHooks(",
         """  chrome::SetAssRestoredTabSpaceHooks(
       &ass_webui::ResolveAssRestoredTabSiteInstance,
@@ -837,6 +843,12 @@ void GaiaCookieManagerService::TriggerListAccounts() {
     chrome_extra_part->PostProfileInit(profile, is_initial_profile);
   }
   ass_webui::EnsureSessionSnapshotTracker(profile);""",
+    )
+    patch_once(
+        browser_main,
+        "ass_webui::NotifyUpdaterLaunchStarted(",
+        "  ass_webui::EnsureSessionSnapshotTracker(profile);",
+        "  ass_webui::EnsureSessionSnapshotTracker(profile);\n  ass_webui::NotifyUpdaterLaunchStarted(profile);",
     )
 
     # 4a2. Allow Sec-GPC as a CORS-exempt header so GPC never forces OPTIONS preflights.

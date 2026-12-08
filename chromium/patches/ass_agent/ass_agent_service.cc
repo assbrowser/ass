@@ -27,6 +27,7 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_descriptor_watcher_posix.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -41,7 +42,9 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversion_utils.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -404,11 +407,20 @@ void UpdateRuntimeManifestOnPool(const base::FilePath& manifest_path,
   }
 
   const std::string entry_key = !profile_dir.empty() ? profile_dir : profile_name;
+  std::string replays_dir;
+  if (register_entry && !profile_dir.empty()) {
+    replays_dir = base::FilePath(profile_dir)
+                      .AppendASCII("ass-replays")
+                      .AsUTF8Unsafe();
+  }
   if (register_entry && !socket_path.empty()) {
     base::DictValue entry;
     entry.Set("socket", socket_path);
     entry.Set("profile_name", profile_name);
     entry.Set("profile_dir", profile_dir);
+    if (!replays_dir.empty()) {
+      entry.Set("replays_dir", replays_dir);
+    }
     entry.Set("pid", pid);
     entry.Set("version", kServerVersion);
     entry.Set("updated_at", FormatTimeIso8601(base::Time::Now()));
@@ -419,6 +431,9 @@ void UpdateRuntimeManifestOnPool(const base::FilePath& manifest_path,
 
   root.Set("version", 1);
   root.Set("pid", pid);
+  if (!replays_dir.empty()) {
+    root.Set("replays_dir", replays_dir);
+  }
   root.Set("profiles", std::move(profiles));
 
   std::string encoded;
@@ -972,11 +987,28 @@ struct AssAgentService::SocketConnection {
   bool approved = false;
   bool pending_approval = false;
   bool paused = false;
+  bool is_internal_replay = false;
   size_t in_flight_calls = 0;
   size_t unapproved_refusals = 0;
   std::string live_action;
+  base::TimeTicks call_started_at;
   AgentCapabilities capabilities;
   base::Time connected_at;
+};
+
+struct AssAgentService::InternalReplayJob {
+  uint64_t agent_id = 0;
+  std::string replay_id;
+  std::string title;
+  base::ListValue steps;
+  size_t next_step = 0;
+  uint32_t active_tab_id = 0;
+  std::string last_snapshot;
+  std::string last_url;
+  std::string awaiting_phase;  // "", "open_wait", "step", "auto_snap_then_act"
+  int64_t tokens_saved = 0;
+  base::TimeTicks started_at;
+  base::OnceCallback<void(base::DictValue)> callback;
 };
 
 struct AssAgentService::PersistedClientGrant {
@@ -1839,11 +1871,11 @@ base::WeakPtr<AssAgentService> AssAgentService::GetWeakPtr() {
 bool AssAgentService::CheckAccess(uint64_t agent_id,
                                   std::optional<uint32_t> tab_id) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!IsEnabled()) {
-    return false;
-  }
   auto it = connections_.find(agent_id);
   if (it == connections_.end() || !it->second->approved || it->second->paused) {
+    return false;
+  }
+  if (!it->second->is_internal_replay && !IsEnabled()) {
     return false;
   }
   if (tab_id.has_value()) {
@@ -2071,7 +2103,7 @@ void AssAgentService::PauseAllAgents() {
   }
   std::vector<uint64_t> ids;
   for (const auto& [id, conn] : connections_) {
-    if (conn->approved && !conn->paused) {
+    if (!conn->is_internal_replay && conn->approved && !conn->paused) {
       ids.push_back(id);
     }
   }
@@ -2087,7 +2119,7 @@ void AssAgentService::ResumeAllAgents() {
   }
   std::vector<uint64_t> ids;
   for (const auto& [id, conn] : connections_) {
-    if (conn->approved && conn->paused) {
+    if (!conn->is_internal_replay && conn->approved && conn->paused) {
       ids.push_back(id);
     }
   }
@@ -2100,7 +2132,7 @@ bool AssAgentService::AreAllAgentsPaused() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   bool any_approved = false;
   for (const auto& [_, conn] : connections_) {
-    if (!conn->approved) {
+    if (conn->is_internal_replay || !conn->approved) {
       continue;
     }
     any_approved = true;
@@ -2156,6 +2188,9 @@ std::vector<AgentConnectionInfo> AssAgentService::ListConnections() const {
   std::vector<AgentConnectionInfo> out;
   out.reserve(connections_.size());
   for (const auto& [id, conn] : connections_) {
+    if (conn->is_internal_replay) {
+      continue;
+    }
     AgentConnectionInfo info;
     info.agent_id = id;
     info.client_name = conn->client_name;
@@ -2309,7 +2344,7 @@ bool AssAgentService::QueuePendingAction(uint64_t agent_id,
   req.execute_cb = std::move(execute_cb);
   pending_actions_.emplace(aid, std::move(req));
   AppendAuditLog(agent_id, "consequential_action_gate", tab_id, url.spec(),
-                 "pending_approval:" + reason);
+                 "pending_approval:" + reason, "prompted", 0, summary);
   for (Observer& observer : observers_) {
     observer.OnPendingApprovalChanged();
   }
@@ -2335,7 +2370,7 @@ bool AssAgentService::ApproveAction(uint64_t action_id) {
     return false;
   }
   AppendAuditLog(req.agent_id, "consequential_action_gate", req.tab_id,
-                 req.host, "approved");
+                 req.host, "approved", "approved", 0, req.summary);
   if (req.execute_cb) {
     std::move(req.execute_cb).Run();
   }
@@ -2354,7 +2389,7 @@ void AssAgentService::DenyAction(uint64_t action_id) {
     observer.OnPendingApprovalChanged();
   }
   AppendAuditLog(req.agent_id, "consequential_action_gate", req.tab_id,
-                 req.host, "denied");
+                 req.host, "denied", "denied", 0, req.summary);
   SendFailedReply(req.agent_id, req.id_json,
                   "consequential action denied by the person");
 }
@@ -2709,25 +2744,69 @@ void AssAgentService::AppendAuditLog(uint64_t agent_id,
                                      const std::string& tool,
                                      std::optional<uint32_t> tab_id,
                                      const std::string& url,
-                                     const std::string& outcome) {
+                                     const std::string& outcome,
+                                     std::string_view hitl,
+                                     int64_t tokens_saved,
+                                     std::string_view detail) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!profile_ || !log_task_runner_) {
     return;
   }
   const base::Time now = base::Time::Now();
+  const std::string iso_time = FormatTimeIso8601(now);
+  std::string client_name;
+  int64_t latency_ms = 0;
+  if (auto it = connections_.find(agent_id); it != connections_.end()) {
+    client_name = it->second->client_name;
+    if (!it->second->call_started_at.is_null()) {
+      latency_ms = std::max<int64_t>(
+          0,
+          (base::TimeTicks::Now() - it->second->call_started_at).InMilliseconds());
+    }
+  }
+  std::string domain;
+  if (!url.empty()) {
+    GURL parsed(url);
+    if (parsed.is_valid() && parsed.has_host()) {
+      domain = std::string(parsed.host());
+      if (parsed.has_port()) {
+        domain.push_back(':');
+        domain.append(parsed.port());
+      }
+    }
+  }
+
   base::DictValue entry;
-  entry.Set("time", FormatTimeIso8601(now));
+  entry.Set("time", iso_time);
   entry.Set("ts_ms",
             static_cast<double>(now.InMillisecondsSinceUnixEpoch()));
   entry.Set("agent_id", base::NumberToString(agent_id));
   entry.Set("tool", tool);
+  if (!client_name.empty()) {
+    entry.Set("client", client_name);
+  }
+  if (!domain.empty()) {
+    entry.Set("domain", domain);
+  }
+  if (latency_ms > 0) {
+    entry.Set("latency_ms", static_cast<double>(latency_ms));
+  }
+  if (tokens_saved > 0) {
+    entry.Set("tokens_saved", static_cast<double>(tokens_saved));
+  }
+  if (!hitl.empty()) {
+    entry.Set("hitl", std::string(hitl));
+  }
+  if (!detail.empty()) {
+    entry.Set("detail", SanitizePeerText(detail, 120));
+  }
   if (tab_id.has_value()) {
     entry.Set("tab", base::NumberToString(*tab_id));
     entry.Set("tab_id", static_cast<int>(*tab_id));
   }
   std::string sanitized_url = SanitizeAuditUrl(url);
   if (!sanitized_url.empty()) {
-    entry.Set("url", std::move(sanitized_url));
+    entry.Set("url", sanitized_url);
   }
   entry.Set("outcome", outcome);
   std::string line;
@@ -2739,10 +2818,52 @@ void AssAgentService::AppendAuditLog(uint64_t agent_id,
       base::BindOnce(&WriteAuditLineOnPool,
                      profile_->GetPath().AppendASCII(kAgentAuditLogFileName),
                      std::move(line)));
+
+  base::DictValue ui_entry;
+  ui_entry.Set("time", iso_time);
+  ui_entry.Set("agent_id", base::NumberToString(agent_id));
+  ui_entry.Set("tool", tool);
+  if (tab_id.has_value()) {
+    ui_entry.Set("tab", base::NumberToString(*tab_id));
+  }
+  if (!sanitized_url.empty()) {
+    ui_entry.Set("address", sanitized_url);
+  }
+  ui_entry.Set("outcome", outcome);
+  if (!client_name.empty()) {
+    ui_entry.Set("client", client_name);
+  }
+  if (!domain.empty()) {
+    ui_entry.Set("domain", domain);
+  }
+  if (latency_ms > 0) {
+    ui_entry.Set("latency_ms", static_cast<int>(latency_ms));
+  }
+  if (tokens_saved > 0) {
+    ui_entry.Set("tokens_saved", static_cast<int>(tokens_saved));
+  }
+  if (!hitl.empty()) {
+    ui_entry.Set("hitl", std::string(hitl));
+  }
+  if (!detail.empty()) {
+    ui_entry.Set("detail", SanitizePeerText(detail, 120));
+  }
+  for (Observer& observer : observers_) {
+    observer.OnAgentAuditEvent(ui_entry);
+  }
 }
 
 void AssAgentService::Shutdown() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Cancel any active in-process replays before tearing down connections.
+  std::vector<uint64_t> active_replays;
+  active_replays.reserve(internal_replay_jobs_.size());
+  for (const auto& [rid, _] : internal_replay_jobs_) {
+    active_replays.push_back(rid);
+  }
+  for (uint64_t rid : active_replays) {
+    FinishInternalReplayJob(rid, false, "Browser shutting down");
+  }
   // Stop listener and close client connections FIRST so no new RPCs arrive
   // while sessions/waiters are being torn down.
   StopSocketListener();
@@ -4144,7 +4265,7 @@ void AssAgentService::HandleToolRead(uint64_t agent_id,
         " const total = full.length;"
         " const slice = full.slice(start, start + max);"
         " const next = Math.min(total, start + slice.length);"
-        " return JSON.stringify({slice, total, next, more: next < total, truncated: len >= hardCap});"
+        " return JSON.stringify({slice, total, next, more: next < total, truncated: len >= hardCap, rawHtmlLen: document.body ? document.body.innerHTML.length : total});"
         "})()",
         start, max_chars);
   } else {
@@ -4172,7 +4293,7 @@ void AssAgentService::HandleToolRead(uint64_t agent_id,
         " const total = full.length;"
         " const slice = full.slice(start, start + max);"
         " const next = Math.min(total, start + slice.length);"
-        " return JSON.stringify({slice, total, next, more: next < total});"
+        " return JSON.stringify({slice, total, next, more: next < total, rawHtmlLen: document.body ? document.body.innerHTML.length : total});"
         "})()",
         start, max_chars);
   }
@@ -4250,8 +4371,15 @@ void AssAgentService::HandleToolRead(uint64_t agent_id,
             payload.Set("total", pd.FindInt("total").value_or(0));
             payload.Set("more", pd.FindBool("more").value_or(false));
             payload.Set("next", pd.FindInt("next").value_or(0));
+            const int64_t raw_html_bytes =
+                static_cast<int64_t>(pd.FindInt("rawHtmlLen").value_or(0));
+            const std::string* out_txt = payload.FindString("text");
+            const int64_t out_bytes =
+                out_txt ? static_cast<int64_t>(out_txt->size()) : 0;
+            const int64_t saved_tokens =
+                std::max<int64_t>(0, (raw_html_bytes - out_bytes) / 4);
             self->AppendAuditLog(agent_id, "tab_read", tab_id, post_url.spec(),
-                                 "ok");
+                                 "ok", {}, saved_tokens);
             self->SendOkReply(agent_id, id_json, payload);
           },
           weak_factory_.GetWeakPtr(), agent_id, id_json, tab_id, start,
@@ -4496,8 +4624,16 @@ void AssAgentService::HandleToolSnapshot(uint64_t agent_id,
         payload.Set("more", pd.FindBool("more").value_or(false));
         payload.Set("next", pd.FindInt("next").value_or(0));
 
+        const std::string out_snap =
+            pd.FindString("slice") ? *pd.FindString("slice") : std::string();
+        const int64_t saved_tokens =
+            std::max<int64_t>(
+                0, (static_cast<int64_t>(ax_json.size()) -
+                    static_cast<int64_t>(out_snap.size())) /
+                       4);
         self->snapshots_[{agent_id, tab_id}] = std::move(cached);
-        self->AppendAuditLog(agent_id, "tab_snapshot", tab_id, addr, "ok");
+        self->AppendAuditLog(agent_id, "tab_snapshot", tab_id, addr, "ok", {},
+                             saved_tokens);
         self->SendOkReply(agent_id, id_json, payload);
       },
       weak_factory_.GetWeakPtr(), agent_id, id_json, tab_id, max_chars,
@@ -6866,6 +7002,10 @@ void AssAgentService::SendOkReply(uint64_t agent_id,
                                   const std::string& id_json,
                                   const base::DictValue& payload) {
   EndAgentToolCall(agent_id);
+  if (HandleInternalReplayReply(agent_id, /*ok=*/true, &payload,
+                                std::string())) {
+    return;
+  }
   std::string val_json;
   if (!base::JSONWriter::Write(payload, &val_json)) {
     SendFallbackRpcError(agent_id, id_json);
@@ -6908,6 +7048,9 @@ void AssAgentService::SendFailedReply(uint64_t agent_id,
                                       const std::string& id_json,
                                       const std::string& message) {
   EndAgentToolCall(agent_id);
+  if (HandleInternalReplayReply(agent_id, /*ok=*/false, nullptr, message)) {
+    return;
+  }
   ScopedAgentBytes out;
   if (ass_agent_format_failed(id_json.data(), id_json.size(), message.data(),
                               message.size(), out.out_ptr(),
@@ -7040,8 +7183,11 @@ void AssAgentService::BeginAgentToolCall(uint64_t agent_id,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (auto it = connections_.find(agent_id); it != connections_.end()) {
     ++it->second->in_flight_calls;
+    it->second->call_started_at = base::TimeTicks::Now();
     it->second->live_action = SanitizePeerText(action_text, 72);
-    NotifyTabsChanged();
+    if (!it->second->is_internal_replay) {
+      NotifyTabsChanged();
+    }
   }
 }
 
@@ -7051,7 +7197,7 @@ void AssAgentService::EndAgentToolCall(uint64_t agent_id) {
     if (it->second->in_flight_calls > 0) {
       --it->second->in_flight_calls;
     }
-    if (it->second->in_flight_calls == 0) {
+    if (it->second->in_flight_calls == 0 && !it->second->is_internal_replay) {
       NotifyTabsChanged();
     }
   }
@@ -7541,6 +7687,10 @@ void AssAgentService::HandleToolWebMcpCall(uint64_t agent_id,
 
 void AssAgentService::CloseConnection(uint64_t agent_id, bool keep_tabs) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (internal_replay_jobs_.contains(agent_id)) {
+    FinishInternalReplayJob(agent_id, false, "Replay cancelled");
+    return;
+  }
   std::string prog;
   bool was_approved = false;
   if (auto it = connections_.find(agent_id); it != connections_.end()) {
@@ -7670,6 +7820,813 @@ void AssAgentService::WriteLineToClient(uint64_t agent_id,
 void AssAgentService::NotifyTabsChanged() {
   for (Observer& observer : observers_) {
     observer.OnAgentTabsChanged();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Zero-token recorded recipe storage & in-process execution
+// -----------------------------------------------------------------------------
+
+namespace {
+
+constexpr char kReplaysSubdirName[] = "ass-replays";
+constexpr size_t kMaxSavedReplayBytes = 128 * 1024;
+constexpr size_t kMaxSavedReplayFiles = 64;
+
+std::string SanitizeReplayIdLocal(std::string_view raw) {
+  std::string out;
+  out.reserve(std::min<size_t>(raw.size(), 48));
+  for (unsigned char c : raw) {
+    if (out.size() >= 48) {
+      break;
+    }
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('-');
+    }
+  }
+  while (!out.empty() && out.front() == '-') {
+    out.erase(out.begin());
+  }
+  while (!out.empty() && out.back() == '-') {
+    out.pop_back();
+  }
+  return out.empty() ? std::string("recipe") : out;
+}
+
+std::optional<base::DictValue> ParseRecipeJsonViaRust(
+    std::string_view raw_json) {
+  if (raw_json.empty() || raw_json.size() > kMaxSavedReplayBytes) {
+    return std::nullopt;
+  }
+  ScopedAgentBytes out;
+  int32_t rc = ass_agent_parse_recipe(raw_json.data(), raw_json.size(),
+                                      out.out_ptr(), out.out_len());
+  if (rc != 0 || out.empty()) {
+    return std::nullopt;
+  }
+  auto parsed =
+      base::JSONReader::Read(out.as_string_view(), base::JSON_PARSE_RFC);
+  if (!parsed || !parsed->is_dict()) {
+    return std::nullopt;
+  }
+  return std::move(*parsed).TakeDict();
+}
+
+base::ListValue ListSavedReplaysOnPool(const base::FilePath& dir) {
+  base::ListValue list;
+  if (dir.empty() || !base::DirectoryExists(dir) || base::IsLink(dir)) {
+    return list;
+  }
+  std::vector<std::pair<int64_t, base::DictValue>> items;
+  base::FileEnumerator fe(dir, /*recursive=*/false, base::FileEnumerator::FILES,
+                          FILE_PATH_LITERAL("*.json"));
+  for (base::FilePath path = fe.Next(); !path.empty(); path = fe.Next()) {
+    if (items.size() >= kMaxSavedReplayFiles) {
+      break;
+    }
+    int fd = open(path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+      continue;
+    }
+    base::ScopedFD scoped_fd(fd);
+    struct stat st {};
+    if (fstat(scoped_fd.get(), &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != geteuid() || st.st_size <= 0 ||
+        static_cast<size_t>(st.st_size) > kMaxSavedReplayBytes) {
+      continue;
+    }
+    std::string raw = ReadWholeBoundedFile(scoped_fd.get(), kMaxSavedReplayBytes);
+    std::optional<base::DictValue> validated = ParseRecipeJsonViaRust(raw);
+    if (!validated) {
+      continue;
+    }
+    std::string stem = path.BaseName().RemoveExtension().AsUTF8Unsafe();
+    std::string safe_id = SanitizeReplayIdLocal(stem);
+    validated->Set("id", safe_id);
+    validated->Set("fileName", path.BaseName().AsUTF8Unsafe());
+    validated->Set("rawJson", raw);
+    const int64_t mtime_sec = static_cast<int64_t>(st.st_mtime);
+    validated->Set("updatedUnix", static_cast<double>(mtime_sec));
+    items.emplace_back(mtime_sec, std::move(*validated));
+  }
+  std::sort(items.begin(), items.end(),
+            [](const auto& a, const auto& b) { return a.first > b.first; });
+  for (auto& [_, d] : items) {
+    list.Append(std::move(d));
+  }
+  return list;
+}
+
+base::DictValue SaveReplayOnPool(const base::FilePath& dir,
+                                 std::string safe_id,
+                                 std::string raw_json,
+                                 base::DictValue validated) {
+  base::DictValue res;
+  if (dir.empty() || !EnsurePrivateDirectory(dir)) {
+    res.Set("ok", false);
+    res.Set("error", "Could not initialize private ass-replays directory.");
+    return res;
+  }
+  base::FilePath target = dir.AppendASCII(safe_id + ".json");
+  base::FilePath tmp = dir.AppendASCII(
+      base::StringPrintf(".%s.tmp.%d", safe_id.c_str(), static_cast<int>(getpid())));
+  unlink(tmp.value().c_str());
+  int fd = open(tmp.value().c_str(),
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    res.Set("ok", false);
+    res.Set("error", "Could not stage replay JSON file.");
+    return res;
+  }
+  base::ScopedFD scoped_fd(fd);
+  if (fchmod(scoped_fd.get(), 0600) != 0 ||
+      !base::WriteFileDescriptor(scoped_fd.get(), raw_json)) {
+    scoped_fd.reset();
+    unlink(tmp.value().c_str());
+    res.Set("ok", false);
+    res.Set("error", "Failed writing replay recipe.");
+    return res;
+  }
+  scoped_fd.reset();
+  if (rename(tmp.value().c_str(), target.value().c_str()) != 0) {
+    unlink(tmp.value().c_str());
+    res.Set("ok", false);
+    res.Set("error", "Failed committing replay recipe atomically.");
+    return res;
+  }
+  validated.Set("id", safe_id);
+  validated.Set("fileName", safe_id + ".json");
+  validated.Set("rawJson", raw_json);
+  validated.Set("updatedUnix",
+                static_cast<double>(
+                    base::Time::Now().InMillisecondsSinceUnixEpoch() / 1000));
+  res.Set("ok", true);
+  res.Set("replay", std::move(validated));
+  return res;
+}
+
+bool DeleteReplayOnPool(const base::FilePath& dir, std::string safe_id) {
+  if (dir.empty()) {
+    return false;
+  }
+  int dir_fd = open(dir.value().c_str(),
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (dir_fd < 0) {
+    return false;
+  }
+  base::ScopedFD scoped_dir(dir_fd);
+  std::string fname = safe_id + ".json";
+  return unlinkat(scoped_dir.get(), fname.c_str(), 0) == 0;
+}
+
+std::optional<base::DictValue> LoadSingleReplayOnPool(
+    const base::FilePath& dir,
+    std::string safe_id) {
+  if (dir.empty()) {
+    return std::nullopt;
+  }
+  base::FilePath path = dir.AppendASCII(safe_id + ".json");
+  int fd = open(path.value().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    return std::nullopt;
+  }
+  base::ScopedFD scoped_fd(fd);
+  struct stat st {};
+  if (fstat(scoped_fd.get(), &st) != 0 || !S_ISREG(st.st_mode) ||
+      st.st_uid != geteuid() || st.st_size <= 0 ||
+      static_cast<size_t>(st.st_size) > kMaxSavedReplayBytes) {
+    return std::nullopt;
+  }
+  std::string raw = ReadWholeBoundedFile(scoped_fd.get(), kMaxSavedReplayBytes);
+  std::optional<base::DictValue> validated = ParseRecipeJsonViaRust(raw);
+  if (!validated) {
+    return std::nullopt;
+  }
+  validated->Set("id", safe_id);
+  return validated;
+}
+
+std::optional<std::pair<int32_t, bool>> ParseReplayRefArg(
+    std::string_view raw_ref) {
+  if (base::StartsWith(raw_ref, "@e")) {
+    int32_t alias_id = 0;
+    if (base::StringToInt(raw_ref.substr(2), &alias_id) && alias_id > 0) {
+      return std::make_pair(alias_id, true);
+    }
+    return std::nullopt;
+  }
+  int32_t backend_id = 0;
+  if (base::StringToInt(raw_ref, &backend_id) && backend_id > 0) {
+    return std::make_pair(backend_id, false);
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+base::FilePath AssAgentService::GetReplaysDir() const {
+  if (!profile_ || profile_->GetPath().empty()) {
+    return base::FilePath();
+  }
+  return profile_->GetPath().AppendASCII(kReplaysSubdirName);
+}
+
+void AssAgentService::ListAgentReplays(
+    base::OnceCallback<void(base::DictValue)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::ListValue recorded_tabs;
+  for (const auto& [tab_id, steps] : recorded_actions_) {
+    if (steps.empty()) {
+      continue;
+    }
+    content::WebContents* wc = FindWebContentsByTabId(tab_id);
+    std::string title = wc ? base::UTF16ToUTF8(wc->GetTitle()) : std::string();
+    std::string url = wc ? wc->GetLastCommittedURL().spec() : std::string();
+    if (url.empty()) {
+      for (const RecordedAction& act : steps) {
+        if (!act.url.empty()) {
+          url = act.url;
+          break;
+        }
+      }
+    }
+    base::DictValue rec;
+    rec.Set("tabId", static_cast<int>(tab_id));
+    rec.Set("title", SanitizePeerText(title.empty() ? url : title, 72));
+    rec.Set("url", SanitizeAuditUrl(url));
+    rec.Set("stepCount", static_cast<int>(steps.size()));
+    recorded_tabs.Append(std::move(rec));
+  }
+
+  base::FilePath dir = GetReplaysDir();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ListSavedReplaysOnPool, dir),
+      base::BindOnce(
+          [](base::ListValue recorded,
+             base::OnceCallback<void(base::DictValue)> cb,
+             base::ListValue replays) {
+            base::DictValue out;
+            out.Set("ok", true);
+            out.Set("replays", std::move(replays));
+            out.Set("recordedTabs", std::move(recorded));
+            std::move(cb).Run(std::move(out));
+          },
+          std::move(recorded_tabs), std::move(callback)));
+}
+
+void AssAgentService::SaveAgentReplay(
+    std::string preferred_id,
+    std::string raw_json,
+    base::OnceCallback<void(base::DictValue)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::optional<base::DictValue> validated = ParseRecipeJsonViaRust(raw_json);
+  if (!validated) {
+    base::DictValue err;
+    err.Set("ok", false);
+    err.Set("error",
+            "Recipe rejected: must be version 1 JSON with 1..64 valid web steps.");
+    std::move(callback).Run(std::move(err));
+    return;
+  }
+  const std::string* parsed_id = validated->FindString("id");
+  const std::string safe_id = SanitizeReplayIdLocal(
+      !preferred_id.empty() ? std::string_view(preferred_id)
+                            : (parsed_id ? std::string_view(*parsed_id)
+                                         : std::string_view("recipe")));
+
+  // Re-encode pretty normalized recipe JSON preserving user metadata.
+  base::DictValue canonical_doc;
+  canonical_doc.Set("version", 1);
+  canonical_doc.Set("id", safe_id);
+  if (const std::string* t = validated->FindString("title")) {
+    canonical_doc.Set("title", *t);
+  }
+  if (const std::string* sp = validated->FindString("space")) {
+    canonical_doc.Set("space", *sp);
+  }
+  if (const base::ListValue* st = validated->FindList("steps")) {
+    canonical_doc.Set("steps", st->Clone());
+  }
+  std::string pretty;
+  if (!base::JSONWriter::WriteWithOptions(
+          canonical_doc, base::JSONWriter::OPTIONS_PRETTY_PRINT, &pretty)) {
+    base::DictValue err;
+    err.Set("ok", false);
+    err.Set("error", "Could not encode normalized recipe JSON.");
+    std::move(callback).Run(std::move(err));
+    return;
+  }
+  pretty.push_back('\n');
+
+  base::FilePath dir = GetReplaysDir();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&SaveReplayOnPool, dir, safe_id, std::move(pretty),
+                     std::move(*validated)),
+      std::move(callback));
+}
+
+void AssAgentService::SaveRecordedTabAsReplay(
+    uint32_t tab_id,
+    std::string title,
+    base::OnceCallback<void(base::DictValue)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::ListValue steps;
+  if (auto it = recorded_actions_.find(tab_id); it != recorded_actions_.end()) {
+    for (const RecordedAction& a : it->second) {
+      base::DictValue s;
+      s.Set("action", a.action);
+      if (!a.url.empty()) s.Set("url", a.url);
+      if (!a.space.empty()) s.Set("space", a.space);
+      if (!a.role.empty()) s.Set("role", a.role);
+      if (!a.name.empty()) s.Set("name", a.name);
+      if (!a.text.empty()) s.Set("text", a.text);
+      if (!a.key.empty()) s.Set("key", a.key);
+      if (!a.direction.empty()) s.Set("direction", a.direction);
+      if (a.amount > 0) s.Set("amount", a.amount);
+      if (a.seconds > 0.0) s.Set("seconds", a.seconds);
+      if (a.submit) s.Set("submit", true);
+      steps.Append(std::move(s));
+    }
+  }
+  if (steps.empty()) {
+    content::WebContents* wc = FindWebContentsByTabId(tab_id);
+    if (wc && IsAllowedWebUrl(wc->GetLastCommittedURL())) {
+      base::DictValue open_s;
+      open_s.Set("action", "open");
+      open_s.Set("url", wc->GetLastCommittedURL().spec());
+      steps.Append(std::move(open_s));
+      base::DictValue snap_s;
+      snap_s.Set("action", "snap");
+      steps.Append(std::move(snap_s));
+    }
+  }
+  const std::string safe_id =
+      SanitizeReplayIdLocal(!title.empty() ? title : base::StringPrintf("tab-%u", tab_id));
+  base::DictValue doc;
+  doc.Set("version", 1);
+  doc.Set("id", safe_id);
+  if (!title.empty()) {
+    doc.Set("title", SanitizePeerText(title, 72));
+  }
+  doc.Set("space", "agent");
+  doc.Set("steps", std::move(steps));
+  std::string raw_json;
+  base::JSONWriter::Write(doc, &raw_json);
+  SaveAgentReplay(safe_id, std::move(raw_json), std::move(callback));
+}
+
+void AssAgentService::DeleteAgentReplay(
+    std::string replay_id,
+    base::OnceCallback<void(bool)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::FilePath dir = GetReplaysDir();
+  std::string safe_id = SanitizeReplayIdLocal(replay_id);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&DeleteReplayOnPool, dir, std::move(safe_id)),
+      std::move(callback));
+}
+
+void AssAgentService::StartAgentReplay(
+    std::string replay_id,
+    base::OnceCallback<void(base::DictValue)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!internal_replay_jobs_.empty()) {
+    base::DictValue busy;
+    busy.Set("ok", false);
+    busy.Set("error", "Another replay is currently running.");
+    std::move(callback).Run(std::move(busy));
+    return;
+  }
+  std::string safe_id = SanitizeReplayIdLocal(replay_id);
+  base::FilePath dir = GetReplaysDir();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&LoadSingleReplayOnPool, dir, safe_id),
+      base::BindOnce(&AssAgentService::BeginParsedAgentReplay,
+                     weak_factory_.GetWeakPtr(), safe_id, std::move(callback)));
+}
+
+void AssAgentService::BeginParsedAgentReplay(
+    std::string replay_id,
+    base::OnceCallback<void(base::DictValue)> callback,
+    std::optional<base::DictValue> parsed_recipe) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!parsed_recipe) {
+    base::DictValue err;
+    err.Set("ok", false);
+    err.Set("error", "Replay recipe could not be loaded or validated.");
+    std::move(callback).Run(std::move(err));
+    return;
+  }
+  const base::ListValue* steps_list = parsed_recipe->FindList("steps");
+  if (!steps_list || steps_list->empty()) {
+    base::DictValue err;
+    err.Set("ok", false);
+    err.Set("error", "Replay recipe contains no executable steps.");
+    std::move(callback).Run(std::move(err));
+    return;
+  }
+
+  const uint64_t aid = next_agent_id_++;
+  auto conn = std::make_unique<SocketConnection>();
+  conn->agent_id = aid;
+  conn->is_internal_replay = true;
+  conn->approved = true;
+  conn->initialized = true;
+  conn->peer_pid = static_cast<int32_t>(getpid());
+  const std::string* title_ptr = parsed_recipe->FindString("title");
+  const std::string title =
+      title_ptr && !title_ptr->empty() ? *title_ptr : replay_id;
+  conn->client_name = "Zero-Token Replay · " + SanitizePeerText(title, 48);
+  conn->capabilities.spaces = false;
+  conn->capabilities.knowledge = false;
+  conn->capabilities.handoff = false;
+  conn->capabilities.cdp = false;
+  conn->connected_at = base::Time::Now();
+  connections_.emplace(aid, std::move(conn));
+
+  auto job = std::make_unique<InternalReplayJob>();
+  job->agent_id = aid;
+  job->replay_id = replay_id;
+  job->title = title;
+  job->steps = steps_list->Clone();
+  job->tokens_saved =
+      parsed_recipe->FindInt("estimated_tokens_saved").value_or(0);
+  job->started_at = base::TimeTicks::Now();
+  job->callback = std::move(callback);
+  internal_replay_jobs_.emplace(aid, std::move(job));
+
+  AdvanceInternalReplayJob(aid);
+}
+
+void AssAgentService::DispatchReplayToolCall(uint64_t agent_id,
+                                             const std::string& tool,
+                                             base::DictValue args) {
+  BeginAgentToolCall(agent_id, tool);
+  DispatchToolCall(agent_id, "\"replay\"", tool, args);
+}
+
+void AssAgentService::AdvanceInternalReplayJob(uint64_t agent_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto it = internal_replay_jobs_.find(agent_id);
+  if (it == internal_replay_jobs_.end()) {
+    return;
+  }
+  InternalReplayJob* job = it->second.get();
+  if (job->next_step >= job->steps.size()) {
+    FinishInternalReplayJob(agent_id, true, "Replay completed with zero tokens.");
+    return;
+  }
+
+  const base::DictValue* step = job->steps[job->next_step].GetIfDict();
+  const std::string* action_ptr = step ? step->FindString("action") : nullptr;
+  if (!step || !action_ptr) {
+    FinishInternalReplayJob(agent_id, false, "Malformed replay step.");
+    return;
+  }
+  const std::string& action = *action_ptr;
+
+  base::DictValue progress;
+  progress.Set("replayId", job->replay_id);
+  progress.Set("status", "running");
+  progress.Set("stepIndex", static_cast<int>(job->next_step));
+  progress.Set("stepCount", static_cast<int>(job->steps.size()));
+  progress.Set("action", action);
+  for (Observer& observer : observers_) {
+    observer.OnAgentReplayProgress(progress);
+  }
+
+  if (action == "open") {
+    const std::string* url = step->FindString("url");
+    if (!url) {
+      FinishInternalReplayJob(agent_id, false, "Open step missing URL.");
+      return;
+    }
+    base::DictValue args;
+    args.Set("address", *url);
+    args.Set("space", "agent");
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_open", std::move(args));
+    return;
+  }
+
+  if (job->active_tab_id == 0) {
+    FinishInternalReplayJob(agent_id, false,
+                            "Replay requires an open or navigated tab first.");
+    return;
+  }
+
+  if (action == "navigate") {
+    const std::string* url = step->FindString("url");
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("address", url ? *url : "");
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_navigate", std::move(args));
+    return;
+  }
+
+  if (action == "wait") {
+    double secs = step->FindDouble("seconds").value_or(1.0);
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("seconds", secs);
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_wait", std::move(args));
+    return;
+  }
+
+  if (action == "snap") {
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("interactive", true);
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_snapshot", std::move(args));
+    return;
+  }
+
+  if (action == "read") {
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("format", "markdown");
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_read", std::move(args));
+    return;
+  }
+
+  if (action == "key") {
+    const std::string* key = step->FindString("key");
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("key", key ? *key : "Enter");
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_key", std::move(args));
+    return;
+  }
+
+  if (action == "scroll") {
+    const std::string* dir = step->FindString("direction");
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("direction", dir ? *dir : "down");
+    args.Set("amount", step->FindInt("amount").value_or(600));
+    job->awaiting_phase = "step";
+    DispatchReplayToolCall(agent_id, "tab_scroll", std::move(args));
+    return;
+  }
+
+  if (action == "click" || action == "type") {
+    std::string resolved_ref;
+    if (const std::string* raw_ref = step->FindString("ref")) {
+      resolved_ref = *raw_ref;
+    } else if (const std::string* role = step->FindString("role");
+               role && step->FindString("name") && !job->last_snapshot.empty()) {
+      const std::string* name = step->FindString("name");
+      ScopedAgentBytes ref_bytes;
+      if (ass_agent_resolve_semantic_ref(
+              job->last_snapshot.data(), job->last_snapshot.size(),
+              role->data(), role->size(), name->data(), name->size(),
+              ref_bytes.out_ptr(), ref_bytes.out_len()) == 0 &&
+          !ref_bytes.empty()) {
+        resolved_ref = ref_bytes.to_string();
+      }
+    }
+    if (resolved_ref.empty()) {
+      base::DictValue args;
+      args.Set("id", static_cast<int>(job->active_tab_id));
+      args.Set("interactive", true);
+      job->awaiting_phase = "auto_snap_then_act";
+      DispatchReplayToolCall(agent_id, "tab_snapshot", std::move(args));
+      return;
+    }
+    std::optional<std::pair<int32_t, bool>> ref_arg =
+        ParseReplayRefArg(resolved_ref);
+    if (!ref_arg) {
+      FinishInternalReplayJob(agent_id, false,
+                              "Replay target reference was invalid.");
+      return;
+    }
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("ref", ref_arg->first);
+    args.Set("ref_is_alias", ref_arg->second);
+    if (action == "type") {
+      const std::string* text = step->FindString("text");
+      args.Set("text", text ? *text : "");
+      args.Set("submit", step->FindBool("submit").value_or(false));
+      job->awaiting_phase = "step";
+      DispatchReplayToolCall(agent_id, "tab_type", std::move(args));
+    } else {
+      job->awaiting_phase = "step";
+      DispatchReplayToolCall(agent_id, "tab_click", std::move(args));
+    }
+    return;
+  }
+
+  FinishInternalReplayJob(agent_id, false, "Unsupported replay step: " + action);
+}
+
+bool AssAgentService::HandleInternalReplayReply(
+    uint64_t agent_id,
+    bool ok,
+    const base::DictValue* payload,
+    const std::string& error_message) {
+  auto it = internal_replay_jobs_.find(agent_id);
+  if (it == internal_replay_jobs_.end()) {
+    return false;
+  }
+  InternalReplayJob* job = it->second.get();
+  if (!ok) {
+    FinishInternalReplayJob(
+        agent_id, false,
+        error_message.empty() ? "Replay step failed." : error_message);
+    return true;
+  }
+
+  if (payload) {
+    if (const std::string* snap = payload->FindString("snapshot")) {
+      job->last_snapshot = *snap;
+    }
+    if (const std::string* addr = payload->FindString("address")) {
+      job->last_url = *addr;
+    }
+  }
+
+  if (job->awaiting_phase == "auto_snap_then_act") {
+    const base::DictValue* step = job->steps[job->next_step].GetIfDict();
+    const std::string* role = step ? step->FindString("role") : nullptr;
+    const std::string* name = step ? step->FindString("name") : nullptr;
+    const std::string* action_ptr = step ? step->FindString("action") : nullptr;
+    std::string resolved;
+    if (role && name && !job->last_snapshot.empty()) {
+      ScopedAgentBytes ref_bytes;
+      if (ass_agent_resolve_semantic_ref(
+              job->last_snapshot.data(), job->last_snapshot.size(),
+              role->data(), role->size(), name->data(), name->size(),
+              ref_bytes.out_ptr(), ref_bytes.out_len()) == 0 &&
+          !ref_bytes.empty()) {
+        resolved = ref_bytes.to_string();
+      }
+    }
+    if (resolved.empty() || !action_ptr) {
+      FinishInternalReplayJob(
+          agent_id, false,
+          "Could not resolve target element in live page snapshot.");
+      return true;
+    }
+    std::optional<std::pair<int32_t, bool>> ref_arg =
+        ParseReplayRefArg(resolved);
+    if (!ref_arg) {
+      FinishInternalReplayJob(agent_id, false, "Invalid resolved target ref.");
+      return true;
+    }
+    base::DictValue args;
+    args.Set("id", static_cast<int>(job->active_tab_id));
+    args.Set("ref", ref_arg->first);
+    args.Set("ref_is_alias", ref_arg->second);
+    job->awaiting_phase = "step";
+    if (*action_ptr == "type") {
+      const std::string* text = step->FindString("text");
+      args.Set("text", text ? *text : "");
+      args.Set("submit", step->FindBool("submit").value_or(false));
+      DispatchReplayToolCall(agent_id, "tab_type", std::move(args));
+    } else {
+      DispatchReplayToolCall(agent_id, "tab_click", std::move(args));
+    }
+    return true;
+  }
+
+  if (job->awaiting_phase == "open_wait") {
+    job->awaiting_phase.clear();
+    job->next_step++;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&AssAgentService::AdvanceInternalReplayJob,
+                                  weak_factory_.GetWeakPtr(), agent_id));
+    return true;
+  }
+
+  const base::DictValue* cur_step =
+      (job->next_step < job->steps.size())
+          ? job->steps[job->next_step].GetIfDict()
+          : nullptr;
+  const std::string* cur_act =
+      cur_step ? cur_step->FindString("action") : nullptr;
+  if (cur_act && *cur_act == "open" && payload) {
+    if (std::optional<int> opened_id = payload->FindInt("id")) {
+      job->active_tab_id = static_cast<uint32_t>(*opened_id);
+    }
+    if (const std::string* url = cur_step->FindString("url")) {
+      job->last_url = *url;
+    }
+  } else if (cur_act && *cur_act == "navigate" && cur_step) {
+    if (const std::string* url = cur_step->FindString("url")) {
+      job->last_url = *url;
+    }
+    job->last_snapshot.clear();
+  }
+
+  const bool needs_auto_wait =
+      cur_act && (*cur_act == "open" || *cur_act == "navigate") &&
+      (job->next_step + 1 < job->steps.size()) &&
+      job->steps[job->next_step + 1].is_dict() &&
+      job->steps[job->next_step + 1].GetDict().FindString("action") &&
+      *job->steps[job->next_step + 1].GetDict().FindString("action") != "wait";
+
+  if (needs_auto_wait && job->active_tab_id > 0) {
+    job->awaiting_phase = "open_wait";
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<AssAgentService> self, uint64_t aid,
+               uint32_t tid) {
+              if (!self || !self->internal_replay_jobs_.contains(aid)) {
+                return;
+              }
+              base::DictValue wargs;
+              wargs.Set("id", static_cast<int>(tid));
+              wargs.Set("seconds", 8.0);
+              self->DispatchReplayToolCall(aid, "tab_wait", std::move(wargs));
+            },
+            weak_factory_.GetWeakPtr(), agent_id, job->active_tab_id),
+        base::Milliseconds(40));
+    return true;
+  }
+
+  job->next_step++;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&AssAgentService::AdvanceInternalReplayJob,
+                                weak_factory_.GetWeakPtr(), agent_id));
+  return true;
+}
+
+void AssAgentService::FinishInternalReplayJob(uint64_t agent_id,
+                                              bool ok,
+                                              const std::string& message) {
+  auto node = internal_replay_jobs_.extract(agent_id);
+  if (node.empty()) {
+    return;
+  }
+  std::unique_ptr<InternalReplayJob> job = std::move(node.mapped());
+  const int64_t elapsed_ms = std::max<int64_t>(
+      0, (base::TimeTicks::Now() - job->started_at).InMilliseconds());
+  const int steps_executed = static_cast<int>(
+      std::min(job->next_step, job->steps.size()));
+
+  if (auto cit = connections_.find(agent_id); cit != connections_.end()) {
+    cit->second->call_started_at = job->started_at;
+  }
+  AppendAuditLog(
+      agent_id, "replay_run",
+      job->active_tab_id > 0 ? std::optional<uint32_t>(job->active_tab_id)
+                             : std::nullopt,
+      job->last_url, ok ? "ok" : "failed", {},
+      ok ? job->tokens_saved : 0, job->title);
+
+  // Release internal socket connection cleanly while keeping any opened tab
+  // inspectable in Agent Space.
+  connections_.erase(agent_id);
+  std::erase_if(pending_handoffs_,
+                [agent_id](const auto& kv) { return kv.second.agent_id == agent_id; });
+  std::erase_if(pending_actions_,
+                [agent_id](const auto& kv) { return kv.second.agent_id == agent_id; });
+  std::erase_if(snapshots_,
+                [agent_id](const auto& kv) { return kv.first.first == agent_id; });
+  for (auto& [tab_id, weak_wc] : tab_index_) {
+    if (!weak_wc) {
+      continue;
+    }
+    if (auto* tag = AgentTabTag::FromWebContents(weak_wc.get());
+        tag && tag->agent_id() == agent_id) {
+      tag->ClearAgent(/*keep_owner_program=*/false);
+    }
+  }
+
+  base::DictValue progress;
+  progress.Set("replayId", job->replay_id);
+  progress.Set("status", ok ? "completed" : "failed");
+  progress.Set("stepIndex", steps_executed);
+  progress.Set("stepCount", static_cast<int>(job->steps.size()));
+  progress.Set("elapsedMs", static_cast<int>(elapsed_ms));
+  progress.Set("tokensSaved", static_cast<int>(ok ? job->tokens_saved : 0));
+  progress.Set("finalUrl", SanitizeAuditUrl(job->last_url));
+  progress.Set("message", message);
+  for (Observer& observer : observers_) {
+    observer.OnAgentReplayProgress(progress);
+  }
+
+  base::DictValue result = progress.Clone();
+  result.Set("ok", ok);
+  if (!ok) {
+    result.Set("error", message);
+  }
+  if (job->callback) {
+    std::move(job->callback).Run(std::move(result));
   }
 }
 

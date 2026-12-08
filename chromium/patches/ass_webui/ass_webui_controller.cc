@@ -663,6 +663,13 @@ void AssWebUIController::RegisterProfilePrefs(
   registry->RegisterStringPref(kPrefUpdaterLastAppVersion, std::string());
   registry->RegisterInt64Pref(kPrefUpdaterLastCheckedUnix, 0);
   registry->RegisterStringPref(kPrefUpdaterLastTls, std::string());
+  registry->RegisterStringPref(kPrefUpdaterFeedUrl, std::string());
+  registry->RegisterStringPref(kPrefUpdaterAvailableVersion, std::string());
+  registry->RegisterStringPref(kPrefUpdaterAvailableSha256, std::string());
+  registry->RegisterInt64Pref(kPrefUpdaterAvailableSizeBytes, 0);
+  registry->RegisterStringPref(kPrefUpdaterStagedVersion, std::string());
+  registry->RegisterStringPref(kPrefUpdaterStagedStatus, std::string());
+  registry->RegisterStringPref(kPrefUpdaterRollbackReason, std::string());
   registry->RegisterStringPref(kPrefSearchEngine, "google");
   registry->RegisterBooleanPref(kPrefShortcutSidebar, true);
   registry->RegisterBooleanPref(kPrefShortcutCommandBar, true);

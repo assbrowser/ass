@@ -551,6 +551,7 @@ def isolated_app(
     extra_args: list[str] | None = None,
     prefs: dict | None = None,
     enable_debug_port: bool = True,
+    extra_env: dict[str, str] | None = None,
 ):
     check_machine_health()
     tmp_root = tempfile.mkdtemp(prefix="ass-baseline-")
@@ -572,6 +573,8 @@ def isolated_app(
     env["HOME"] = home_dir
     env["MAC_CHROMIUM_TMPDIR"] = chromium_tmp
     env["NO_PROXY"] = "127.0.0.1"
+    if extra_env:
+        env.update(extra_env)
 
     cmd = [
         app_bin,

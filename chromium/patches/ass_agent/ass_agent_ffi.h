@@ -158,6 +158,25 @@ int32_t ass_agent_strip_invisible(const char* text_ptr,
                                   uint8_t** out_ptr,
                                   size_t* out_len);
 
+// Validates and normalizes a zero-token replay recipe JSON string, returning
+// sanitized JSON `{ok, version, id, title, space, domain, step_count,
+// estimated_tokens_saved, steps}`. Returns 0 on success.
+int32_t ass_agent_parse_recipe(const char* recipe_json_ptr,
+                               size_t recipe_json_len,
+                               uint8_t** out_json_ptr,
+                               size_t* out_json_len);
+
+// Resolves a semantic `(role, name)` target inside a redacted snapshot outline
+// to a `@eN` alias. Returns 0 and writes `@eN` on match, 1 on no match, or <0 on error.
+int32_t ass_agent_resolve_semantic_ref(const char* outline_ptr,
+                                       size_t outline_len,
+                                       const char* role_ptr,
+                                       size_t role_len,
+                                       const char* name_ptr,
+                                       size_t name_len,
+                                       uint8_t** out_ref_ptr,
+                                       size_t* out_ref_len);
+
 #ifdef __cplusplus
 }  // extern "C"
 

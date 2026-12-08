@@ -153,6 +153,24 @@ std::optional<base::DictValue> ParseAuditLine(std::string_view line) {
   } else {
     clean.Set("outcome", "ok");
   }
+  if (const std::string *client = raw.FindString("client")) {
+    clean.Set("client", *client);
+  }
+  if (const std::string *domain = raw.FindString("domain")) {
+    clean.Set("domain", *domain);
+  }
+  if (const std::string *hitl = raw.FindString("hitl")) {
+    clean.Set("hitl", *hitl);
+  }
+  if (const std::string *detail = raw.FindString("detail")) {
+    clean.Set("detail", *detail);
+  }
+  if (std::optional<double> lat = raw.FindDouble("latency_ms")) {
+    clean.Set("latency_ms", static_cast<int>(*lat));
+  }
+  if (std::optional<double> tok = raw.FindDouble("tokens_saved")) {
+    clean.Set("tokens_saved", static_cast<int>(*tok));
+  }
   return clean;
 }
 

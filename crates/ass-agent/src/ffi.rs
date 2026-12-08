@@ -1015,6 +1015,80 @@ pub unsafe extern "C" fn ass_agent_strip_invisible(
     .unwrap_or(ERR_PANIC)
 }
 
+/// Validates and normalizes a zero-token replay recipe JSON document.
+///
+/// # Safety
+/// `recipe_json_ptr`/`recipe_json_len` and out pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ass_agent_parse_recipe(
+    recipe_json_ptr: *const c_char,
+    recipe_json_len: usize,
+    out_json_ptr: *mut *mut u8,
+    out_json_len: *mut usize,
+) -> i32 {
+    // SAFETY: initializes output slots before work.
+    unsafe { init_out_bytes(out_json_ptr, out_json_len) };
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: bounds checked by `read_utf8`.
+        let Ok(raw) = (unsafe {
+            read_utf8(
+                recipe_json_ptr,
+                recipe_json_len,
+                crate::replay::MAX_RECIPE_BYTES,
+            )
+        }) else {
+            return ERR_INVALID_ARGS;
+        };
+        let Ok(validated) = crate::replay::parse_recipe(raw) else {
+            return ERR_INVALID_JSON;
+        };
+        let encoded = serde_json::to_vec(&validated).unwrap_or_default();
+        // SAFETY: output pointers validated in `write_out_bytes`.
+        unsafe { write_out_bytes(encoded, out_json_ptr, out_json_len) }
+    }))
+    .unwrap_or(ERR_PANIC)
+}
+
+/// Resolves a semantic `(role, name)` target inside a redacted snapshot outline to `@eN`.
+/// Returns `0` + ref bytes on match, `1` if not found, or `< 0` on invalid input.
+///
+/// # Safety
+/// All pointer/len inputs must be valid UTF-8 buffers and valid out pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ass_agent_resolve_semantic_ref(
+    outline_ptr: *const c_char,
+    outline_len: usize,
+    role_ptr: *const c_char,
+    role_len: usize,
+    name_ptr: *const c_char,
+    name_len: usize,
+    out_ref_ptr: *mut *mut u8,
+    out_ref_len: *mut usize,
+) -> i32 {
+    // SAFETY: initializes output slots before work.
+    unsafe { init_out_bytes(out_ref_ptr, out_ref_len) };
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: bounds checked by `read_utf8`.
+        let Ok(outline) = (unsafe { read_utf8(outline_ptr, outline_len, MAX_TEXT_BYTES) }) else {
+            return ERR_INVALID_ARGS;
+        };
+        // SAFETY: bounds checked by `read_utf8`.
+        let Ok(role) = (unsafe { read_utf8(role_ptr, role_len, 256) }) else {
+            return ERR_INVALID_ARGS;
+        };
+        // SAFETY: bounds checked by `read_utf8`.
+        let Ok(name) = (unsafe { read_utf8(name_ptr, name_len, 4096) }) else {
+            return ERR_INVALID_ARGS;
+        };
+        let Some(ref_val) = crate::replay::resolve_semantic_ref(outline, role, name) else {
+            return 1;
+        };
+        // SAFETY: output pointers validated in `write_out_bytes`.
+        unsafe { write_out_bytes(ref_val.into_bytes(), out_ref_ptr, out_ref_len) }
+    }))
+    .unwrap_or(ERR_PANIC)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1524,5 +1598,34 @@ mod tests {
         };
         assert_eq!(rc, 0);
         assert_eq!(take_rust_string(out_ptr, out_len), "HelloWorld");
+
+        let recipe = br#"{"version":1,"id":"Demo Flow","steps":[{"action":"open","url":"http://127.0.0.1:9000/"},{"action":"click","role":"button","name":"Go"}]}"#;
+        let prc = unsafe {
+            ass_agent_parse_recipe(
+                recipe.as_ptr().cast(),
+                recipe.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(prc, 0);
+        let parsed_recipe = take_rust_string(out_ptr, out_len);
+        assert!(parsed_recipe.contains("\"step_count\":2"));
+
+        let snap = b"- link \"Home\" [ref=@e1]\n- button \"Go\" [ref=@e3]\n";
+        let rrc = unsafe {
+            ass_agent_resolve_semantic_ref(
+                snap.as_ptr().cast(),
+                snap.len(),
+                b"button".as_ptr().cast(),
+                6,
+                b"Go".as_ptr().cast(),
+                2,
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(rrc, 0);
+        assert_eq!(take_rust_string(out_ptr, out_len), "@e3");
     }
 }

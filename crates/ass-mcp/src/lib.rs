@@ -23,6 +23,7 @@ use std::thread;
 
 pub mod http_bridge;
 pub mod replay;
+pub mod updater;
 
 pub(crate) const CLI_VERSION: &str = "158.0.8127.109";
 
@@ -2029,6 +2030,12 @@ pub fn run_cli(force_mcp: bool) -> ExitCode {
         }
         eprintln!("ass: usage: ass skill install [--dir <path>]");
         return ExitCode::FAILURE;
+    }
+    if cmd_args.first().map(String::as_str) == Some("update-apply") {
+        return updater::run_update_apply(&cmd_args[1..]);
+    }
+    if cmd_args.first().map(String::as_str) == Some("update-rollback") {
+        return updater::run_update_rollback(&cmd_args[1..]);
     }
 
     let (tool_name, args_json) = match build_cli_tool_call(&cmd_args) {

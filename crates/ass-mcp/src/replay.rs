@@ -538,7 +538,18 @@ pub fn run_record(sock_path: &Path, tab_id: u32, out_path: &Path) -> Result<Stri
             json_quote(&url)
         )
     };
+    write_private_recipe_atomic(out_path, recipe.as_bytes())?;
+    let _ = mirror_recipe_to_runtime_replays_dir(sock_path, out_path, recipe.as_bytes());
+    Ok(format!(
+        "{{\"ok\":true,\"recorded_tab\":{tab_id},\"steps_recorded\":{recorded_count},\"url\":{},\"recipe\":{}}}",
+        json_quote(&url),
+        json_quote(&out_path.display().to_string())
+    ))
+}
+
+fn write_private_recipe_atomic(out_path: &Path, content: &[u8]) -> Result<(), String> {
     let tmp = out_path.with_extension(format!("tmp.{}", std::process::id()));
+    let _ = fs::remove_file(&tmp);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -546,10 +557,7 @@ pub fn run_record(sock_path: &Path, tab_id: u32, out_path: &Path) -> Result<Stri
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
-    if let Err(e) = file
-        .write_all(recipe.as_bytes())
-        .and_then(|_| file.sync_all())
-    {
+    if let Err(e) = file.write_all(content).and_then(|_| file.sync_all()) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("write failed: {e}"));
     }
@@ -559,11 +567,100 @@ pub fn run_record(sock_path: &Path, tab_id: u32, out_path: &Path) -> Result<Stri
         let _ = fs::remove_file(&tmp);
         return Err(format!("rename failed: {e}"));
     }
-    Ok(format!(
-        "{{\"ok\":true,\"recorded_tab\":{tab_id},\"steps_recorded\":{recorded_count},\"url\":{},\"recipe\":{}}}",
-        json_quote(&url),
-        json_quote(&out_path.display().to_string())
-    ))
+    Ok(())
+}
+
+fn mirror_recipe_to_runtime_replays_dir(
+    sock_path: &Path,
+    out_path: &Path,
+    content: &[u8],
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = unsafe { libc::geteuid() };
+    let mut candidates = Vec::new();
+    for env_key in ["ASS_RUNTIME_MANIFEST", "ASS_AGENT_RUNTIME"] {
+        if let Ok(p) = std::env::var(env_key)
+            && !p.is_empty()
+        {
+            candidates.push(std::path::PathBuf::from(p));
+        }
+    }
+    candidates.push(sock_path.with_file_name("runtime.json"));
+    for home_key in ["CFFIXED_USER_HOME", "HOME"] {
+        if let Ok(home) = std::env::var(home_key)
+            && !home.is_empty()
+        {
+            candidates.push(
+                std::path::PathBuf::from(&home)
+                    .join(".config")
+                    .join("ass")
+                    .join("runtime.json"),
+            );
+            candidates.push(
+                std::path::PathBuf::from(&home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("Ass")
+                    .join("runtime.json"),
+            );
+        }
+    }
+    let mut replays_dir: Option<std::path::PathBuf> = None;
+    for cand in candidates {
+        let Ok(meta) = fs::symlink_metadata(&cand) else {
+            continue;
+        };
+        if meta.file_type().is_symlink()
+            || !meta.is_file()
+            || meta.uid() != uid
+            || meta.len() > 64 * 1024
+        {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(&cand)
+            && let Some(dir) = extract_json_string_after(&raw, "\"replays_dir\"")
+            && !dir.is_empty()
+        {
+            replays_dir = Some(std::path::PathBuf::from(dir));
+            break;
+        }
+    }
+    let Some(dir) = replays_dir else {
+        return Ok(());
+    };
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("create replays dir: {e}"))?;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    let dmeta = fs::symlink_metadata(&dir).map_err(|e| format!("stat replays dir: {e}"))?;
+    if dmeta.file_type().is_symlink() || !dmeta.is_dir() || dmeta.uid() != uid {
+        return Err("replays_dir failed safety check".to_owned());
+    }
+    let stem = out_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("recipe");
+    let safe_stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(48)
+        .collect();
+    let final_stem = if safe_stem.trim_matches('-').is_empty() {
+        "recipe"
+    } else {
+        safe_stem.trim_matches('-')
+    };
+    let dest = dir.join(format!("{final_stem}.json"));
+    if fs::canonicalize(out_path).ok() == fs::canonicalize(&dest).ok() {
+        return Ok(());
+    }
+    write_private_recipe_atomic(&dest, content)
 }
 
 fn find_matching_bracket(s: &str) -> Option<usize> {

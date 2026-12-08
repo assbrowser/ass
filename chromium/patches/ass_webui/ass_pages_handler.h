@@ -76,6 +76,8 @@ class AssWebUIMessageHandler
   void OnAgentAccessChanged(bool enabled) override;
   void OnAgentTabsChanged() override;
   void OnPendingApprovalChanged() override;
+  void OnAgentAuditEvent(const base::DictValue& entry) override;
+  void OnAgentReplayProgress(const base::DictValue& progress) override;
 
   // history::HistoryServiceObserver:
   void OnURLVisited(history::HistoryService* history_service,
@@ -142,6 +144,9 @@ class AssWebUIMessageHandler
   void HandleSyncPqPairRespond(const base::ListValue& args);
   void HandleSyncPqPairFinish(const base::ListValue& args);
   void HandleUpdaterCheck(const base::ListValue& args);
+  void HandleUpdaterStage(const base::ListValue& args);
+  void HandleUpdaterApply(const base::ListValue& args);
+  void HandleUpdaterSetFeedUrl(const base::ListValue& args);
   void OnUpdaterCheckDone(std::string callback_id, base::DictValue result);
   void HandleStopAllAgents(const base::ListValue& args);
   void HandleSetAgentCapabilities(const base::ListValue& args);
@@ -150,6 +155,11 @@ class AssWebUIMessageHandler
   void HandleSetSpaceAllowAgents(const base::ListValue& args);
   void HandleOpenAgentSpace(const base::ListValue& args);
   void HandleGetAgentAuditLog(const base::ListValue& args);
+  void HandleListAgentReplays(const base::ListValue& args);
+  void HandleSaveAgentReplay(const base::ListValue& args);
+  void HandleDeleteAgentReplay(const base::ListValue& args);
+  void HandleRunAgentReplay(const base::ListValue& args);
+  void OnAgentReplayResult(std::string callback_id, base::DictValue result);
   void HandleGetAgentCliStatus(const base::ListValue& args);
   void HandleInstallAgentCli(const base::ListValue& args);
   void HandleConfigureAgentClient(const base::ListValue& args);

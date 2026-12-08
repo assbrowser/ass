@@ -6,9 +6,12 @@ from __future__ import annotations
 import argparse
 import base64
 import ctypes
+import hashlib
 import http.server
 import json
 import os
+import pathlib
+import shutil
 import socketserver
 import sqlite3
 import struct
@@ -3093,7 +3096,481 @@ def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [13/13] agent_e2e (7/7)")
+    print("PASS [13/14] agent_e2e (7/7)")
+
+
+def _find_ass_pq_sign() -> str:
+    candidates = [
+        os.environ.get("ASS_PQ_SIGN_BIN", ""),
+        os.path.join(os.environ.get("ASS_CHROMIUM_OUT", ""), "ass_pq_sign"),
+        *sorted(str(p) for p in pathlib.Path("/Volumes").glob("*/ass-chromium.noindex/chromium/src/out/Official/ass_pq_sign")),
+        os.path.join(common.REPO_ROOT, "target", "release", "ass_pq_sign"),
+    ]
+    for cand in candidates:
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    raise RuntimeError("ass_pq_sign binary not found; build target ass_pq_sign first")
+
+
+def _sign_pq_manifest(
+    pq_bin: str,
+    work_dir: str,
+    tag: str,
+    payload: dict,
+    priv_json: str,
+) -> dict:
+    payload_path = os.path.join(work_dir, f"payload-{tag}.json")
+    out_path = os.path.join(work_dir, f"signed-{tag}.json")
+    with open(payload_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    subprocess.check_call(
+        [pq_bin, "sign", priv_json, payload_path, out_path],
+        stdout=subprocess.DEVNULL,
+    )
+    with open(out_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _test_bundled_updater_swap_and_rollback(bundle: str, work_dir: str) -> None:
+    helper = os.path.join(bundle, "Contents", "Helpers", "ass")
+    assert os.path.isfile(helper), f"missing bundled ass CLI helper at {helper}"
+
+    swap_root = os.path.join(work_dir, "swap-rollback-test")
+    apps_dir = os.path.join(swap_root, "Apps")
+    updates_dir = os.path.join(swap_root, "Updates")
+    os.makedirs(apps_dir, exist_ok=True)
+    os.makedirs(os.path.join(updates_dir, "staged"), exist_ok=True)
+
+    target_app = os.path.join(apps_dir, "ass.app")
+    staged_app = os.path.join(updates_dir, "staged", "ass.app")
+    relaunch_sentinel = os.path.join(swap_root, "restored-ok.txt")
+
+    def make_signed_dummy(app_dir: str, marker: str, script_body: str) -> None:
+        macos = os.path.join(app_dir, "Contents", "MacOS")
+        os.makedirs(macos, exist_ok=True)
+        with open(os.path.join(app_dir, "Contents", "Info.plist"), "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<plist version="1.0"><dict>'
+                '<key>CFBundleIdentifier</key><string>dev.ass.browser.test</string>'
+                '<key>CFBundleExecutable</key><string>ass</string>'
+                '</dict></plist>\n'
+            )
+        with open(os.path.join(app_dir, "Contents", "marker.txt"), "w", encoding="utf-8") as f:
+            f.write(marker)
+        exe = os.path.join(macos, "ass")
+        with open(exe, "w", encoding="utf-8") as f:
+            f.write(script_body)
+        os.chmod(exe, 0o755)
+        subprocess.check_call(
+            ["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app_dir],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    make_signed_dummy(
+        target_app,
+        "v0.1.0-original",
+        f"#!/bin/sh\necho restored > '{relaunch_sentinel}'\nexit 0\n",
+    )
+    make_signed_dummy(
+        staged_app,
+        "v0.1.1-crashing",
+        "#!/bin/sh\nexit 42\n",
+    )
+
+    state_path = os.path.join(updates_dir, "pending_update.json")
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "schema": "ass-pending-update-v1",
+                "state": "staged",
+                "target_app": target_app,
+                "staged_app": staged_app,
+                "updates_dir": updates_dir,
+                "from_version": "0.1.0",
+                "to_version": "0.1.1",
+                "epoch": 5,
+                "launch_attempts": 0,
+            },
+            f,
+        )
+
+    env = os.environ.copy()
+    env["ASS_UPDATER_VERIFY_WINDOW_MS"] = "900"
+    rc = subprocess.run(
+        [
+            helper,
+            "update-apply",
+            "--state",
+            state_path,
+            "--relaunch",
+            "--relaunch-on-rollback",
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=15,
+    )
+    assert rc.returncode != 0, "expected update-apply to detect crashing bundle and roll back"
+    with open(os.path.join(target_app, "Contents", "marker.txt"), "r", encoding="utf-8") as f:
+        assert f.read().strip() == "v0.1.0-original", "rollback did not restore original bundle"
+    with open(state_path, "r", encoding="utf-8") as f:
+        post_state = json.load(f)
+    assert post_state.get("state") == "rolled_back", f"unexpected rollback state: {post_state}"
+    deadline = time.time() + 3.0
+    while time.time() < deadline and not os.path.isfile(relaunch_sentinel):
+        time.sleep(0.05)
+    assert os.path.isfile(relaunch_sentinel), "rollback did not relaunch restored original app"
+
+
+def run_wave5_updater_and_replay(bundle: str, app_bin: str) -> None:
+    common.check_machine_health()
+    pq_bin = _find_ass_pq_sign()
+    work_dir = tempfile.mkdtemp(prefix="ass-wave5-")
+    try:
+        # 1) Generate ephemeral ML-DSA-87 + SLH-DSA-SHAKE-256f dual-PQ test root.
+        keys_dir = os.path.join(work_dir, "keys")
+        os.makedirs(keys_dir, exist_ok=True)
+        priv_json = os.path.join(keys_dir, "private.json")
+        trust_root = os.path.join(keys_dir, "trust_root.json")
+        subprocess.check_call(
+            [pq_bin, "keygen", "ass-test-2026", priv_json, trust_root],
+            stdout=subprocess.DEVNULL,
+        )
+
+        # 2) Build uncompressed symlink-preserving zip of the real signed bundle so
+        # strict codesign + TeamIdentifier + Info.plist checks run end-to-end.
+        zip_path = os.path.join(work_dir, "ass-0.1.1.zip")
+        subprocess.check_call(
+            [
+                "/usr/bin/zip",
+                "-q",
+                "-0",
+                "-y",
+                "-r",
+                zip_path,
+                os.path.basename(bundle),
+            ],
+            cwd=os.path.dirname(bundle),
+        )
+        with open(zip_path, "rb") as f:
+            h = hashlib.sha256()
+            zip_size = 0
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+                zip_size += len(chunk)
+        zip_sha = h.hexdigest()
+
+        # Copy target bundle to temp path so real bundle is never touched.
+        temp_target_app = os.path.join(work_dir, "target-ass.app")
+        subprocess.check_call(["/usr/bin/ditto", bundle, temp_target_app])
+
+        # 3) Spin up loopback HTTP server serving signed manifests + replay test page.
+        request_log: list[str] = []
+        manifests: dict[str, bytes] = {}
+        replay_html = (
+            b"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Replay Lab</title></head>"
+            b"<body><main><h1>Zero-Token Replay Lab</h1>"
+            b"<label for='q'>Search Query</label>"
+            b"<input id='q' aria-label='Search Query' type='text'>"
+            b"<button id='go' type='button'>Run Flow</button>"
+            b"<div id='result'>IDLE</div>"
+            b"<script>"
+            b"document.getElementById('go').addEventListener('click', () => {"
+            b"  document.getElementById('result').textContent = 'RAN: ' + document.getElementById('q').value;"
+            b"});"
+            b"</script></main></body></html>"
+        )
+
+        class Wave5Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *a):
+                pass
+
+            def do_GET(self):
+                request_log.append(self.path)
+                if self.path in manifests:
+                    body = manifests[self.path]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == "/ass-0.1.1.zip":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(zip_size))
+                    self.end_headers()
+                    with open(zip_path, "rb") as zf:
+                        shutil.copyfileobj(zf, self.wfile, 256 * 1024)
+                    return
+                if self.path == "/ass-tampered.zip":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(zip_size))
+                    self.end_headers()
+                    with open(zip_path, "rb") as zf:
+                        first = bytearray(zf.read(4096))
+                        first[-1] ^= 0xFF
+                        self.wfile.write(first)
+                        shutil.copyfileobj(zf, self.wfile, 256 * 1024)
+                    return
+                if self.path == "/replay-page":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(replay_html)))
+                    self.end_headers()
+                    self.wfile.write(replay_html)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Wave5Handler)
+        srv_port = srv.server_address[1]
+        base_url = f"http://127.0.0.1:{srv_port}"
+        srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        srv_thread.start()
+
+        try:
+            expires_unix = int(time.time()) + 86400 * 30
+
+            def make_payload(epoch: int, ver: str, art_url: str) -> dict:
+                return {
+                    "schema": "ass-update-manifest-v1",
+                    "channel": "official",
+                    "epoch": epoch,
+                    "expires_at_unix": expires_unix,
+                    "published_at": "2026-12-08T00:00:00Z",
+                    "artifacts": {
+                        "app_release_mac_arm64": {
+                            "version": ver,
+                            "url": art_url,
+                            "sha256": zip_sha,
+                            "size_bytes": zip_size,
+                        }
+                    },
+                }
+
+            valid_env = _sign_pq_manifest(
+                pq_bin, work_dir, "valid", make_payload(5, "0.1.1", f"{base_url}/ass-0.1.1.zip"), priv_json
+            )
+            tampered_env = _sign_pq_manifest(
+                pq_bin, work_dir, "tampered", make_payload(5, "0.1.1", f"{base_url}/ass-tampered.zip"), priv_json
+            )
+            rollback_env = _sign_pq_manifest(
+                pq_bin, work_dir, "rollback", make_payload(4, "0.1.1", f"{base_url}/ass-0.1.1.zip"), priv_json
+            )
+            badsig_env = json.loads(json.dumps(valid_env))
+            sig_raw = bytearray(base64.b64decode(badsig_env["signatures"]["ml_dsa_87_b64"]))
+            sig_raw[0] ^= 0x01
+            badsig_env["signatures"]["ml_dsa_87_b64"] = base64.b64encode(bytes(sig_raw)).decode("ascii")
+
+            manifests["/manifest.json"] = json.dumps(valid_env).encode("utf-8")
+            manifests["/manifest-tampered.json"] = json.dumps(tampered_env).encode("utf-8")
+            manifests["/manifest-rollback.json"] = json.dumps(rollback_env).encode("utf-8")
+            manifests["/manifest-badsig.json"] = json.dumps(badsig_env).encode("utf-8")
+
+            # 4) Launch isolated browser and verify 0/0 startup silence first.
+            extra_env = {
+                "ASS_UPDATE_TRUST_ROOT_JSON": trust_root,
+                "ASS_UPDATE_FEED_URL": f"{base_url}/manifest.json",
+                "ASS_UPDATER_TARGET_APP": temp_target_app,
+                "ASS_APP_VERSION_OVERRIDE": "0.1.0",
+            }
+            with common.isolated_app(
+                app_bin,
+                prefs={
+                    "ass": {
+                        "welcome": {"done": True},
+                        "agent": {"scope": "localhost"},
+                    }
+                },
+                extra_env=extra_env,
+            ) as (proc, port, tmp_root, _env):
+                chrome_t = common.wait_target(port, lambda t: "chrome://ass-chrome/" in t.get("url", ""))
+                time.sleep(1.6)
+                assert len(request_log) == 0, f"startup violated 0/0 silence: {request_log}"
+
+                # 5) Open ass://settings/#advanced and test bad-sig, tampered payload,
+                # valid check, monotonic rollback rejection, and verified staging.
+                ch = common.SimpleCDP(chrome_t["webSocketDebuggerUrl"])
+                try:
+                    ch.eval("chrome.send('ass.chrome.navigate', [{ input: 'chrome://ass-settings/#advanced', newTab: true }]); true")
+                finally:
+                    ch.close()
+
+                settings_t = common.wait_target(port, lambda t: "ass-settings" in t.get("url", ""))
+                st = common.SimpleCDP(settings_t["webSocketDebuggerUrl"])
+                try:
+                    st.eval("window.__w5Errs = []; addEventListener('error', e => window.__w5Errs.push(e.message));")
+                    # Wait for settings snapshot to render.
+                    for _ in range(40):
+                        if st.eval("document.getElementById('updater-version')?.textContent") == "v0.1.0":
+                            break
+                        time.sleep(0.1)
+                    assert st.eval("document.getElementById('updater-version')?.textContent") == "v0.1.0"
+
+                    # 5a) Bad ML-DSA-87 signature rejected.
+                    res_badsig = st.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest-badsig.json' }});"
+                        f"  return await assTheme.sendWithPromise('ass.updater.check');"
+                        f"}})()"
+                    )
+                    assert res_badsig and res_badsig.get("ok") is False and res_badsig.get("code") == "mldsa87_invalid", f"badsig: {res_badsig}"
+
+                    # 5b) Tampered zip payload rejected by SHA-256 verification.
+                    res_tamp = st.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest-tampered.json' }});"
+                        f"  return await assTheme.sendWithPromise('ass.updater.stage');"
+                        f"}})()"
+                    )
+                    assert res_tamp and res_tamp.get("ok") is False and res_tamp.get("code") == "artifact_sha256_mismatch", f"tampered: {res_tamp}"
+
+                    # 5c) Valid Dual-PQ manifest check succeeds (epoch 5, v0.1.1 available).
+                    res_ok = st.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest.json' }});"
+                        f"  return await assTheme.sendWithPromise('ass.updater.check');"
+                        f"}})()"
+                    )
+                    assert res_ok and res_ok.get("ok") is True and res_ok.get("updateAvailable") is True, f"valid check: {res_ok}"
+                    assert res_ok.get("mldsa87Verified") is True and res_ok.get("slhdsaVerified") is True
+
+                    # 5d) Monotonic anti-rollback rejects epoch 4 after epoch 5 was seen.
+                    res_rb = st.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest-rollback.json' }});"
+                        f"  return await assTheme.sendWithPromise('ass.updater.check');"
+                        f"}})()"
+                    )
+                    assert res_rb and res_rb.get("ok") is False and res_rb.get("code") == "rollback_detected", f"rollback: {res_rb}"
+
+                    # 5e) Valid stage downloads zip, verifies SHA-256 + codesign + TeamIdentifier, writes pending_update.json.
+                    res_stage = st.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest.json' }});"
+                        f"  return await assTheme.sendWithPromise('ass.updater.stage');"
+                        f"}})()"
+                    )
+                    assert res_stage and res_stage.get("ok") is True and res_stage.get("staged") is True, f"stage: {res_stage}"
+                    assert res_stage.get("codesignVerified") is True
+                    pending_path = os.path.join(tmp_root, "profile", "Updates", "pending_update.json")
+                    assert os.path.isfile(pending_path), "missing pending_update.json after staging"
+                    with open(pending_path, "r", encoding="utf-8") as pf:
+                        pstate = json.load(pf)
+                    assert pstate.get("state") == "staged" and pstate.get("to_version") == "0.1.1", f"pending: {pstate}"
+                    assert st.eval("window.__w5Errs || []") == []
+                finally:
+                    st.close()
+
+                # 6) Test ass://agents Live Activity Timeline + 1-Click Zero-Token Replay end-to-end.
+                ch2 = common.SimpleCDP(chrome_t["webSocketDebuggerUrl"])
+                try:
+                    ch2.eval("chrome.send('ass.chrome.navigate', [{ input: 'chrome://ass-agents/#live', newTab: true }]); true")
+                finally:
+                    ch2.close()
+
+                agents_t = common.wait_target(port, lambda t: "ass-agents" in t.get("url", ""))
+                ag = common.SimpleCDP(agents_t["webSocketDebuggerUrl"])
+                try:
+                    ag.eval("window.__w5AgErrs = []; addEventListener('error', e => window.__w5AgErrs.push(e.message));")
+                    for _ in range(40):
+                        if ag.eval("document.getElementById('pane-live') && !document.getElementById('pane-live').hidden"):
+                            break
+                        time.sleep(0.1)
+                    assert ag.eval("!document.getElementById('pane-live').hidden"), "Live Activity pane did not open"
+
+                    recipe_json = json.dumps(
+                        {
+                            "version": 1,
+                            "id": "wave5-replay-e2e",
+                            "title": "Wave 5 Replay E2E",
+                            "space": "agent",
+                            "steps": [
+                                {"action": "open", "url": f"{base_url}/replay-page"},
+                                {"action": "wait", "seconds": 3},
+                                {"action": "type", "role": "textbox", "name": "Search Query", "text": "zero-token-ok"},
+                                {"action": "click", "role": "button", "name": "Run Flow"},
+                                {"action": "read"},
+                            ],
+                        }
+                    )
+                    ag.eval(
+                        f"(() => {{"
+                        f"  document.getElementById('replay-import-toggle').click();"
+                        f"  document.getElementById('replay-id-input').value = 'wave5-replay-e2e';"
+                        f"  document.getElementById('replay-json-input').value = {json.dumps(recipe_json)};"
+                        f"  document.getElementById('replay-save-btn').click();"
+                        f"}})()"
+                    )
+                    for _ in range(40):
+                        if ag.eval("Boolean(document.querySelector('[data-replay-run=\"wave5-replay-e2e\"]'))"):
+                            break
+                        time.sleep(0.1)
+                    assert ag.eval("Boolean(document.querySelector('[data-replay-run=\"wave5-replay-e2e\"]'))"), "Saved replay card missing"
+
+                    # Trigger 1-click Run Replay and wait for zero-token completion.
+                    ag.eval("document.querySelector('[data-replay-run=\"wave5-replay-e2e\"]').click()")
+                    status_text = ""
+                    for _ in range(120):
+                        status_text = ag.eval(
+                            "document.querySelector('[data-replay-id=\"wave5-replay-e2e\"] .ag-replay-status')?.textContent || ''"
+                        ) or ""
+                        if "Completed in " in status_text or "Stopped:" in status_text:
+                            break
+                        time.sleep(0.1)
+                    assert "Completed in " in status_text and "0 LLM calls" in status_text, f"replay did not complete: {status_text!r}"
+
+                    # Verify real DOM execution on the opened Agent Space tab.
+                    replay_tab_t = common.wait_target(port, lambda t: "/replay-page" in t.get("url", ""))
+                    rt = common.SimpleCDP(replay_tab_t["webSocketDebuggerUrl"])
+                    try:
+                        dom_res = rt.eval("document.getElementById('result')?.textContent")
+                        assert dom_res == "RAN: zero-token-ok", f"expected replay DOM output, got {dom_res!r}"
+                    finally:
+                        rt.close()
+
+                    # Verify live pushed activity timeline + telemetry KPIs + 0 idle rAF + 0 JS errors.
+                    for _ in range(30):
+                        if int(ag.eval("document.getElementById('stat-actions')?.textContent || '0'")) >= 4:
+                            break
+                        time.sleep(0.1)
+                    stat_actions = int(ag.eval("document.getElementById('stat-actions')?.textContent || '0'"))
+                    stat_tokens = ag.eval("document.getElementById('stat-tokens')?.textContent || '0'")
+                    feed_count = int(ag.eval("document.querySelectorAll('#log-body .ag-feed-row').length"))
+                    assert stat_actions >= 4 and feed_count >= 4, f"timeline missing events: actions={stat_actions} feed={feed_count}"
+                    assert stat_tokens != "0", f"expected positive tokens saved, got {stat_tokens!r}"
+
+                    time.sleep(0.6)
+                    idle_raf = ag.eval("""(async () => {
+                      let n = 0;
+                      const orig = window.requestAnimationFrame.bind(window);
+                      window.requestAnimationFrame = (cb) => { n += 1; return orig(cb); };
+                      try { await new Promise((r) => setTimeout(r, 700)); } finally { window.requestAnimationFrame = orig; }
+                      return n;
+                    })()""")
+                    assert idle_raf == 0, f"expected 0 idle rAF on ass://agents#live, got {idle_raf}"
+                    assert ag.eval("window.__w5AgErrs || []") == []
+                finally:
+                    ag.close()
+        finally:
+            srv.shutdown()
+
+        # 7) Verify bundled ass CLI atomic swap + automatic failed-launch rollback.
+        _test_bundled_updater_swap_and_rollback(bundle, work_dir)
+        print(
+            "PASS [14/14] wave5_updater_and_replay (0/0 startup silence, bad-sig/tampered/rollback rejected, "
+            "dual-PQ stage+codesign verified, atomic swap+crash rollback verified, 1-click zero-token replay + live timeline 0 idle rAF)"
+        )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def main() -> int:
@@ -3115,6 +3592,7 @@ def main() -> int:
             "wave3_features",
             "wave4_perf_and_120hz",
             "agent_e2e",
+            "wave5_updater_and_replay",
         ),
         default=None,
     )
@@ -3135,6 +3613,7 @@ def main() -> int:
         "wave3_features": lambda: run_wave3_features(app_bin),
         "wave4_perf_and_120hz": lambda: run_wave4_perf_and_120hz(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
+        "wave5_updater_and_replay": lambda: run_wave5_updater_and_replay(bundle, app_bin),
     }
 
     if args.only:
@@ -3142,7 +3621,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 13 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 14 INTERACTIVE SUITES PASSED.")
     return 0
 
 

@@ -317,6 +317,8 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
     virtual void OnAgentAccessChanged(bool enabled) {}
     virtual void OnAgentTabsChanged() {}
     virtual void OnPendingApprovalChanged() {}
+    virtual void OnAgentAuditEvent(const base::DictValue& entry) {}
+    virtual void OnAgentReplayProgress(const base::DictValue& progress) {}
   };
 
   using CdpCallback = base::OnceCallback<void(bool ok, std::string result_json)>;
@@ -407,7 +409,25 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
                       const std::string& tool,
                       std::optional<uint32_t> tab_id,
                       const std::string& url,
-                      const std::string& outcome);
+                      const std::string& outcome,
+                      std::string_view hitl = {},
+                      int64_t tokens_saved = 0,
+                      std::string_view detail = {});
+
+  // Zero-token replay storage & execution (`<profile>/ass-replays/*.json`).
+  base::FilePath GetReplaysDir() const;
+  void ListAgentReplays(base::OnceCallback<void(base::DictValue)> callback);
+  void SaveAgentReplay(std::string preferred_id,
+                       std::string raw_json,
+                       base::OnceCallback<void(base::DictValue)> callback);
+  void SaveRecordedTabAsReplay(
+      uint32_t tab_id,
+      std::string title,
+      base::OnceCallback<void(base::DictValue)> callback);
+  void DeleteAgentReplay(std::string replay_id,
+                         base::OnceCallback<void(bool)> callback);
+  void StartAgentReplay(std::string replay_id,
+                        base::OnceCallback<void(base::DictValue)> callback);
 
   // KeyedService:
   void Shutdown() override;
@@ -424,6 +444,7 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
   struct CachedTabSnapshot;
   struct PendingHandoffRequest;
   struct PendingActionRequest;
+  struct InternalReplayJob;
   class AsyncTabCdpSession;
   class AsyncTabWaiter;
 
@@ -567,6 +588,22 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
       std::string* error_out) const;
   bool HasNonLoopbackSubframe(content::WebContents* wc) const;
 
+  void BeginParsedAgentReplay(
+      std::string replay_id,
+      base::OnceCallback<void(base::DictValue)> callback,
+      std::optional<base::DictValue> parsed_recipe);
+  bool HandleInternalReplayReply(uint64_t agent_id,
+                                 bool ok,
+                                 const base::DictValue* payload,
+                                 const std::string& error_message);
+  void AdvanceInternalReplayJob(uint64_t agent_id);
+  void DispatchReplayToolCall(uint64_t agent_id,
+                              const std::string& tool,
+                              base::DictValue args);
+  void FinishInternalReplayJob(uint64_t agent_id,
+                               bool ok,
+                               const std::string& message);
+
   void SendOkReply(uint64_t agent_id,
                    const std::string& id_json,
                    const base::DictValue& payload);
@@ -631,6 +668,10 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
   // Pending consequential action HITL requests waiting on user approval.
   uint64_t next_action_id_ = 1;
   std::map<uint64_t, PendingActionRequest> pending_actions_;
+
+  // Active internal in-process zero-token replay runners keyed by internal `agent_id`.
+  std::unordered_map<uint64_t, std::unique_ptr<InternalReplayJob>>
+      internal_replay_jobs_;
 
   // Owned task tracker for async history queries (cancelled in Shutdown).
   base::CancelableTaskTracker history_task_tracker_;

@@ -100,7 +100,7 @@ uint32_t ChromiumAgentBridge::OpenTab(uint64_t agent_id,
     return 0;
   }
 
-  if (!requested_space.empty()) {
+  if (!requested_space.empty() && requested_space != "agent") {
     if (!hooks.is_space_allowed_for_agents.Run(profile, requested_space)) {
       service->AppendAuditLog(agent_id, "tab_open", std::nullopt, gurl.spec(),
                               "space_not_allowed");

@@ -48,6 +48,7 @@ rust_static_library("ass_agent_rs") {
     "//ass/crates/ass-agent/src/ffi.rs",
     "//ass/crates/ass-agent/src/lib.rs",
     "//ass/crates/ass-agent/src/protocol.rs",
+    "//ass/crates/ass-agent/src/replay.rs",
     "//ass/crates/ass-agent/src/server.rs",
     "//ass/crates/ass-agent/src/snapshot.rs",
   ]

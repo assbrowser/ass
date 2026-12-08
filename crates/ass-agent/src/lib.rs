@@ -11,6 +11,7 @@
 pub mod audit;
 pub mod ffi;
 pub mod protocol;
+pub mod replay;
 pub mod server;
 pub mod snapshot;
 
