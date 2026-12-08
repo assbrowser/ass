@@ -303,13 +303,24 @@ const paneSpaces = (s) => (s.isPrivate ? [PRIVATE_PANE] : s.spaces);
 // --------------------------------------------------------------------------
 // Render
 // --------------------------------------------------------------------------
+function observeResizeRaf(target, fn) {
+  let raf = 0;
+  new ResizeObserver(() => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      fn();
+    });
+  }).observe(target);
+}
+
 const body = document.body;
 const carousel = $('.spaces-carousel');
 const track = $('.spaces-track');
 const spaceStrip = $('.space-strip-icons');
-const spaceDots = $('.space-dots');
-const topTabs = $('.top-tabs');
-const topPinned = $('.top-pinned');
+let spaceDots = $('.space-dots');
+let topTabs = $('.top-tabs');
+let topPinned = $('.top-pinned');
 const mediaDock = $('.media-dock');
 const whisperBar = $('.whisper-bar');
 const approvalCard = $('.approval-card');
@@ -332,10 +343,45 @@ function syncDocHidden() {
 document.addEventListener('visibilitychange', syncDocHidden);
 syncDocHidden();
 
+let spaceCtrls = [];
+let wireStaticControls = null;
+
+function ensureModeDom(mode) {
+  if (mode === 'collapsed' && !$('.hbar')) {
+    const tmpl = $('#tmpl-hbar');
+    if (tmpl) {
+      body.insertBefore(tmpl.content.cloneNode(true), tabMenu);
+      const hbarEl = $('.hbar');
+      if (hbarEl && wireStaticControls) wireStaticControls(hbarEl);
+    }
+  } else if (mode === 'top' && !$('.top-chrome')) {
+    const tmpl = $('#tmpl-top-chrome');
+    if (tmpl) {
+      body.insertBefore(tmpl.content.cloneNode(true), tabMenu);
+      topExtItems = $('.top-ext-items');
+      topPinned = $('.top-pinned');
+      topTabs = $('.top-tabs');
+      spaceDots = $('.space-dots');
+      const topEl = $('.top-chrome');
+      if (topEl && wireStaticControls) wireStaticControls(topEl);
+      if (topExtItems) wireExtDrag(topExtItems, 'top-ext-btn');
+      if (topTabs) {
+        topTabs.addEventListener('scroll', updateTopTabsOverflow, { passive: true });
+        observeResizeRaf(topTabs, updateTopTabsOverflow);
+        wireTabDrag(topTabs, 'x');
+      }
+      if (spaceDots) {
+        spaceCtrls.push(attachSpaceStrip({ strip: spaceDots, indicatorClass: 'space-dots-indicator', btnClass: 'space-dot-btn' }));
+      }
+    }
+  }
+}
+
 function render(next) {
   const prev = state;
   state = next;
 
+  ensureModeDom(state.chromeMode);
   body.dataset.mode = state.chromeMode;
   body.dataset.compactHover = String(Boolean(state.isCompactHover));
   body.dataset.private = String(Boolean(state.isPrivate));
@@ -394,7 +440,7 @@ function render(next) {
 }
 
 // ---- Pinned extensions row (per-Space in sidebar, hidden when 0 pinned) ---
-const topExtItems = $('.top-ext-items');
+let topExtItems = $('.top-ext-items');
 let extReorder = null;
 let suppressExtClickUntil = 0;
 
@@ -437,12 +483,11 @@ function updateExtButton(b, ext) {
 }
 
 function renderExtensions() {
+  if (state.chromeMode !== 'top' || !topExtItems) return;
   const list = state.isPrivate ? [] : state.pinnedExtensions;
-  if (topExtItems) {
-    topExtItems.hidden = list.length === 0;
-    if (!isExtReordering() || (extReorder && extReorder.container !== topExtItems)) {
-      syncList(topExtItems, list, () => createExtButton('top-ext-btn'), updateExtButton);
-    }
+  topExtItems.hidden = list.length === 0;
+  if (!isExtReordering() || (extReorder && extReorder.container !== topExtItems)) {
+    syncList(topExtItems, list, () => createExtButton('top-ext-btn'), updateExtButton);
   }
 }
 
@@ -641,7 +686,7 @@ function wireExtDrag(container, btnClass) {
   });
 }
 
-wireExtDrag(topExtItems, 'top-ext-btn');
+if (topExtItems) wireExtDrag(topExtItems, 'top-ext-btn');
 
 document.addEventListener('pointermove', (e) => {
   const r = extReorder;
@@ -731,35 +776,48 @@ function focusAddress() {
   input.select();
 }
 
-for (const input of $$('[data-addr-input]')) {
-  input.addEventListener('focus', () => {
-    editingInput = input;
-    input.value = state.addressEdit || '';
-    requestAnimationFrame(() => {
-      if (document.activeElement === input) input.select();
+function wireAddressControls(root = document) {
+  for (const input of $$('[data-addr-input]', root)) {
+    input.addEventListener('focus', () => {
+      editingInput = input;
+      input.value = state.addressEdit || '';
+      requestAnimationFrame(() => {
+        if (document.activeElement === input) input.select();
+      });
     });
-  });
-  input.addEventListener('blur', () => {
-    if (editingInput === input) editingInput = null;
-    input.value = state.addressDisplay || '';
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      const value = input.value.trim();
-      if (value) send('ass.chrome.navigate', { input: value });
-      input.blur();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (input.value !== (state.addressEdit || '')) {
-        input.value = state.addressEdit || '';
-        input.select();
-      } else {
+    input.addEventListener('blur', () => {
+      if (editingInput === input) editingInput = null;
+      input.value = state.addressDisplay || '';
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        const value = input.value.trim();
+        if (value) send('ass.chrome.navigate', { input: value });
         input.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (input.value !== (state.addressEdit || '')) {
+          input.value = state.addressEdit || '';
+          input.select();
+        } else {
+          input.blur();
+        }
       }
-    }
-  });
+    });
+  }
+  for (const addr of $$('[data-addr]', root)) {
+    const input = $('[data-addr-input]', addr);
+    addr.addEventListener('mousedown', (e) => {
+      if (opensCommandBar(e, input)) e.preventDefault();
+    });
+    addr.addEventListener('click', (e) => {
+      if (!opensCommandBar(e, input)) return;
+      e.preventDefault();
+      send('ass.chrome.openCommandBar', { mode: 'navigate', prefillUrl: true });
+    });
+  }
 }
 
 // A click on the pill opens the floating command bar, as Cmd+L does. The
@@ -770,17 +828,6 @@ function opensCommandBar(e, input) {
     && !(e.target.closest && e.target.closest('button'));
 }
 
-for (const addr of $$('[data-addr]')) {
-  const input = $('[data-addr-input]', addr);
-  addr.addEventListener('mousedown', (e) => {
-    if (opensCommandBar(e, input)) e.preventDefault();
-  });
-  addr.addEventListener('click', (e) => {
-    if (!opensCommandBar(e, input)) return;
-    e.preventDefault();
-    send('ass.chrome.openCommandBar', { mode: 'navigate', prefillUrl: true });
-  });
-}
 if (hasBridge) document.documentElement.dataset.cmdbar = 'true';
 
 function openNewTabBar() {
@@ -967,6 +1014,7 @@ function renderPinnedGrid(gridEl, pins) {
 }
 
 function renderPinned() {
+  if (state.chromeMode !== 'top' || !topPinned) return;
   const pins = pinnedTabs(state);
   syncList(topPinned, pins, createTopPin, updateTopPin);
 }
@@ -1564,7 +1612,7 @@ function createPane() {
   });
   scroll.append(list, archiveBox);
   scroll.addEventListener('scroll', () => updateTabsScrollOverflow(scroll), { passive: true });
-  new ResizeObserver(() => updateTabsScrollOverflow(scroll)).observe(scroll);
+  observeResizeRaf(scroll, () => updateTabsScrollOverflow(scroll));
   wireTabDrag(list, 'y');
 
   const paneExtBar = el('div', 'side-ext-bar');
@@ -1594,7 +1642,7 @@ function createPane() {
   panePins.hidden = true;
   wirePinDrag(panePins);
   let lastPinCols = 0;
-  new ResizeObserver(() => {
+  observeResizeRaf(panePins, () => {
     if (panePins.hidden) return;
     const nextCols = pinColsForWidth(panePins.clientWidth);
     if (lastPinCols && nextCols !== lastPinCols) {
@@ -1603,7 +1651,7 @@ function createPane() {
       layoutPinnedGrid(panePins, false);
     }
     lastPinCols = nextCols;
-  }).observe(panePins);
+  });
 
   pane.append(paneExtBar, head, panePinDrop, paneFolders, panePins, rule, newRow, scroll);
   return pane;
@@ -3960,7 +4008,7 @@ carousel.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 let lastCarouselWidth = 0;
-new ResizeObserver(() => {
+observeResizeRaf(carousel, () => {
   const w = carousel.clientWidth;
   if (w > 0) {
     if (w !== lastCarouselWidth) {
@@ -3981,7 +4029,7 @@ new ResizeObserver(() => {
   lastCarouselWidth = 0;
   resetWheelSwipePreview();
   unlockWheelSwipe();
-}).observe(carousel);
+});
 
 function attachSpaceStrip({ strip, indicatorClass, btnClass }) {
   const btnSel = `.${btnClass}`;
@@ -4096,7 +4144,7 @@ function attachSpaceStrip({ strip, indicatorClass, btnClass }) {
       btn.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' });
     }
   });
-  new ResizeObserver(() => {
+  observeResizeRaf(strip, () => {
     if (nativeSwipe.active || spaceSpring.raf) {
       swipeCache = captureSwipeCache();
       applyOverflowFlags(swipeCache.lastScroll, swipeCache.maxScroll);
@@ -4107,7 +4155,7 @@ function attachSpaceStrip({ strip, indicatorClass, btnClass }) {
       swipeCache = null;
       updateOverflow();
     }
-  }).observe(strip);
+  });
 
   strip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || state.isPrivate || state.spaces.length <= 1 || drag || nativeSwipe.active) return;
@@ -4196,9 +4244,9 @@ function attachSpaceStrip({ strip, indicatorClass, btnClass }) {
   return ctrl;
 }
 
-const spaceCtrls = [
+spaceCtrls = [
   attachSpaceStrip({ strip: spaceStrip, indicatorClass: 'space-strip-indicator', btnClass: 'space-strip-btn' }),
-  attachSpaceStrip({ strip: spaceDots, indicatorClass: 'space-dots-indicator', btnClass: 'space-dot-btn' }),
+  ...(spaceDots ? [attachSpaceStrip({ strip: spaceDots, indicatorClass: 'space-dots-indicator', btnClass: 'space-dot-btn' })] : []),
 ];
 
 function syncSpaceStrip(smooth) {
@@ -4449,17 +4497,21 @@ function renderSpaceSwitchers(smoothStrip = false) {
   if (!isSpaceReordering() || (spaceReorder && spaceReorder.strip !== spaceStrip)) {
     syncList(spaceStrip, state.spaces, () => createSpaceButton('space-strip-btn'), updateSpaceButton, '.space-strip-btn');
   }
-  if (!isSpaceReordering() || (spaceReorder && spaceReorder.strip !== spaceDots)) {
+  if (state.chromeMode === 'top' && spaceDots && (!isSpaceReordering() || (spaceReorder && spaceReorder.strip !== spaceDots))) {
     syncList(spaceDots, state.spaces, () => createSpaceButton('space-dot-btn'), updateSpaceButton, '.space-dot-btn');
   }
   if (!nativeSwipe.active && !spaceSpring.raf && !isSpaceReordering()) {
     syncSpaceStrip(smoothStrip);
   }
-  const cur = spaceById(shown) || state.spaces[0];
-  const name = cur ? cur.name : 'Private';
-  $('[data-space-avatar]').textContent = (name.match(/[\p{L}\p{N}]/u) || ['·'])[0].toUpperCase();
-  const prof = cur && cur.profileLabel && cur.profileLabel !== cur.name ? ` · ${cur.profileLabel}` : '';
-  $('[data-space-chip]').textContent = name + prof;
+  if (state.chromeMode === 'top') {
+    const cur = spaceById(shown) || state.spaces[0];
+    const name = cur ? cur.name : 'Private';
+    const prof = cur && cur.profileLabel && cur.profileLabel !== cur.name ? ` · ${cur.profileLabel}` : '';
+    const spaceAvatarEl = $('[data-space-avatar]');
+    if (spaceAvatarEl) spaceAvatarEl.textContent = (name.match(/[\p{L}\p{N}]/u) || ['·'])[0].toUpperCase();
+    const spaceChipEl = $('[data-space-chip]');
+    if (spaceChipEl) spaceChipEl.textContent = name + prof;
+  }
 }
 
 function createSpaceButton(className) {
@@ -4489,16 +4541,20 @@ function updateSpaceButton(b, space, i) {
 
 // ---- Top tab strip ---------------------------------------------------------
 function updateTopTabsOverflow() {
+  if (!topTabs) return;
   const maxScroll = Math.max(0, topTabs.scrollWidth - topTabs.clientWidth);
   topTabs.dataset.overflowLeft = String(maxScroll > 2 && topTabs.scrollLeft > 2);
   topTabs.dataset.overflowRight = String(maxScroll > 2 && topTabs.scrollLeft < maxScroll - 2);
 }
 
-topTabs.addEventListener('scroll', updateTopTabsOverflow, { passive: true });
-new ResizeObserver(updateTopTabsOverflow).observe(topTabs);
-wireTabDrag(topTabs, 'x');
+if (topTabs) {
+  topTabs.addEventListener('scroll', updateTopTabsOverflow, { passive: true });
+  observeResizeRaf(topTabs, updateTopTabsOverflow);
+  wireTabDrag(topTabs, 'x');
+}
 
 function renderTopStrip() {
+  if (state.chromeMode !== 'top' || !topTabs) return;
   const tabs = tabsOfSpace(state, state.activeSpaceId);
   syncList(topTabs, tabs, createTopTab, updateTopTab, '.top-tab');
   // Two neighbours of one split read as one joined pill.
@@ -4822,12 +4878,14 @@ function renderRam() {
   $('[data-ram-summary]').textContent = `${total} · ${count} ${noun}`;
   ramPill.setAttribute('aria-label', `Tab memory: ${total} across ${count} ${noun}`);
   const readout = $('[data-ram-readout]');
-  readout.hidden = !on;
-  readout.textContent = total;
-  const top = realTabs(state)
-    .filter((t) => !t.isDiscarded && Number.isFinite(t.ramMb) && t.ramMb > 0)
-    .sort((a, b) => b.ramMb - a.ramMb);
-  readout.title = top.slice(0, 3).map((t) => `${t.title || t.host} · ${t.ramMb} MB`).join('\n') || 'Tab memory';
+  if (readout) {
+    readout.hidden = !on;
+    readout.textContent = total;
+    const top = realTabs(state)
+      .filter((t) => !t.isDiscarded && Number.isFinite(t.ramMb) && t.ramMb > 0)
+      .sort((a, b) => b.ramMb - a.ramMb);
+    readout.title = top.slice(0, 3).map((t) => `${t.title || t.host} · ${t.ramMb} MB`).join('\n') || 'Tab memory';
+  }
 }
 
 ramPill.addEventListener('click', () => openPopover('ram', '', ramPill));
@@ -4892,21 +4950,6 @@ function openPopoverAt(kind, param, x, y) {
 
 function openLibrary() {
   send('ass.chrome.openPage', { page: 'library', query: state.isPrivate ? 'tab=history' : 'tab=spaces' });
-}
-for (const b of $$('[data-open-library]')) b.addEventListener('click', openLibrary);
-
-for (const b of $$('[data-site-controls]')) {
-  b.addEventListener('click', () => openPopover('site', '', b));
-}
-for (const b of $$('[data-space-new]')) {
-  b.addEventListener('click', (e) => {
-    if (state.spaces.length >= MAX_SPACES) return;
-    send('ass.chrome.beginDraftSpace', {});
-    openPopover('space-new', '__draft__', e.currentTarget);
-  });
-}
-for (const b of $$('[data-open-extensions]')) {
-  b.addEventListener('click', () => send('ass.chrome.openExtensions'));
 }
 
 // --------------------------------------------------------------------------
@@ -5312,46 +5355,65 @@ restoreDismissEl?.addEventListener('click', () => {
 });
 
 // --------------------------------------------------------------------------
-// Static controls
+// Static controls (wired per root so lazily-mounted modes wire once cleanly)
 // --------------------------------------------------------------------------
-for (const b of $$('[data-nav]')) {
-  b.addEventListener('click', () => send('ass.chrome.nav', { action: b.dataset.nav }));
-}
-for (const b of $$('[data-toggle-sidebar]')) b.addEventListener('click', () => send('ass.chrome.toggleSidebar'));
-for (const b of $$('[data-use-sidebar]')) b.addEventListener('click', () => send('ass.chrome.setLayout', { layout: 'sidebar' }));
-for (const b of $$('[data-new-tab]')) b.addEventListener('click', openNewTabBar);
-for (const b of $$('[data-open-page]')) {
-  b.addEventListener('click', () => send('ass.chrome.openPage', { page: b.dataset.openPage }));
-}
-// Pill copy buttons cross-fade their icon to a check for a moment.
-for (const b of $$('.addr-actions [data-copy-clean], .addr-actions [data-copy-ai]')) {
-  b.firstElementChild.classList.add('ico-main');
-  b.append(svg(ICON.check, 'ico-check'));
-}
 function flashDone(b) {
   if (!b.closest('.addr-actions')) return;
   b.classList.add('is-done');
   clearTimeout(b._doneTimer);
   b._doneTimer = setTimeout(() => b.classList.remove('is-done'), 1200);
 }
-for (const b of $$('[data-copy-clean]')) {
-  b.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (!state.addressEdit) return;
-    send('ass.chrome.copyCleanUrl');
-    flashDone(b);
-    toast('Clean URL copied');
-  });
-}
-for (const b of $$('[data-copy-ai]')) {
-  b.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (!state.addressEdit) return;
-    send('ass.chrome.copyForAi');
-    flashDone(b);
-    toast('Copied for AI');
-  });
-}
+wireStaticControls = function wireStaticRoot(root) {
+  if (!root || root.dataset.wiredStatic === '1') return;
+  root.dataset.wiredStatic = '1';
+  wireAddressControls(root);
+  for (const b of $$('[data-open-library]', root)) b.addEventListener('click', openLibrary);
+  for (const b of $$('[data-site-controls]', root)) {
+    b.addEventListener('click', () => openPopover('site', '', b));
+  }
+  for (const b of $$('[data-space-new]', root)) {
+    b.addEventListener('click', (e) => {
+      if (state.spaces.length >= MAX_SPACES) return;
+      send('ass.chrome.beginDraftSpace', {});
+      openPopover('space-new', '__draft__', e.currentTarget);
+    });
+  }
+  for (const b of $$('[data-open-extensions]', root)) {
+    b.addEventListener('click', () => send('ass.chrome.openExtensions'));
+  }
+  for (const b of $$('[data-nav]', root)) {
+    b.addEventListener('click', () => send('ass.chrome.nav', { action: b.dataset.nav }));
+  }
+  for (const b of $$('[data-toggle-sidebar]', root)) b.addEventListener('click', () => send('ass.chrome.toggleSidebar'));
+  for (const b of $$('[data-use-sidebar]', root)) b.addEventListener('click', () => send('ass.chrome.setLayout', { layout: 'sidebar' }));
+  for (const b of $$('[data-new-tab]', root)) b.addEventListener('click', openNewTabBar);
+  for (const b of $$('[data-open-page]', root)) {
+    b.addEventListener('click', () => send('ass.chrome.openPage', { page: b.dataset.openPage }));
+  }
+  for (const b of $$('.addr-actions [data-copy-clean], .addr-actions [data-copy-ai]', root)) {
+    b.firstElementChild.classList.add('ico-main');
+    b.append(svg(ICON.check, 'ico-check'));
+  }
+  for (const b of $$('[data-copy-clean]', root)) {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!state.addressEdit) return;
+      send('ass.chrome.copyCleanUrl');
+      flashDone(b);
+      toast('Clean URL copied');
+    });
+  }
+  for (const b of $$('[data-copy-ai]', root)) {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!state.addressEdit) return;
+      send('ass.chrome.copyForAi');
+      flashDone(b);
+      toast('Copied for AI');
+    });
+  }
+};
+wireStaticControls($('.sidebar'));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (drag && drag.active) {

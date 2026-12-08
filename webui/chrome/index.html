@@ -156,8 +156,9 @@
   </aside>
 
   <!-- ===================================================================
-       Mode 2: collapsed sidebar (38 px bar across the window)
+       Mode 2: collapsed sidebar (38 px bar across the window) — stamped lazily
        =================================================================== -->
+  <template id="tmpl-hbar">
   <header class="hbar" aria-label="Browser toolbar">
     <div class="hbar-left">
       <div class="lights-gap" aria-hidden="true"></div>
@@ -212,10 +213,12 @@
       </button>
     </div>
   </header>
+  </template>
 
   <!-- ===================================================================
-       Mode 3: horizontal tabs (38 px strip + 36 px toolbar = 74 px)
+       Mode 3: horizontal tabs (38 px strip + 36 px toolbar = 74 px) — stamped lazily
        =================================================================== -->
+  <template id="tmpl-top-chrome">
   <header class="top-chrome" aria-label="Browser tabs and toolbar">
     <div class="top-strip">
       <div class="lights-gap" aria-hidden="true"></div>
@@ -287,6 +290,7 @@
       </div>
     </div>
   </header>
+  </template>
 
   <!-- Tab context menu (sidebar mode), filled on open -->
   <div class="tab-menu" role="menu" aria-label="Tab" tabindex="-1" hidden></div>
