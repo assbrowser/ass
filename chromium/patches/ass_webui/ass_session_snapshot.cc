@@ -370,6 +370,7 @@ class AssSessionSnapshotTracker : public base::SupportsUserData::Data,
 
     void DidFinishNavigation(
         content::NavigationHandle* navigation_handle) override;
+    void DidStopLoading() override;
     void TitleWasSet(content::NavigationEntry* entry) override;
     void WebContentsDestroyed() override;
 
@@ -462,6 +463,13 @@ void AssSessionSnapshotTracker::TabObserver::DidFinishNavigation(
     }
   }
   owner_->CaptureAndFlush(/*sync_disk=*/false, /*commit_prefs=*/false);
+}
+
+void AssSessionSnapshotTracker::TabObserver::DidStopLoading() {
+  if (owner_ && owner_->profile_ && !owner_->profile_->IsOffTheRecord() &&
+      web_contents() && !web_contents()->WasDiscarded()) {
+    ScheduleBackgroundSleepSweep(owner_->profile_, /*fast=*/false);
+  }
 }
 
 void AssSessionSnapshotTracker::TabObserver::TitleWasSet(
@@ -1356,6 +1364,7 @@ void AssSessionSnapshotTracker::OnTabStripModelChanged(
       break;
     case TabStripModelChange::kReplaced:
       if (const auto* rep = change.GetReplace()) {
+        TransferAssTabMetadata(rep->old_contents, rep->new_contents);
         RemoveTabObserver(rep->old_contents);
         EnsureTabObserver(rep->new_contents);
       }
@@ -1363,6 +1372,12 @@ void AssSessionSnapshotTracker::OnTabStripModelChanged(
     case TabStripModelChange::kMoved:
     case TabStripModelChange::kSelectionOnly:
       break;
+  }
+
+  if (!restoring_ && !IsSpaceSwitchBatchActive() &&
+      (change.type() == TabStripModelChange::kInserted ||
+       selection.active_tab_changed())) {
+    ScheduleBackgroundSleepSweep(profile_);
   }
 
   if (restoring_ || pending_prompt_.has_value() ||

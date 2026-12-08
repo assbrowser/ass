@@ -1,0 +1,128 @@
+{
+  "id": "brave",
+  "label": "Brave Browser",
+  "engine": "Chromium (Blink/V8)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "158.1.100.59",
+    "build": "200.59",
+    "app_bundle_mb": 613.2,
+    "core_mb": 263.4,
+    "core_arch": "arm64"
+  },
+  "launch": {
+    "cold_ms": {
+      "median": 344.15,
+      "mean": 518.68,
+      "min": 331.46,
+      "max": 1210.23,
+      "rsd_pct": 66.7,
+      "samples": [
+        1210.23,
+        331.46,
+        365.92,
+        344.15,
+        341.65
+      ]
+    },
+    "warm_ms": {
+      "median": 364.94,
+      "mean": 360.12,
+      "min": 338.87,
+      "max": 369.44,
+      "rsd_pct": 3.03,
+      "samples": [
+        365.55,
+        361.82,
+        364.94,
+        338.87,
+        369.44
+      ]
+    }
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "go-updater.brave.com:443",
+      "usage-ping.brave.com:443",
+      "variations.brave.com:443"
+    ],
+    "total_requests": 14,
+    "by_host": {
+      "go-updater.brave.com:443": 12,
+      "usage-ping.brave.com:443": 1,
+      "variations.brave.com:443": 1
+    }
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 6,
+      "phys_footprint_mb": 167.9,
+      "rss_mb": 597.88,
+      "cpu_total_ms": 1079.55,
+      "interrupt_wkups": 617,
+      "pkg_idle_wkups": 21,
+      "billed_energy": 422471797
+    },
+    "tab_10": {
+      "proc_count": 15,
+      "phys_footprint_mb": 465.57,
+      "rss_mb": 1626.67,
+      "cpu_total_ms": 2505.74,
+      "interrupt_wkups": 1329,
+      "pkg_idle_wkups": 35,
+      "billed_energy": 872254887
+    },
+    "tab_25": {
+      "proc_count": 30,
+      "phys_footprint_mb": 857.54,
+      "rss_mb": 3315.31,
+      "cpu_total_ms": 4697.14,
+      "interrupt_wkups": 2762,
+      "pkg_idle_wkups": 96,
+      "billed_energy": 1789420609
+    },
+    "phys_mb_per_extra_tab": 28.73
+  },
+  "idle": {
+    "duration_sec": 30.03,
+    "cpu_ms_burned": 270.71,
+    "avg_cpu_pct": 0.902,
+    "interrupt_wkups_delta": 126,
+    "pkg_idle_wkups_delta": 0,
+    "wkups_per_sec": 4.2,
+    "billed_energy_delta": 1659293,
+    "median_phys_footprint_mb": 183.3,
+    "end_phys_footprint_mb": 183.65
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 53.0,
+      "mean": 53.23,
+      "min": 52.5,
+      "max": 54.2,
+      "rsd_pct": 1.34,
+      "samples": [
+        53.0,
+        52.5,
+        54.2
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 588.91,
+      "mean": 588.91,
+      "min": 586.58,
+      "max": 591.25,
+      "rsd_pct": 0.4,
+      "samples": [
+        586.58,
+        591.25
+      ]
+    }
+  }
+}

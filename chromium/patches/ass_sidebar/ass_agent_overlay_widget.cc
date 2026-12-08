@@ -221,8 +221,11 @@ void AssAgentOverlayWidget::SyncNow() {
   }
   SyncBounds();
   if (web_view_ && web_view_->GetWebContents()) {
-    web_view_->GetWebContents()->UpdateWebContentsVisibility(
-        content::Visibility::VISIBLE);
+    content::WebContents* wc = web_view_->GetWebContents();
+    if (wc->GetVisibility() != content::Visibility::VISIBLE) {
+      wc->SetPageFrozen(false);
+    }
+    wc->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
   }
   if (!widget_->IsVisible()) {
     widget_->ShowInactive();
@@ -321,8 +324,11 @@ void AssAgentOverlayWidget::HideOverlay() {
     widget_->Hide();
   }
   if (web_view_ && web_view_->GetWebContents()) {
-    web_view_->GetWebContents()->UpdateWebContentsVisibility(
-        content::Visibility::HIDDEN);
+    content::WebContents* wc = web_view_->GetWebContents();
+    wc->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
+    if (wc->GetVisibility() != content::Visibility::VISIBLE) {
+      wc->SetPageFrozen(true);
+    }
   }
 }
 

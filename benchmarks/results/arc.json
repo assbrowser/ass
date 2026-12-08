@@ -1,0 +1,50 @@
+{
+  "id": "arc",
+  "label": "Arc",
+  "engine": "Chromium (ArcCore + Swift)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "1.174.3",
+    "build": "91540",
+    "app_bundle_mb": 891.0,
+    "core_mb": 489.6,
+    "core_arch": "arm64+x86_64"
+  },
+  "launch": {
+    "cold_ms": null,
+    "warm_ms": null
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "content.arc.net:443",
+      "dia-blocklists-release.diabrowser.engineering:443",
+      "optimizationguide-pa.googleapis.com:443",
+      "update.googleapis.com",
+      "update.googleapis.com:443",
+      "www.google.com:443"
+    ],
+    "total_requests": 9,
+    "by_host": {
+      "content.arc.net:443": 2,
+      "dia-blocklists-release.diabrowser.engineering:443": 1,
+      "optimizationguide-pa.googleapis.com:443": 1,
+      "update.googleapis.com": 2,
+      "update.googleapis.com:443": 2,
+      "www.google.com:443": 1
+    }
+  },
+  "memory": {
+    "error": "WebSocket closed"
+  },
+  "idle": {
+    "error": "WebSocket closed"
+  },
+  "speedometer": {
+    "error": "WebSocket closed"
+  },
+  "jetstream": {
+    "error": "WebSocket closed"
+  }
+}

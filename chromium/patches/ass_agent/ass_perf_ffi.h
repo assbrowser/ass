@@ -106,6 +106,15 @@ bool ass_perf_route_space(const char* url_ptr,
                           uint8_t** out_space_ptr,
                           size_t* out_space_len);
 
+bool ass_perf_plan_sleep(const char* tabs_json_ptr,
+                         size_t tabs_json_len,
+                         uint64_t now_ms,
+                         uint8_t policy,
+                         uint8_t pressure,
+                         uint64_t target_rss_mb,
+                         uint8_t** out_json_ptr,
+                         size_t* out_json_len);
+
 #ifdef __cplusplus
 }  // extern "C"
 

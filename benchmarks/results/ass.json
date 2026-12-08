@@ -1,0 +1,120 @@
+{
+  "id": "ass",
+  "label": "Ass",
+  "engine": "Chromium 158 + Rust (PGO+LTO+Order)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "158.0.8127.109",
+    "build": "8127.109",
+    "app_bundle_mb": 353.1,
+    "core_mb": 240.6,
+    "core_arch": "arm64"
+  },
+  "launch": {
+    "cold_ms": {
+      "median": 297.76,
+      "mean": 310.81,
+      "min": 288.5,
+      "max": 373.5,
+      "rsd_pct": 10.16,
+      "samples": [
+        373.5,
+        288.5,
+        300.05,
+        297.76,
+        294.23
+      ]
+    },
+    "warm_ms": {
+      "median": 294.88,
+      "mean": 295.69,
+      "min": 290.77,
+      "max": 300.81,
+      "rsd_pct": 1.26,
+      "samples": [
+        298.98,
+        300.81,
+        290.77,
+        294.88,
+        293.0
+      ]
+    }
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [],
+    "total_requests": 0,
+    "by_host": {}
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 6,
+      "phys_footprint_mb": 158.37,
+      "rss_mb": 477.8,
+      "cpu_total_ms": 725.06,
+      "interrupt_wkups": 168,
+      "pkg_idle_wkups": 5,
+      "billed_energy": 401406496
+    },
+    "tab_10": {
+      "proc_count": 15,
+      "phys_footprint_mb": 446.25,
+      "rss_mb": 1319.38,
+      "cpu_total_ms": 1979.18,
+      "interrupt_wkups": 876,
+      "pkg_idle_wkups": 67,
+      "billed_energy": 859445133
+    },
+    "tab_25": {
+      "proc_count": 21,
+      "phys_footprint_mb": 626.12,
+      "rss_mb": 1922.91,
+      "cpu_total_ms": 3301.03,
+      "interrupt_wkups": 2221,
+      "pkg_idle_wkups": 64,
+      "billed_energy": 956960611
+    },
+    "phys_mb_per_extra_tab": 19.49
+  },
+  "idle": {
+    "duration_sec": 30.03,
+    "cpu_ms_burned": 72.2,
+    "avg_cpu_pct": 0.24,
+    "interrupt_wkups_delta": 70,
+    "pkg_idle_wkups_delta": 6,
+    "wkups_per_sec": 2.33,
+    "billed_energy_delta": 11690,
+    "median_phys_footprint_mb": 155.29,
+    "end_phys_footprint_mb": 154.37
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 57.7,
+      "mean": 57.6,
+      "min": 57.3,
+      "max": 57.8,
+      "rsd_pct": 0.38,
+      "samples": [
+        57.8,
+        57.3,
+        57.7
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 593.16,
+      "mean": 593.16,
+      "min": 589.72,
+      "max": 596.6,
+      "rsd_pct": 0.58,
+      "samples": [
+        596.6,
+        589.72
+      ]
+    }
+  }
+}

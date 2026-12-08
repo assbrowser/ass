@@ -1,0 +1,114 @@
+{
+  "id": "dia",
+  "label": "Dia",
+  "engine": "Chromium (ArcCore + Swift)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "1.60.1",
+    "build": "92169",
+    "app_bundle_mb": 1323.5,
+    "core_mb": 232.6,
+    "core_arch": "arm64"
+  },
+  "launch": {
+    "cold_ms": null,
+    "warm_ms": null
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "account.diabrowser.engineering:443",
+      "dia-blocklists-release.diabrowser.engineering:443",
+      "github.com:443",
+      "id.atlassian.com:443",
+      "optimizationguide-pa.googleapis.com:443",
+      "update.googleapis.com",
+      "update.googleapis.com:443",
+      "www.google.com:443",
+      "www.gstatic.com:443"
+    ],
+    "total_requests": 16,
+    "by_host": {
+      "account.diabrowser.engineering:443": 1,
+      "dia-blocklists-release.diabrowser.engineering:443": 1,
+      "github.com:443": 1,
+      "id.atlassian.com:443": 4,
+      "optimizationguide-pa.googleapis.com:443": 1,
+      "update.googleapis.com": 2,
+      "update.googleapis.com:443": 2,
+      "www.google.com:443": 3,
+      "www.gstatic.com:443": 1
+    }
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 10,
+      "phys_footprint_mb": 370.26,
+      "rss_mb": 999.19,
+      "cpu_total_ms": 2180.26,
+      "interrupt_wkups": 2040,
+      "pkg_idle_wkups": 28,
+      "billed_energy": 703505944
+    },
+    "tab_10": {
+      "proc_count": 19,
+      "phys_footprint_mb": 644.15,
+      "rss_mb": 1968.56,
+      "cpu_total_ms": 5424.29,
+      "interrupt_wkups": 4703,
+      "pkg_idle_wkups": 204,
+      "billed_energy": 1100766012
+    },
+    "tab_25": {
+      "proc_count": 39,
+      "phys_footprint_mb": 1193.02,
+      "rss_mb": 4135.23,
+      "cpu_total_ms": 10516.84,
+      "interrupt_wkups": 5887,
+      "pkg_idle_wkups": 306,
+      "billed_energy": 2774432527
+    },
+    "phys_mb_per_extra_tab": 34.28
+  },
+  "idle": {
+    "duration_sec": 30.03,
+    "cpu_ms_burned": 6355.21,
+    "avg_cpu_pct": 21.166,
+    "interrupt_wkups_delta": 2908,
+    "pkg_idle_wkups_delta": 122,
+    "wkups_per_sec": 96.85,
+    "billed_energy_delta": 1448995834,
+    "median_phys_footprint_mb": 548.74,
+    "end_phys_footprint_mb": 548.74
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 54.7,
+      "mean": 54.57,
+      "min": 53.9,
+      "max": 55.1,
+      "rsd_pct": 0.91,
+      "samples": [
+        53.9,
+        54.7,
+        55.1
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 596.65,
+      "mean": 596.65,
+      "min": 587.8,
+      "max": 605.5,
+      "rsd_pct": 1.48,
+      "samples": [
+        587.8,
+        605.5
+      ]
+    }
+  }
+}

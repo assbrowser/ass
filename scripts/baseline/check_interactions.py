@@ -427,8 +427,15 @@ def run_real_glass_window(app_bin: str) -> None:
         )
         chrome = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
         try:
-            time.sleep(1.0)
-            main_w = max([w for w in common.list_pid_windows(proc.pid) if w["onscreen"]], key=lambda w: w["w"] * w["h"])
+            deadline = time.time() + 5.0
+            main_w = None
+            while time.time() < deadline:
+                wins = [w for w in common.list_pid_windows(proc.pid) if w["onscreen"] and w["w"] >= 800 and w["h"] >= 500]
+                if wins:
+                    main_w = max(wins, key=lambda w: w["w"] * w["h"])
+                    break
+                time.sleep(0.2)
+            assert main_w is not None, "Main window missing for real_glass_window"
             for label, colors in (
                 ("light", {"ink": "#000000", "ground": "#ffffff"}),
                 ("dark", {"ink": "#dcfce7", "ground": "#052e16"}),
@@ -449,11 +456,17 @@ def run_real_glass_window(app_bin: str) -> None:
                     chrome.eval(
                         f"chrome.send('ass.chrome.openPopover', [{{kind: '{kind}', param: '', anchorX: 240, anchorY: {ay}}}]); true"
                     )
-                    time.sleep(0.65)
-                    cands = [
-                        w for w in common.list_pid_windows(proc.pid)
-                        if w["id"] != main_w["id"] and w["onscreen"] and 220 <= w["w"] <= 500 and 200 <= w["h"] <= 640
-                    ]
+                    pop_deadline = time.time() + 4.0
+                    cands = []
+                    time.sleep(0.55)
+                    while time.time() < pop_deadline:
+                        cands = [
+                            w for w in common.list_pid_windows(proc.pid)
+                            if w["id"] != main_w["id"] and w["onscreen"] and 220 <= w["w"] <= 500 and 200 <= w["h"] <= 640
+                        ]
+                        if cands:
+                            break
+                        time.sleep(0.15)
                     assert cands, f"Glass popover window missing ({label}/{kind})"
                     pw = cands[0]
                     out_png = os.path.join(tmp_root, f"glass-{label}-{kind}.png")
@@ -2080,7 +2093,7 @@ class _RusageInfoV0(ctypes.Structure):
     ]
 
 
-def _tree_idle_wakeups(root_pid: int) -> dict[int, int]:
+def _tree_rusage(root_pid: int) -> dict[int, tuple[int, int]]:
     out = subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid="], text=True)
     children: dict[int, list[int]] = {}
     alive: set[int] = set()
@@ -2101,12 +2114,20 @@ def _tree_idle_wakeups(root_pid: int) -> dict[int, int]:
     fn = libproc.proc_pid_rusage
     fn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
     fn.restype = ctypes.c_int
-    out_map: dict[int, int] = {}
+    out_map: dict[int, tuple[int, int]] = {}
     for pid in pids:
         info = _RusageInfoV0()
         if fn(pid, 0, ctypes.byref(info)) == 0:
-            out_map[pid] = int(info.ri_pkg_idle_wkups)
+            out_map[pid] = (int(info.ri_pkg_idle_wkups), int(info.ri_phys_footprint))
     return out_map
+
+
+def _tree_idle_wakeups(root_pid: int) -> dict[int, int]:
+    return {pid: wk for pid, (wk, _) in _tree_rusage(root_pid).items()}
+
+
+def _tree_phys_footprint_mb(root_pid: int) -> float:
+    return sum(fp for _, fp in _tree_rusage(root_pid).values()) / (1024.0 * 1024.0)
 
 
 _WAVE2_AUDIT_JS = """(async () => {
@@ -2338,7 +2359,7 @@ def run_wave2_icons_and_motion(app_bin: str) -> None:
                 f"(delta={delta_w} over {elapsed:.1f}s across {len(w1)} pids)"
             )
             print(
-                f"PASS [10/12] wave2_icons_and_motion (14 WebUI surfaces, {ch_res['iconCount']}+ chrome Kubai icons, "
+                f"PASS [10/13] wave2_icons_and_motion (14 WebUI surfaces, {ch_res['iconCount']}+ chrome Kubai icons, "
                 f"0 console/uncaught errors, 0 idle rAF, 30s idle wakeups={wakeups_per_s:.2f}/s)"
             )
         finally:
@@ -2791,8 +2812,276 @@ def run_wave3_features(app_bin: str) -> None:
                 })()""")
                 assert ch_raf["count"] == 0, f"chrome leaked idle rAF after Wave 3 flows: {ch_raf}"
                 print(
-                    f"PASS [11/12] wave3_features (EasyList block+clean, Nested Pin Folders, Auto-Archive+Library restore, "
+                    f"PASS [11/13] wave3_features (EasyList block+clean, Nested Pin Folders, Auto-Archive+Library restore, "
                     f"ATC Space route+MV2, Little Ass promote, Ctrl+Tab MRU, 0 errors, 0 idle rAF)"
+                )
+            finally:
+                ch.close()
+    finally:
+        srv.shutdown()
+
+
+def run_wave4_perf_and_120hz(app_bin: str) -> None:
+    """Permanent E2E lock for Wave 4: 120Hz ProMotion frame-time proof + Space-switch freeze & background tab sleep."""
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            slug = self.path.split("?")[0].strip("/") or "home"
+            body = (
+                f"<!doctype html><title>W4 {slug}</title>"
+                f"<h1>{slug}</h1><script>window.__w4 = new Float64Array(65536).fill(1.5);</script>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+        def log_message(self, fmt, *args):
+            pass
+
+    class _Srv(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv(("127.0.0.1", 0), _Handler)
+    web_port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def measure_120hz(cdp: common.SimpleCDP, ms: int, step_expr: str = "null") -> dict:
+        return cdp.eval(f"""((ms, stepFn) => new Promise((resolve) => {{
+          let warm = 2;
+          const vsyncTs = [];
+          const workMs = [];
+          let start = 0;
+          const round2 = (n) => Math.round(n * 100) / 100;
+          function tick(ts) {{
+            if (warm > 0) {{
+              warm -= 1;
+              requestAnimationFrame(tick);
+              return;
+            }}
+            if (!start) start = ts;
+            const t0 = performance.now();
+            vsyncTs.push(ts);
+            if (stepFn) stepFn(ts - start);
+            workMs.push(performance.now() - t0);
+            if (ts - start < ms) {{
+              requestAnimationFrame(tick);
+            }} else {{
+              const deltas = [];
+              for (let i = 1; i < vsyncTs.length; i += 1) deltas.push(vsyncTs[i] - vsyncTs[i - 1]);
+              deltas.sort((a, b) => a - b);
+              workMs.sort((a, b) => a - b);
+              const pct = (arr, q) => arr.length ? arr[Math.min(arr.length - 1, Math.floor((arr.length - 1) * q))] : 0;
+              resolve({{
+                frames: deltas.length,
+                dtMed: round2(pct(deltas, 0.50)),
+                dtP95: round2(pct(deltas, 0.95)),
+                dtMax: round2(deltas[deltas.length - 1] || 0),
+                dropped120: deltas.filter((d) => d > 15.0).length,
+                workP99: round2(pct(workMs, 0.99)),
+                workMax: round2(workMs[workMs.length - 1] || 0),
+              }});
+            }}
+          }}
+          requestAnimationFrame(tick);
+        }}))({ms}, {step_expr})""")
+
+    try:
+        with common.isolated_app(
+            app_bin,
+            extra_args=["--window-size=1100,760", f"http://127.0.0.1:{web_port}/init"],
+        ) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            pg_t = common.wait_target(port, lambda t: "/init" in (t.get("url") or ""))
+            ch = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            pg = common.SimpleCDP(pg_t["webSocketDebuggerUrl"])
+
+            def get_state() -> dict:
+                return ch.eval("""(async () => {
+                  for (let i = 0; i < 60; i += 1) {
+                    if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                    await new Promise((r) => setTimeout(r, 60));
+                  }
+                  return await window.assTheme.sendWithPromise('ass.chrome.getState');
+                })()""")
+
+            def wait_state(pred, label: str, timeout: float = 10.0) -> dict:
+                deadline = time.time() + timeout
+                last = None
+                while time.time() < deadline:
+                    last = get_state()
+                    if pred(last):
+                        return last
+                    time.sleep(0.15)
+                raise AssertionError(f"wave4_perf_and_120hz timeout waiting for {label}; last={last}")
+
+            try:
+                time.sleep(0.8)
+                ch.eval("""(() => {
+                  window.__w4Errors = [];
+                  window.addEventListener('error', (e) => window.__w4Errors.push('err:' + (e.message || e.error)));
+                  window.addEventListener('unhandledrejection', (e) => window.__w4Errors.push('rej:' + e.reason));
+                  return true;
+                })()""")
+
+                # 1) Space swipe / OKLab blend 120Hz proof
+                ch.eval(
+                    "chrome.send('ass.chrome.createSpace', [{ name: 'Studio', icon: 'code', themeId: 'custom', customInk: '#e6f5ea', customGround: '#00360e' }]); true"
+                )
+                st_sp = wait_state(
+                    lambda s: any(sp.get("name") == "Studio" for sp in s.get("spaces", [])),
+                    "create Studio space",
+                )
+                studio_id = [sp["id"] for sp in st_sp["spaces"] if sp.get("name") == "Studio"][0]
+                swipe_step = """(el) => {
+                  const t = Math.min(1, el / 500);
+                  const pal = window.assTheme.blendPalettes({ink:'#000000',ground:'#ffffff',artInk:'#000000'}, {ink:'#e6f5ea',ground:'#00360e',artInk:'#e6f5ea'}, t);
+                  window.assTheme.applyLiveBlend(pal);
+                  chrome.send('ass.chrome.previewChromeBlend', [pal]);
+                }"""
+                swipe_m = measure_120hz(ch, 500, swipe_step)
+                assert swipe_m["frames"] >= 40 and swipe_m["dtMed"] <= 8.8 and swipe_m["dropped120"] == 0 and swipe_m["workP99"] <= 8.3, (
+                    f"Space swipe exceeded 120Hz budget: {swipe_m}"
+                )
+                ch.eval(
+                    f"chrome.send('ass.chrome.previewChromeBlend', [{{ clear: true }}]); "
+                    f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(studio_id)} }}]); true"
+                )
+                wait_state(lambda s: s.get("activeSpaceId") == studio_id, "switch to Studio")
+                ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/work_keep', newTab: true }}]); true")
+                wait_state(
+                    lambda s: any("/work_keep" in (t.get("url") or "") and t.get("spaceId") == studio_id for t in s.get("tabs", [])),
+                    "open /work_keep in Studio",
+                )
+                ch.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true")
+                wait_state(lambda s: s.get("activeSpaceId") == "personal", "switch back to personal (freeze Studio)")
+
+                # 2) Compact Hover 120Hz proof
+                ch.eval("chrome.send('ass.chrome.runCommand', [{ command: 'toggle_compact' }]); true")
+                ov_t = common.wait_target(port, lambda t: "chrome://ass-chrome/?overlay=1" in (t.get("url") or ""))
+                ov = common.SimpleCDP(ov_t["webSocketDebuggerUrl"])
+                try:
+                    for _ in range(30):
+                        if ch.eval("document.body.dataset.mode") == "collapsed":
+                            break
+                        time.sleep(0.08)
+                    pg.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 2, "y": 160})
+                    time.sleep(0.25)
+                    ov_ok = ov.eval("document.body.dataset.compactOverlay")
+                    assert ov_ok == "true", f"Compact overlay missing attribute: {ov_ok}"
+                    target_cdp = ov if ov.eval("document.hidden === false") else ch
+                    hover_m = measure_120hz(target_cdp, 420, "(el) => { document.body.dataset.hoverTick = String(Math.floor(el)); }")
+                    assert hover_m["frames"] >= 35 and hover_m["dtMed"] <= 8.8 and hover_m["dropped120"] == 0 and hover_m["workP99"] <= 8.3, (
+                        f"Compact Hover exceeded 120Hz budget: {hover_m}"
+                    )
+                finally:
+                    ov.close()
+                    pg.close()
+                    ch.eval("chrome.send('ass.chrome.runCommand', [{ command: 'toggle_compact' }]); true")
+                    for _ in range(30):
+                        if ch.eval("document.body.dataset.mode") != "collapsed":
+                            break
+                        time.sleep(0.08)
+
+                # 3) Cmd+K interactive filter 120Hz proof (after initial load settle)
+                ch.eval("chrome.send('ass.chrome.openCommandBar', [{ mode: 'navigate', prefillUrl: false }]); true")
+                k_t = common.wait_target(port, lambda t: "chrome://ass-cmdk/" in (t.get("url") or ""))
+                k_cdp = common.SimpleCDP(k_t["webSocketDebuggerUrl"])
+                try:
+                    k_cdp.eval("""(async () => {
+                      for (let i = 0; i < 40; i += 1) {
+                        if (document.querySelector('input') && document.querySelectorAll('.row[role="option"]').length >= 1) break;
+                        await new Promise((r) => setTimeout(r, 50));
+                      }
+                      await new Promise((r) => setTimeout(r, 150));
+                      return true;
+                    })()""")
+                    cmdk_step = """(el) => {
+                      const inp = document.querySelector('input');
+                      if (inp) {
+                        const q = '127.' + Math.floor(el / 120);
+                        if (inp.value !== q) {
+                          inp.value = q;
+                          inp.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                      }
+                    }"""
+                    cmdk_m = measure_120hz(k_cdp, 420, cmdk_step)
+                    assert cmdk_m["frames"] >= 35 and cmdk_m["dtMed"] <= 8.8 and cmdk_m["dropped120"] == 0 and cmdk_m["workP99"] <= 8.3, (
+                        f"Cmd+K exceeded 120Hz budget: {cmdk_m}"
+                    )
+                finally:
+                    k_cdp.eval("setTimeout(() => chrome.send('ass.cmdk.close', []), 10); true")
+                    k_cdp.close()
+                    time.sleep(0.2)
+
+                # 4) Pin /init + open 49 tabs -> 50-tab sidebar scroll 120Hz + sleep & metadata lock
+                st_p = get_state()
+                init_tab = [t for t in st_p["tabs"] if "/init" in (t.get("url") or "")][0]
+                ch.eval(f"chrome.send('ass.chrome.setTabPinned', [{{ index: {init_tab['index']}, pinned: true }}]); true")
+                wait_state(lambda s: any("/init" in (t.get("url") or "") and t.get("pinned") for t in s.get("tabs", [])), "pin /init")
+
+                for i in range(49):
+                    ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/s/{i}', newTab: true }}]); true")
+                deadline_50 = time.time() + 18.0
+                while time.time() < deadline_50:
+                    if ch.eval("document.querySelectorAll('.space-pane.is-current .tab-row').length") >= 49:
+                        break
+                    time.sleep(0.15)
+                row_count = ch.eval("document.querySelectorAll('.space-pane.is-current .tab-row').length")
+                assert row_count >= 49, f"Expected >= 49 rows in personal pane, got {row_count}"
+
+                scroll_step = """(el) => {
+                  const sc = document.querySelector('.space-pane.is-current .tabs-scroll');
+                  if (sc) sc.scrollTop = Math.floor((el / 520) * Math.max(0, sc.scrollHeight - sc.clientHeight));
+                }"""
+                scroll_m = measure_120hz(ch, 520, scroll_step)
+                assert scroll_m["frames"] >= 45 and scroll_m["dtMed"] <= 8.8 and scroll_m["dropped120"] == 0 and scroll_m["workP99"] <= 8.3, (
+                    f"50-tab sidebar scroll exceeded 120Hz budget: {scroll_m}"
+                )
+
+                # Wait for post-load Background Tab Sleep sweep and verify invariants
+                st_slp = wait_state(
+                    lambda s: (
+                        sum(1 for t in s.get("tabs", []) if t.get("isDiscarded")) >= 10
+                        and _tree_phys_footprint_mb(proc.pid) < 800.0
+                    ),
+                    "background tab sleep discard under 50 tabs (< 800MB)",
+                    timeout=14.0,
+                )
+                disc = [t for t in st_slp["tabs"] if t.get("isDiscarded")]
+                assert not any(t.get("active") or t.get("pinned") for t in disc), f"Active or pinned tab discarded: {disc}"
+                wk_tab = [t for t in st_slp["tabs"] if "/work_keep" in (t.get("url") or "")][0]
+                assert wk_tab.get("spaceId") == studio_id, f"Space metadata lost on background tab: {wk_tab}"
+                phys_50 = _tree_phys_footprint_mb(proc.pid)
+                assert phys_50 < 800.0, f"50-tab sleeping phys_footprint exceeded 800MB budget: {phys_50:.1f} MB"
+
+                # Wake /work_keep if discarded and confirm spaceId preserved
+                ch.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(studio_id)} }}]); true")
+                st_wk2 = wait_state(
+                    lambda s: any("/work_keep" in (t.get("url") or "") and t.get("spaceId") == studio_id for t in s.get("tabs", [])),
+                    "wake /work_keep preserves spaceId",
+                )
+                assert any("/work_keep" in (t.get("url") or "") and t.get("spaceId") == studio_id for t in st_wk2["tabs"])
+
+                # 5) 0 idle rAF after settle + 0 runtime errors
+                time.sleep(1.0)
+                idle_raf = ch.eval("""(async () => {
+                  let n = 0;
+                  const orig = window.requestAnimationFrame.bind(window);
+                  window.requestAnimationFrame = (cb) => { n += 1; return orig(cb); };
+                  try { await new Promise((r) => setTimeout(r, 800)); } finally { window.requestAnimationFrame = orig; }
+                  return n;
+                })()""")
+                errs = ch.eval("window.__w4Errors || []")
+                assert idle_raf == 0 and not errs, f"idle_raf={idle_raf}, errs={errs}"
+                print(
+                    f"PASS [12/13] wave4_perf_and_120hz (120Hz work_p99={max(swipe_m['workP99'], hover_m['workP99'], cmdk_m['workP99'], scroll_m['workP99']):.2f}ms <= 8.3ms, "
+                    f"0 dropped frames, 50 tabs {len(disc)} slept -> {phys_50:.1f}MB < 800MB, spaceId preserved, 0 idle rAF)"
                 )
             finally:
                 ch.close()
@@ -2804,7 +3093,7 @@ def run_agent_e2e(bundle: str) -> None:
     common.check_machine_health()
     script = os.path.join(common.REPO_ROOT, "scripts", "verify-agent-e2e.py")
     subprocess.check_call([sys.executable, "-I", "-B", script, bundle])
-    print("PASS [12/12] agent_e2e (7/7)")
+    print("PASS [13/13] agent_e2e (7/7)")
 
 
 def main() -> int:
@@ -2824,6 +3113,7 @@ def main() -> int:
             "native_bubbles",
             "wave2_icons_and_motion",
             "wave3_features",
+            "wave4_perf_and_120hz",
             "agent_e2e",
         ),
         default=None,
@@ -2843,6 +3133,7 @@ def main() -> int:
         "native_bubbles": lambda: run_native_bubbles(app_bin),
         "wave2_icons_and_motion": lambda: run_wave2_icons_and_motion(app_bin),
         "wave3_features": lambda: run_wave3_features(app_bin),
+        "wave4_perf_and_120hz": lambda: run_wave4_perf_and_120hz(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
     }
 
@@ -2851,7 +3142,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 12 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 13 INTERACTIVE SUITES PASSED.")
     return 0
 
 

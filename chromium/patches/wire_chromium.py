@@ -288,6 +288,12 @@ def main() -> None:
              "PrewarmServiceWorkerRegistrationForDSE",
              "ApiGlicPrivate",
              "Glic",
+             "LensSearchAimM3",
+             "LensSearchAimM3EnUs",
+             "LensSearchAimM3UseAimEligibility",
+             "SegmentationPlatform",
+             "SegmentationPlatformUkmEngine",
+             "SpareRendererForSitePerProcess",
              "NtpComponentExtension",
          }) {
       if (ass_disabled.empty()) {
@@ -327,7 +333,7 @@ def main() -> None:
     std::string ass_enabled = ass_cmd->GetSwitchValueASCII("enable-features");
     for (std::string_view feat : {
              "CertificateTransparencyAskBeforeEnabling",
-             "PartitionAllocMemoryReclaimer:interval/8s/mode/only-when-unprovisioning",
+             "PartitionAllocMemoryReclaimer:interval/60s/mode/only-when-unprovisioning",
              "PartitionAllocSortSmallerSlotSpanFreeLists",
              "PartitionAllocStraightenLargerSlotSpanFreeLists",
          }) {
@@ -398,6 +404,35 @@ def main() -> None:
             _changed = True
         if _changed:
             write_text(main_delegate, _md_txt)
+        if "Ass shipping privacy and Chrome-Stable-parity defaults" in _md_txt:
+            patch_once(
+                main_delegate,
+                '"SpareRendererForSitePerProcess",',
+                """             "NtpComponentExtension",
+         }) {""",
+                """             "LensSearchAimM3",
+             "LensSearchAimM3EnUs",
+             "LensSearchAimM3UseAimEligibility",
+             "SegmentationPlatform",
+             "SegmentationPlatformUkmEngine",
+             "SpareRendererForSitePerProcess",
+             "NtpComponentExtension",
+         }) {""",
+            )
+            patch_variants(
+                main_delegate,
+                "PartitionAllocMemoryReclaimer:interval/60s/",
+                [
+                    (
+                        '"PartitionAllocMemoryReclaimer:interval/30s/mode/only-when-unprovisioning",',
+                        '"PartitionAllocMemoryReclaimer:interval/60s/mode/only-when-unprovisioning",',
+                    ),
+                    (
+                        '"PartitionAllocMemoryReclaimer:interval/8s/mode/only-when-unprovisioning",',
+                        '"PartitionAllocMemoryReclaimer:interval/60s/mode/only-when-unprovisioning",',
+                    ),
+                ],
+            )
     patch_once(
         main_delegate,
         "Ass shipping privacy and Chrome-Stable-parity defaults",
@@ -10962,6 +10997,44 @@ const CGFloat kShieldHeightCompletionAdjust = 10;
     return NO;
   }""",
     )
+
+    disk_pressure_mac = os.path.join(
+        src, "components/memory_pressure/disk_space_memory_pressure_evaluator_mac.cc"
+    )
+    if os.path.isfile(disk_pressure_mac):
+        patch_variants(
+            disk_pressure_mac,
+            "kDiskSpaceCheckPeriod = base::Seconds(120)",
+            [
+                (
+                    "constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(30);",
+                    "constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(120);",
+                ),
+                (
+                    "constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(5);",
+                    "constexpr base::TimeDelta kDiskSpaceCheckPeriod = base::Seconds(120);",
+                ),
+            ],
+        )
+
+    pgo_build_gn = os.path.join(src, "build/config/compiler/pgo/BUILD.gn")
+    if os.path.isfile(pgo_build_gn):
+        patch_once(
+            pgo_build_gn,
+            "--bp-startup-sort=function",
+            """      } else {
+        ldflags = [ "-Wl,-mllvm,-enable-ext-tsp-block-placement=1" ]
+      }""",
+            """      } else {
+        ldflags = [ "-Wl,-mllvm,-enable-ext-tsp-block-placement=1" ]
+        if (is_mac && temporal_pgo_profile) {
+          ldflags += [
+            "-Wl,--irpgo-profile=" + rebase_path(pgo_data_path, root_build_dir),
+            "-Wl,--bp-startup-sort=function",
+          ]
+        }
+      }""",
+        )
 
     if _DRY_RUN:
         print(

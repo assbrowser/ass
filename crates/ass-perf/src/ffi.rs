@@ -4,12 +4,13 @@
 //! bounds clamping and strict null/UTF-8 checks. Heap outputs are allocated via
 //! `Box<[u8]>` and must be released by C++ with [`ass_perf_bytes_free`].
 
+use std::collections::HashSet;
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::importer::{
     MAX_IMPORT_BYTES, parse_bookmarks_html, parse_bookmarks_json, parse_safari_bookmarks_xml,
@@ -17,6 +18,9 @@ use crate::importer::{
 use crate::navigation::{SpaceRouteRule, clean_url, resolve_bang, route_space};
 use crate::search::{SearchError, rank_candidates_json};
 use crate::shield::{ShieldDecision, ShieldLevel, evaluate_request, is_allowlisted, rule_count};
+use crate::sleeper::{
+    MemoryPressure, SleepPolicy, TabMetrics, plan_sleep, plan_sleep_with_budget, policy_budget,
+};
 
 const MAX_URL_INPUT_BYTES: usize = 64 * 1024;
 const MAX_HOST_INPUT_BYTES: usize = 1024;
@@ -24,6 +28,7 @@ const MAX_QUERY_INPUT_BYTES: usize = 1024;
 const MAX_SEARCH_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ALLOWLIST_BYTES: usize = 256 * 1024;
 const MAX_ATC_RULES_JSON_BYTES: usize = 256 * 1024;
+const MAX_SLEEP_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BROWSER_NAME_BYTES: usize = 64;
 
 const ERR_INVALID_ARGS: i32 = -1;
@@ -527,6 +532,167 @@ pub unsafe extern "C" fn ass_perf_route_space(
     .unwrap_or(false)
 }
 
+fn de_u64_lenient<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumOrFloat {
+        Int(u64),
+        Float(f64),
+    }
+    match NumOrFloat::deserialize(deserializer)? {
+        NumOrFloat::Int(v) => Ok(v),
+        NumOrFloat::Float(f) if f.is_finite() && f >= 0.0 => Ok(if f >= u64::MAX as f64 {
+            u64::MAX
+        } else {
+            f as u64
+        }),
+        NumOrFloat::Float(_) => Ok(0),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SleepTabInput {
+    id: u32,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    last_active_ms: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    rss_mb: u64,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    active: bool,
+    #[serde(default)]
+    playing_audio: bool,
+    #[serde(default)]
+    has_unsaved_form: bool,
+    #[serde(default)]
+    agent_driven: bool,
+    #[serde(default)]
+    sleeping: bool,
+}
+
+#[derive(Serialize)]
+struct SleepPlanJsonOutput {
+    evict_ids: Vec<u32>,
+    freeze_ids: Vec<u32>,
+    live_rss_before_mb: u64,
+    live_rss_after_mb: u64,
+    estimated_freed_mb: u64,
+    target_budget_mb: u64,
+}
+
+const fn map_sleep_policy(code: u8) -> SleepPolicy {
+    match code {
+        0 => SleepPolicy::Aggressive,
+        2 => SleepPolicy::Conservative,
+        _ => SleepPolicy::Balanced,
+    }
+}
+
+const fn map_memory_pressure(code: u8) -> MemoryPressure {
+    match code {
+        1 => MemoryPressure::Warning,
+        2 => MemoryPressure::Critical,
+        _ => MemoryPressure::Normal,
+    }
+}
+
+/// Evaluates background tab freezing & eviction via [`crate::sleeper`].
+///
+/// Policy codes: `0 = aggressive`, `1 = balanced`, `2 = conservative`.
+/// Pressure codes: `0 = normal`, `1 = warning`, `2 = critical`.
+/// When `target_rss_mb > 0`, overrides the default policy budget's RSS ceiling while
+/// keeping its idle timeout and pressure protections.
+///
+/// # Safety
+/// `tabs_json_ptr` must be valid for `tabs_json_len` readable bytes; `out_json_ptr` and
+/// `out_json_len` must be valid writable pointers (freed later via `ass_perf_bytes_free`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ass_perf_plan_sleep(
+    tabs_json_ptr: *const c_char,
+    tabs_json_len: usize,
+    now_ms: u64,
+    policy: u8,
+    pressure: u8,
+    target_rss_mb: u64,
+    out_json_ptr: *mut *mut u8,
+    out_json_len: *mut usize,
+) -> bool {
+    // SAFETY: initializes output slots if non-null.
+    unsafe { init_out_bytes(out_json_ptr, out_json_len) };
+    if out_json_ptr.is_null() || out_json_len.is_null() {
+        return false;
+    }
+
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `read_utf8` validates bounds and null pointers.
+        let Ok(raw_json) =
+            (unsafe { read_utf8(tabs_json_ptr, tabs_json_len, MAX_SLEEP_JSON_BYTES) })
+        else {
+            return false;
+        };
+        if raw_json.is_empty() {
+            return false;
+        }
+        let Ok(inputs) = serde_json::from_str::<Vec<SleepTabInput>>(raw_json) else {
+            return false;
+        };
+        let metrics: Vec<TabMetrics> = inputs
+            .into_iter()
+            .map(|t| TabMetrics {
+                id: t.id,
+                last_active_ms: t.last_active_ms,
+                rss_mb: t.rss_mb,
+                pinned: t.pinned,
+                active: t.active,
+                playing_audio: t.playing_audio,
+                has_unsaved_form: t.has_unsaved_form,
+                agent_driven: t.agent_driven,
+                sleeping: t.sleeping,
+            })
+            .collect();
+
+        let sp = map_sleep_policy(policy);
+        let mp = map_memory_pressure(pressure);
+        let plan = if target_rss_mb > 0 {
+            let mut budget = policy_budget(sp, mp);
+            budget.target_rss_mb = target_rss_mb;
+            plan_sleep_with_budget(&metrics, now_ms, mp, budget)
+        } else {
+            plan_sleep(&metrics, now_ms, sp, mp)
+        };
+
+        let evict_set: HashSet<u32> = plan.evict_ids.iter().copied().collect();
+        let freeze_ids: Vec<u32> = metrics
+            .iter()
+            .filter(|t| {
+                !t.sleeping
+                    && !t.active
+                    && !t.playing_audio
+                    && !t.agent_driven
+                    && !evict_set.contains(&t.id)
+            })
+            .map(|t| t.id)
+            .collect();
+
+        let out_payload = SleepPlanJsonOutput {
+            evict_ids: plan.evict_ids,
+            freeze_ids,
+            live_rss_before_mb: plan.live_rss_before_mb,
+            live_rss_after_mb: plan.live_rss_after_mb,
+            estimated_freed_mb: plan.estimated_freed_mb,
+            target_budget_mb: plan.target_budget_mb,
+        };
+        let Ok(encoded) = serde_json::to_vec(&out_payload) else {
+            return false;
+        };
+        // SAFETY: `write_out_bytes` checks non-null out pointers.
+        unsafe { write_out_bytes(encoded, out_json_ptr, out_json_len) }
+    }))
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +939,34 @@ mod tests {
             )
         };
         assert!(!miss_atc);
+
+        // Background tab sleep planner FFI (including Chromium base::Value float formatting `.0`).
+        let tabs_json = r#"[
+            {"id":1,"lastActiveMs":99000.0,"rssMb":120.0,"active":true},
+            {"id":2,"lastActiveMs":10000,"rssMb":150,"pinned":true},
+            {"id":3,"lastActiveMs":20000.0,"rssMb":150.0,"playingAudio":true},
+            {"id":4,"lastActiveMs":25000,"rssMb":150,"agentDriven":true},
+            {"id":5,"lastActiveMs":5000.0,"rssMb":900.0},
+            {"id":6,"lastActiveMs":95000,"rssMb":800}
+        ]"#;
+        // SAFETY: valid JSON input and writable output pointers.
+        let ok_sleep = unsafe {
+            ass_perf_plan_sleep(
+                tabs_json.as_ptr().cast(),
+                tabs_json.len(),
+                100_000,
+                1,
+                0,
+                1536,
+                &raw mut out_ptr,
+                &raw mut out_len,
+            )
+        };
+        assert!(ok_sleep);
+        // SAFETY: allocated by `ass_perf_plan_sleep`.
+        let sleep_out = unsafe { take_and_free(out_ptr, out_len) };
+        let parsed: serde_json::Value = serde_json::from_str(&sleep_out).unwrap();
+        assert_eq!(parsed["evict_ids"], serde_json::json!([5]));
+        assert_eq!(parsed["freeze_ids"], serde_json::json!([2, 6]));
     }
 }

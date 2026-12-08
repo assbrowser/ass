@@ -1708,6 +1708,7 @@ void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
         return;
       }
       prefs->SetString(kPrefPerfSleepPolicy, *policy);
+      ScheduleBackgroundSleepSweep(profile, /*fast=*/true);
     }
     if (std::optional<bool> v = patch.FindBool("ram_inspector")) {
       prefs->SetBoolean(kPrefPerfRamInspector, *v);

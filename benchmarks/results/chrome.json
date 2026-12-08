@@ -1,0 +1,140 @@
+{
+  "id": "chrome",
+  "label": "Google Chrome",
+  "engine": "Chromium (Blink/V8)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "158.0.8127.108",
+    "build": "8127.108",
+    "app_bundle_mb": 1500.3,
+    "core_mb": 511.8,
+    "core_arch": "arm64+x86_64"
+  },
+  "launch": {
+    "cold_ms": {
+      "median": 334.32,
+      "mean": 462.28,
+      "min": 313.13,
+      "max": 997.33,
+      "rsd_pct": 57.91,
+      "samples": [
+        997.33,
+        343.55,
+        313.13,
+        323.05,
+        334.32
+      ]
+    },
+    "warm_ms": {
+      "median": 310.64,
+      "mean": 307.2,
+      "min": 295.05,
+      "max": 312.95,
+      "rsd_pct": 2.18,
+      "samples": [
+        312.41,
+        310.64,
+        295.05,
+        312.95,
+        304.94
+      ]
+    }
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "accounts.google.com:443",
+      "clients2.google.com",
+      "clients2.google.com:443",
+      "clientservices.googleapis.com:443",
+      "optimizationguide-pa.googleapis.com:443",
+      "update.googleapis.com",
+      "update.googleapis.com:443",
+      "www.google.com:443",
+      "www.gstatic.com:443"
+    ],
+    "total_requests": 17,
+    "by_host": {
+      "accounts.google.com:443": 4,
+      "clients2.google.com": 1,
+      "clients2.google.com:443": 4,
+      "clientservices.googleapis.com:443": 1,
+      "optimizationguide-pa.googleapis.com:443": 1,
+      "update.googleapis.com": 1,
+      "update.googleapis.com:443": 1,
+      "www.google.com:443": 3,
+      "www.gstatic.com:443": 1
+    }
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 12,
+      "phys_footprint_mb": 255.09,
+      "rss_mb": 1086.97,
+      "cpu_total_ms": 1559.37,
+      "interrupt_wkups": 269,
+      "pkg_idle_wkups": 15,
+      "billed_energy": 516610256
+    },
+    "tab_10": {
+      "proc_count": 20,
+      "phys_footprint_mb": 518.68,
+      "rss_mb": 1996.05,
+      "cpu_total_ms": 3358.18,
+      "interrupt_wkups": 1127,
+      "pkg_idle_wkups": 65,
+      "billed_energy": 925194931
+    },
+    "tab_25": {
+      "proc_count": 31,
+      "phys_footprint_mb": 836.79,
+      "rss_mb": 3325.78,
+      "cpu_total_ms": 5838.72,
+      "interrupt_wkups": 2385,
+      "pkg_idle_wkups": 145,
+      "billed_energy": 1495962470
+    },
+    "phys_mb_per_extra_tab": 24.24
+  },
+  "idle": {
+    "duration_sec": 30.03,
+    "cpu_ms_burned": 794.89,
+    "avg_cpu_pct": 2.647,
+    "interrupt_wkups_delta": 381,
+    "pkg_idle_wkups_delta": 25,
+    "wkups_per_sec": 12.69,
+    "billed_energy_delta": 71194321,
+    "median_phys_footprint_mb": 233.69,
+    "end_phys_footprint_mb": 164.38
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 57.5,
+      "mean": 57.57,
+      "min": 57.2,
+      "max": 58.0,
+      "rsd_pct": 0.57,
+      "samples": [
+        57.2,
+        57.5,
+        58.0
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 591.08,
+      "mean": 591.08,
+      "min": 583.26,
+      "max": 598.9,
+      "rsd_pct": 1.32,
+      "samples": [
+        583.26,
+        598.9
+      ]
+    }
+  }
+}

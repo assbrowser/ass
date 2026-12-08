@@ -1,0 +1,142 @@
+{
+  "id": "zen",
+  "label": "Zen Browser",
+  "engine": "Gecko (SpiderMonkey)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "1.25.1b",
+    "build": "126.12.4",
+    "app_bundle_mb": 598.1,
+    "core_mb": 340.2,
+    "core_arch": "arm64+x86_64"
+  },
+  "launch": {
+    "cold_ms": {
+      "median": 1104.89,
+      "mean": 1715.76,
+      "min": 1068.38,
+      "max": 4197.27,
+      "rsd_pct": 72.32,
+      "samples": [
+        4197.27,
+        1111.72,
+        1068.38,
+        1096.53,
+        1104.89
+      ]
+    },
+    "warm_ms": {
+      "median": 1129.22,
+      "mean": 1108.58,
+      "min": 1027.03,
+      "max": 1154.81,
+      "rsd_pct": 4.11,
+      "samples": [
+        1027.03,
+        1139.07,
+        1154.81,
+        1092.79,
+        1129.22
+      ]
+    }
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "content-signature-2.cdn.mozilla.net:443",
+      "firefox-portal-detection.com",
+      "firefox-settings-attachments.cdn.mozilla.net:443",
+      "firefox.settings.services.mozilla.com:443",
+      "incoming.telemetry.mozilla.org:443",
+      "location.services.mozilla.com:443",
+      "push.services.mozilla.com:443",
+      "safebrowsing.googleapis.com:443",
+      "updates.zen-browser.app:443",
+      "zen-browser.app:443"
+    ],
+    "total_requests": 63,
+    "by_host": {
+      "content-signature-2.cdn.mozilla.net:443": 20,
+      "firefox-portal-detection.com": 3,
+      "firefox-settings-attachments.cdn.mozilla.net:443": 26,
+      "firefox.settings.services.mozilla.com:443": 3,
+      "incoming.telemetry.mozilla.org:443": 3,
+      "location.services.mozilla.com:443": 1,
+      "push.services.mozilla.com:443": 3,
+      "safebrowsing.googleapis.com:443": 1,
+      "updates.zen-browser.app:443": 1,
+      "zen-browser.app:443": 2
+    }
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 9,
+      "phys_footprint_mb": 690.5,
+      "rss_mb": 2500.75,
+      "cpu_total_ms": 4570.09,
+      "interrupt_wkups": 598,
+      "pkg_idle_wkups": 2,
+      "billed_energy": 373330768
+    },
+    "tab_10": {
+      "proc_count": 12,
+      "phys_footprint_mb": 725.87,
+      "rss_mb": 3057.06,
+      "cpu_total_ms": 6106.88,
+      "interrupt_wkups": 1624,
+      "pkg_idle_wkups": 93,
+      "billed_energy": 400844267
+    },
+    "tab_25": {
+      "proc_count": 12,
+      "phys_footprint_mb": 977.84,
+      "rss_mb": 3281.14,
+      "cpu_total_ms": 8870.97,
+      "interrupt_wkups": 3199,
+      "pkg_idle_wkups": 127,
+      "billed_energy": 407759635
+    },
+    "phys_mb_per_extra_tab": 11.97
+  },
+  "idle": {
+    "duration_sec": 30.03,
+    "cpu_ms_burned": 1310.63,
+    "avg_cpu_pct": 4.364,
+    "interrupt_wkups_delta": 222,
+    "pkg_idle_wkups_delta": 6,
+    "wkups_per_sec": 7.39,
+    "billed_energy_delta": 6954134,
+    "median_phys_footprint_mb": 674.93,
+    "end_phys_footprint_mb": 620.27
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 44.5,
+      "mean": 44.8,
+      "min": 44.5,
+      "max": 45.4,
+      "rsd_pct": 0.95,
+      "samples": [
+        45.4,
+        44.5,
+        44.5
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 374.93,
+      "mean": 374.93,
+      "min": 366.56,
+      "max": 383.3,
+      "rsd_pct": 2.23,
+      "samples": [
+        366.56,
+        383.3
+      ]
+    }
+  }
+}

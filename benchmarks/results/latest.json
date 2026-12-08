@@ -1,0 +1,990 @@
+{
+  "generated_at": "2026-12-08T06:26:11.829939+00:00",
+  "system": {
+    "model": "Apple M4 Pro",
+    "cores": 12,
+    "ram_gb": 24,
+    "macos": "27.2.1 (26B131)",
+    "loadavg": "{ 2.39 6.38 12.98 }",
+    "commit": "74e0dfd"
+  },
+  "browsers": {
+    "ass": {
+      "id": "ass",
+      "label": "Ass",
+      "engine": "Chromium 158 + Rust (PGO+LTO+Order)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "158.0.8127.109",
+        "build": "8127.109",
+        "app_bundle_mb": 353.1,
+        "core_mb": 240.6,
+        "core_arch": "arm64"
+      },
+      "launch": {
+        "cold_ms": {
+          "median": 297.76,
+          "mean": 310.81,
+          "min": 288.5,
+          "max": 373.5,
+          "rsd_pct": 10.16,
+          "samples": [
+            373.5,
+            288.5,
+            300.05,
+            297.76,
+            294.23
+          ]
+        },
+        "warm_ms": {
+          "median": 294.88,
+          "mean": 295.69,
+          "min": 290.77,
+          "max": 300.81,
+          "rsd_pct": 1.26,
+          "samples": [
+            298.98,
+            300.81,
+            290.77,
+            294.88,
+            293.0
+          ]
+        }
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [],
+        "total_requests": 0,
+        "by_host": {}
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 6,
+          "phys_footprint_mb": 158.37,
+          "rss_mb": 477.8,
+          "cpu_total_ms": 725.06,
+          "interrupt_wkups": 168,
+          "pkg_idle_wkups": 5,
+          "billed_energy": 401406496
+        },
+        "tab_10": {
+          "proc_count": 15,
+          "phys_footprint_mb": 446.25,
+          "rss_mb": 1319.38,
+          "cpu_total_ms": 1979.18,
+          "interrupt_wkups": 876,
+          "pkg_idle_wkups": 67,
+          "billed_energy": 859445133
+        },
+        "tab_25": {
+          "proc_count": 21,
+          "phys_footprint_mb": 626.12,
+          "rss_mb": 1922.91,
+          "cpu_total_ms": 3301.03,
+          "interrupt_wkups": 2221,
+          "pkg_idle_wkups": 64,
+          "billed_energy": 956960611
+        },
+        "phys_mb_per_extra_tab": 19.49
+      },
+      "idle": {
+        "duration_sec": 30.03,
+        "cpu_ms_burned": 72.2,
+        "avg_cpu_pct": 0.24,
+        "interrupt_wkups_delta": 70,
+        "pkg_idle_wkups_delta": 6,
+        "wkups_per_sec": 2.33,
+        "billed_energy_delta": 11690,
+        "median_phys_footprint_mb": 155.29,
+        "end_phys_footprint_mb": 154.37
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 57.7,
+          "mean": 57.6,
+          "min": 57.3,
+          "max": 57.8,
+          "rsd_pct": 0.38,
+          "samples": [
+            57.8,
+            57.3,
+            57.7
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 593.16,
+          "mean": 593.16,
+          "min": 589.72,
+          "max": 596.6,
+          "rsd_pct": 0.58,
+          "samples": [
+            596.6,
+            589.72
+          ]
+        }
+      }
+    },
+    "chrome": {
+      "id": "chrome",
+      "label": "Google Chrome",
+      "engine": "Chromium (Blink/V8)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "158.0.8127.108",
+        "build": "8127.108",
+        "app_bundle_mb": 1500.3,
+        "core_mb": 511.8,
+        "core_arch": "arm64+x86_64"
+      },
+      "launch": {
+        "cold_ms": {
+          "median": 334.32,
+          "mean": 462.28,
+          "min": 313.13,
+          "max": 997.33,
+          "rsd_pct": 57.91,
+          "samples": [
+            997.33,
+            343.55,
+            313.13,
+            323.05,
+            334.32
+          ]
+        },
+        "warm_ms": {
+          "median": 310.64,
+          "mean": 307.2,
+          "min": 295.05,
+          "max": 312.95,
+          "rsd_pct": 2.18,
+          "samples": [
+            312.41,
+            310.64,
+            295.05,
+            312.95,
+            304.94
+          ]
+        }
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "accounts.google.com:443",
+          "clients2.google.com",
+          "clients2.google.com:443",
+          "clientservices.googleapis.com:443",
+          "optimizationguide-pa.googleapis.com:443",
+          "update.googleapis.com",
+          "update.googleapis.com:443",
+          "www.google.com:443",
+          "www.gstatic.com:443"
+        ],
+        "total_requests": 17,
+        "by_host": {
+          "accounts.google.com:443": 4,
+          "clients2.google.com": 1,
+          "clients2.google.com:443": 4,
+          "clientservices.googleapis.com:443": 1,
+          "optimizationguide-pa.googleapis.com:443": 1,
+          "update.googleapis.com": 1,
+          "update.googleapis.com:443": 1,
+          "www.google.com:443": 3,
+          "www.gstatic.com:443": 1
+        }
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 12,
+          "phys_footprint_mb": 255.09,
+          "rss_mb": 1086.97,
+          "cpu_total_ms": 1559.37,
+          "interrupt_wkups": 269,
+          "pkg_idle_wkups": 15,
+          "billed_energy": 516610256
+        },
+        "tab_10": {
+          "proc_count": 20,
+          "phys_footprint_mb": 518.68,
+          "rss_mb": 1996.05,
+          "cpu_total_ms": 3358.18,
+          "interrupt_wkups": 1127,
+          "pkg_idle_wkups": 65,
+          "billed_energy": 925194931
+        },
+        "tab_25": {
+          "proc_count": 31,
+          "phys_footprint_mb": 836.79,
+          "rss_mb": 3325.78,
+          "cpu_total_ms": 5838.72,
+          "interrupt_wkups": 2385,
+          "pkg_idle_wkups": 145,
+          "billed_energy": 1495962470
+        },
+        "phys_mb_per_extra_tab": 24.24
+      },
+      "idle": {
+        "duration_sec": 30.03,
+        "cpu_ms_burned": 794.89,
+        "avg_cpu_pct": 2.647,
+        "interrupt_wkups_delta": 381,
+        "pkg_idle_wkups_delta": 25,
+        "wkups_per_sec": 12.69,
+        "billed_energy_delta": 71194321,
+        "median_phys_footprint_mb": 233.69,
+        "end_phys_footprint_mb": 164.38
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 57.5,
+          "mean": 57.57,
+          "min": 57.2,
+          "max": 58.0,
+          "rsd_pct": 0.57,
+          "samples": [
+            57.2,
+            57.5,
+            58.0
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 591.08,
+          "mean": 591.08,
+          "min": 583.26,
+          "max": 598.9,
+          "rsd_pct": 1.32,
+          "samples": [
+            583.26,
+            598.9
+          ]
+        }
+      }
+    },
+    "safari": {
+      "id": "safari",
+      "label": "Safari",
+      "engine": "WebKit (JavaScriptCore)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "27.2",
+        "build": "22625.2.8.11.9",
+        "app_bundle_mb": 0.0,
+        "core_mb": null,
+        "core_arch": null
+      },
+      "launch": {
+        "skipped": "Launch spawn benchmark unsupported for protocol=webdriver"
+      },
+      "privacy": {
+        "skipped": "Proxy idle audit unsupported for protocol=webdriver"
+      },
+      "memory": {
+        "skipped": "Safari WebKit XPC processes run under launchd outside safaridriver PID tree"
+      },
+      "idle": {
+        "skipped": "Safari WebKit XPC processes run under launchd outside safaridriver PID tree"
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 54.2,
+          "mean": 54.2,
+          "min": 54.1,
+          "max": 54.3,
+          "rsd_pct": 0.18,
+          "samples": [
+            54.3,
+            54.1
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 602.22,
+          "mean": 602.22,
+          "min": 593.99,
+          "max": 610.46,
+          "rsd_pct": 1.37,
+          "samples": [
+            593.99,
+            610.46
+          ]
+        }
+      }
+    },
+    "brave": {
+      "id": "brave",
+      "label": "Brave Browser",
+      "engine": "Chromium (Blink/V8)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "158.1.100.59",
+        "build": "200.59",
+        "app_bundle_mb": 613.2,
+        "core_mb": 263.4,
+        "core_arch": "arm64"
+      },
+      "launch": {
+        "cold_ms": {
+          "median": 344.15,
+          "mean": 518.68,
+          "min": 331.46,
+          "max": 1210.23,
+          "rsd_pct": 66.7,
+          "samples": [
+            1210.23,
+            331.46,
+            365.92,
+            344.15,
+            341.65
+          ]
+        },
+        "warm_ms": {
+          "median": 364.94,
+          "mean": 360.12,
+          "min": 338.87,
+          "max": 369.44,
+          "rsd_pct": 3.03,
+          "samples": [
+            365.55,
+            361.82,
+            364.94,
+            338.87,
+            369.44
+          ]
+        }
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "go-updater.brave.com:443",
+          "usage-ping.brave.com:443",
+          "variations.brave.com:443"
+        ],
+        "total_requests": 14,
+        "by_host": {
+          "go-updater.brave.com:443": 12,
+          "usage-ping.brave.com:443": 1,
+          "variations.brave.com:443": 1
+        }
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 6,
+          "phys_footprint_mb": 167.9,
+          "rss_mb": 597.88,
+          "cpu_total_ms": 1079.55,
+          "interrupt_wkups": 617,
+          "pkg_idle_wkups": 21,
+          "billed_energy": 422471797
+        },
+        "tab_10": {
+          "proc_count": 15,
+          "phys_footprint_mb": 465.57,
+          "rss_mb": 1626.67,
+          "cpu_total_ms": 2505.74,
+          "interrupt_wkups": 1329,
+          "pkg_idle_wkups": 35,
+          "billed_energy": 872254887
+        },
+        "tab_25": {
+          "proc_count": 30,
+          "phys_footprint_mb": 857.54,
+          "rss_mb": 3315.31,
+          "cpu_total_ms": 4697.14,
+          "interrupt_wkups": 2762,
+          "pkg_idle_wkups": 96,
+          "billed_energy": 1789420609
+        },
+        "phys_mb_per_extra_tab": 28.73
+      },
+      "idle": {
+        "duration_sec": 30.03,
+        "cpu_ms_burned": 270.71,
+        "avg_cpu_pct": 0.902,
+        "interrupt_wkups_delta": 126,
+        "pkg_idle_wkups_delta": 0,
+        "wkups_per_sec": 4.2,
+        "billed_energy_delta": 1659293,
+        "median_phys_footprint_mb": 183.3,
+        "end_phys_footprint_mb": 183.65
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 53.0,
+          "mean": 53.23,
+          "min": 52.5,
+          "max": 54.2,
+          "rsd_pct": 1.34,
+          "samples": [
+            53.0,
+            52.5,
+            54.2
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 588.91,
+          "mean": 588.91,
+          "min": 586.58,
+          "max": 591.25,
+          "rsd_pct": 0.4,
+          "samples": [
+            586.58,
+            591.25
+          ]
+        }
+      }
+    },
+    "arc": {
+      "id": "arc",
+      "label": "Arc",
+      "engine": "Chromium (ArcCore + Swift)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "1.174.3",
+        "build": "91540",
+        "app_bundle_mb": 891.0,
+        "core_mb": 489.6,
+        "core_arch": "arm64+x86_64"
+      },
+      "launch": {
+        "cold_ms": null,
+        "warm_ms": null
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "content.arc.net:443",
+          "dia-blocklists-release.diabrowser.engineering:443",
+          "optimizationguide-pa.googleapis.com:443",
+          "update.googleapis.com",
+          "update.googleapis.com:443",
+          "www.google.com:443"
+        ],
+        "total_requests": 9,
+        "by_host": {
+          "content.arc.net:443": 2,
+          "dia-blocklists-release.diabrowser.engineering:443": 1,
+          "optimizationguide-pa.googleapis.com:443": 1,
+          "update.googleapis.com": 2,
+          "update.googleapis.com:443": 2,
+          "www.google.com:443": 1
+        }
+      },
+      "memory": {
+        "error": "WebSocket closed"
+      },
+      "idle": {
+        "error": "WebSocket closed"
+      },
+      "speedometer": {
+        "error": "WebSocket closed"
+      },
+      "jetstream": {
+        "error": "WebSocket closed"
+      }
+    },
+    "dia": {
+      "id": "dia",
+      "label": "Dia",
+      "engine": "Chromium (ArcCore + Swift)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "1.60.1",
+        "build": "92169",
+        "app_bundle_mb": 1323.5,
+        "core_mb": 232.6,
+        "core_arch": "arm64"
+      },
+      "launch": {
+        "cold_ms": null,
+        "warm_ms": null
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "account.diabrowser.engineering:443",
+          "dia-blocklists-release.diabrowser.engineering:443",
+          "github.com:443",
+          "id.atlassian.com:443",
+          "optimizationguide-pa.googleapis.com:443",
+          "update.googleapis.com",
+          "update.googleapis.com:443",
+          "www.google.com:443",
+          "www.gstatic.com:443"
+        ],
+        "total_requests": 16,
+        "by_host": {
+          "account.diabrowser.engineering:443": 1,
+          "dia-blocklists-release.diabrowser.engineering:443": 1,
+          "github.com:443": 1,
+          "id.atlassian.com:443": 4,
+          "optimizationguide-pa.googleapis.com:443": 1,
+          "update.googleapis.com": 2,
+          "update.googleapis.com:443": 2,
+          "www.google.com:443": 3,
+          "www.gstatic.com:443": 1
+        }
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 10,
+          "phys_footprint_mb": 370.26,
+          "rss_mb": 999.19,
+          "cpu_total_ms": 2180.26,
+          "interrupt_wkups": 2040,
+          "pkg_idle_wkups": 28,
+          "billed_energy": 703505944
+        },
+        "tab_10": {
+          "proc_count": 19,
+          "phys_footprint_mb": 644.15,
+          "rss_mb": 1968.56,
+          "cpu_total_ms": 5424.29,
+          "interrupt_wkups": 4703,
+          "pkg_idle_wkups": 204,
+          "billed_energy": 1100766012
+        },
+        "tab_25": {
+          "proc_count": 39,
+          "phys_footprint_mb": 1193.02,
+          "rss_mb": 4135.23,
+          "cpu_total_ms": 10516.84,
+          "interrupt_wkups": 5887,
+          "pkg_idle_wkups": 306,
+          "billed_energy": 2774432527
+        },
+        "phys_mb_per_extra_tab": 34.28
+      },
+      "idle": {
+        "duration_sec": 30.03,
+        "cpu_ms_burned": 6355.21,
+        "avg_cpu_pct": 21.166,
+        "interrupt_wkups_delta": 2908,
+        "pkg_idle_wkups_delta": 122,
+        "wkups_per_sec": 96.85,
+        "billed_energy_delta": 1448995834,
+        "median_phys_footprint_mb": 548.74,
+        "end_phys_footprint_mb": 548.74
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 54.7,
+          "mean": 54.57,
+          "min": 53.9,
+          "max": 55.1,
+          "rsd_pct": 0.91,
+          "samples": [
+            53.9,
+            54.7,
+            55.1
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 596.65,
+          "mean": 596.65,
+          "min": 587.8,
+          "max": 605.5,
+          "rsd_pct": 1.48,
+          "samples": [
+            587.8,
+            605.5
+          ]
+        }
+      }
+    },
+    "firefox": {
+      "id": "firefox",
+      "label": "Firefox",
+      "engine": "Gecko (SpiderMonkey)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "161.0",
+        "build": "16126.11.18",
+        "app_bundle_mb": 527.9,
+        "core_mb": 339.1,
+        "core_arch": "arm64+x86_64"
+      },
+      "launch": {
+        "cold_ms": {
+          "median": 760.03,
+          "mean": 841.19,
+          "min": 753.8,
+          "max": 1175.65,
+          "rsd_pct": 19.88,
+          "samples": [
+            1175.65,
+            753.8,
+            754.77,
+            760.03,
+            761.73
+          ]
+        },
+        "warm_ms": {
+          "median": 774.82,
+          "mean": 1034.52,
+          "min": 731.24,
+          "max": 2111.29,
+          "rsd_pct": 52.14,
+          "samples": [
+            731.24,
+            732.75,
+            774.82,
+            822.5,
+            2111.29
+          ]
+        }
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "aus5.mozilla.org:443",
+          "content-signature-2.cdn.mozilla.net:443",
+          "firefox-portal-detection.com",
+          "firefox-settings-attachments.cdn.mozilla.net:443",
+          "firefox.settings.services.mozilla.com:443",
+          "location.services.mozilla.com:443",
+          "push.services.mozilla.com:443",
+          "safebrowsing.googleapis.com:443"
+        ],
+        "total_requests": 58,
+        "by_host": {
+          "aus5.mozilla.org:443": 1,
+          "content-signature-2.cdn.mozilla.net:443": 24,
+          "firefox-portal-detection.com": 3,
+          "firefox-settings-attachments.cdn.mozilla.net:443": 18,
+          "firefox.settings.services.mozilla.com:443": 7,
+          "location.services.mozilla.com:443": 1,
+          "push.services.mozilla.com:443": 3,
+          "safebrowsing.googleapis.com:443": 1
+        }
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 9,
+          "phys_footprint_mb": 623.36,
+          "rss_mb": 1776.33,
+          "cpu_total_ms": 4492.43,
+          "interrupt_wkups": 552,
+          "pkg_idle_wkups": 0,
+          "billed_energy": 568554616
+        },
+        "tab_10": {
+          "proc_count": 12,
+          "phys_footprint_mb": 642.68,
+          "rss_mb": 2168.2,
+          "cpu_total_ms": 6038.28,
+          "interrupt_wkups": 1547,
+          "pkg_idle_wkups": 26,
+          "billed_energy": 578578589
+        },
+        "tab_25": {
+          "proc_count": 12,
+          "phys_footprint_mb": 893.92,
+          "rss_mb": 2321.31,
+          "cpu_total_ms": 9121.74,
+          "interrupt_wkups": 3155,
+          "pkg_idle_wkups": 65,
+          "billed_energy": 724106325
+        },
+        "phys_mb_per_extra_tab": 11.27
+      },
+      "idle": {
+        "duration_sec": 30.04,
+        "cpu_ms_burned": 1544.08,
+        "avg_cpu_pct": 5.141,
+        "interrupt_wkups_delta": 346,
+        "pkg_idle_wkups_delta": 7,
+        "wkups_per_sec": 11.52,
+        "billed_energy_delta": 94368129,
+        "median_phys_footprint_mb": 595.24,
+        "end_phys_footprint_mb": 626.35
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 44.4,
+          "mean": 44.0,
+          "min": 42.9,
+          "max": 44.7,
+          "rsd_pct": 1.79,
+          "samples": [
+            42.9,
+            44.4,
+            44.7
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 369.94,
+          "mean": 369.94,
+          "min": 364.6,
+          "max": 375.27,
+          "rsd_pct": 1.44,
+          "samples": [
+            364.6,
+            375.27
+          ]
+        }
+      }
+    },
+    "zen": {
+      "id": "zen",
+      "label": "Zen Browser",
+      "engine": "Gecko (SpiderMonkey)",
+      "installed": true,
+      "meta": {
+        "installed": true,
+        "version": "1.25.1b",
+        "build": "126.12.4",
+        "app_bundle_mb": 598.1,
+        "core_mb": 340.2,
+        "core_arch": "arm64+x86_64"
+      },
+      "launch": {
+        "cold_ms": {
+          "median": 1104.89,
+          "mean": 1715.76,
+          "min": 1068.38,
+          "max": 4197.27,
+          "rsd_pct": 72.32,
+          "samples": [
+            4197.27,
+            1111.72,
+            1068.38,
+            1096.53,
+            1104.89
+          ]
+        },
+        "warm_ms": {
+          "median": 1129.22,
+          "mean": 1108.58,
+          "min": 1027.03,
+          "max": 1154.81,
+          "rsd_pct": 4.11,
+          "samples": [
+            1027.03,
+            1139.07,
+            1154.81,
+            1092.79,
+            1129.22
+          ]
+        }
+      },
+      "privacy": {
+        "observe_sec": 20,
+        "unique_hosts": [
+          "content-signature-2.cdn.mozilla.net:443",
+          "firefox-portal-detection.com",
+          "firefox-settings-attachments.cdn.mozilla.net:443",
+          "firefox.settings.services.mozilla.com:443",
+          "incoming.telemetry.mozilla.org:443",
+          "location.services.mozilla.com:443",
+          "push.services.mozilla.com:443",
+          "safebrowsing.googleapis.com:443",
+          "updates.zen-browser.app:443",
+          "zen-browser.app:443"
+        ],
+        "total_requests": 63,
+        "by_host": {
+          "content-signature-2.cdn.mozilla.net:443": 20,
+          "firefox-portal-detection.com": 3,
+          "firefox-settings-attachments.cdn.mozilla.net:443": 26,
+          "firefox.settings.services.mozilla.com:443": 3,
+          "incoming.telemetry.mozilla.org:443": 3,
+          "location.services.mozilla.com:443": 1,
+          "push.services.mozilla.com:443": 3,
+          "safebrowsing.googleapis.com:443": 1,
+          "updates.zen-browser.app:443": 1,
+          "zen-browser.app:443": 2
+        }
+      },
+      "memory": {
+        "tab_1": {
+          "proc_count": 9,
+          "phys_footprint_mb": 690.5,
+          "rss_mb": 2500.75,
+          "cpu_total_ms": 4570.09,
+          "interrupt_wkups": 598,
+          "pkg_idle_wkups": 2,
+          "billed_energy": 373330768
+        },
+        "tab_10": {
+          "proc_count": 12,
+          "phys_footprint_mb": 725.87,
+          "rss_mb": 3057.06,
+          "cpu_total_ms": 6106.88,
+          "interrupt_wkups": 1624,
+          "pkg_idle_wkups": 93,
+          "billed_energy": 400844267
+        },
+        "tab_25": {
+          "proc_count": 12,
+          "phys_footprint_mb": 977.84,
+          "rss_mb": 3281.14,
+          "cpu_total_ms": 8870.97,
+          "interrupt_wkups": 3199,
+          "pkg_idle_wkups": 127,
+          "billed_energy": 407759635
+        },
+        "phys_mb_per_extra_tab": 11.97
+      },
+      "idle": {
+        "duration_sec": 30.03,
+        "cpu_ms_burned": 1310.63,
+        "avg_cpu_pct": 4.364,
+        "interrupt_wkups_delta": 222,
+        "pkg_idle_wkups_delta": 6,
+        "wkups_per_sec": 7.39,
+        "billed_energy_delta": 6954134,
+        "median_phys_footprint_mb": 674.93,
+        "end_phys_footprint_mb": 620.27
+      },
+      "speedometer": {
+        "suite": "Speedometer 3.1",
+        "score": {
+          "median": 44.5,
+          "mean": 44.8,
+          "min": 44.5,
+          "max": 45.4,
+          "rsd_pct": 0.95,
+          "samples": [
+            45.4,
+            44.5,
+            44.5
+          ]
+        }
+      },
+      "jetstream": {
+        "suite": "JetStream 2.2",
+        "score": {
+          "median": 374.93,
+          "mean": 374.93,
+          "min": 366.56,
+          "max": 383.3,
+          "rsd_pct": 2.23,
+          "samples": [
+            366.56,
+            383.3
+          ]
+        }
+      }
+    },
+    "orion": {
+      "id": "orion",
+      "label": "Orion",
+      "installed": false,
+      "expected_app": "/Applications/Orion.app"
+    },
+    "vivaldi": {
+      "id": "vivaldi",
+      "label": "Vivaldi",
+      "installed": false,
+      "expected_app": "/Applications/Vivaldi.app"
+    },
+    "edge": {
+      "id": "edge",
+      "label": "Microsoft Edge",
+      "installed": false,
+      "expected_app": "/Applications/Microsoft Edge.app"
+    },
+    "opera": {
+      "id": "opera",
+      "label": "Opera",
+      "installed": false,
+      "expected_app": "/Applications/Opera.app"
+    },
+    "ardia": {
+      "id": "ardia",
+      "label": "Ardia",
+      "installed": false,
+      "expected_app": "/Applications/Ardia.app"
+    },
+    "helium": {
+      "id": "helium",
+      "label": "Helium",
+      "installed": false,
+      "expected_app": "/Applications/Helium.app"
+    },
+    "cra": {
+      "id": "cra",
+      "label": "Cra",
+      "installed": false,
+      "expected_app": "/Applications/Cra.app"
+    },
+    "crest": {
+      "id": "crest",
+      "label": "Crest",
+      "installed": false,
+      "expected_app": "/Applications/Crest.app"
+    },
+    "browseros": {
+      "id": "browseros",
+      "label": "BrowserOS",
+      "installed": false,
+      "expected_app": "/Applications/BrowserOS.app"
+    }
+  },
+  "agent": {
+    "benchmark": "ass-agent-benchmark",
+    "results": [
+      {
+        "mode": "headless",
+        "cold_start_ms": 4785.2,
+        "spa_task_ms": 109.4,
+        "tree_rss_mb": 471.6,
+        "processes": 6,
+        "hidden_injection_blocked": true,
+        "tokens": {
+          "raw_html": 1390,
+          "read_text": 467,
+          "read_markdown": 499,
+          "snap_full": 1296,
+          "snap_interactive": 440,
+          "snap_diff": 25
+        }
+      },
+      {
+        "mode": "headless_fast",
+        "cold_start_ms": 2333.7,
+        "spa_task_ms": 101.3,
+        "tree_rss_mb": 471.2,
+        "processes": 6,
+        "hidden_injection_blocked": true,
+        "tokens": {
+          "raw_html": 1390,
+          "read_text": 467,
+          "read_markdown": 499,
+          "snap_full": 1296,
+          "snap_interactive": 440,
+          "snap_diff": 25
+        }
+      }
+    ]
+  }
+}

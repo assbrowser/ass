@@ -254,6 +254,13 @@ void SwitchBrowserToSpace(
     std::string_view space_id,
     content::WebContents* preferred_active = nullptr);
 
+// Preserves Ass Space / Pin / Air Traffic metadata across tab discards
+// (`TabStripModelChange::kReplaced`) and drives background freeze & sleep.
+void TransferAssTabMetadata(content::WebContents* old_wc,
+                            content::WebContents* new_wc);
+void ScheduleBackgroundSleepSweep(Profile* profile, bool fast = false);
+int RunBackgroundTabSleepSweep(Profile* profile, int pressure_override = -1);
+
 // Dedicated isolated Agent Space and per-Space agent authorization.
 std::string EnsureAgentSpace(Profile* profile);
 bool IsSpaceAllowedForAgents(const PrefService* prefs,

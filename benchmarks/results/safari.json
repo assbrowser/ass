@@ -1,0 +1,54 @@
+{
+  "id": "safari",
+  "label": "Safari",
+  "engine": "WebKit (JavaScriptCore)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "27.2",
+    "build": "22625.2.8.11.9",
+    "app_bundle_mb": 0.0,
+    "core_mb": null,
+    "core_arch": null
+  },
+  "launch": {
+    "skipped": "Launch spawn benchmark unsupported for protocol=webdriver"
+  },
+  "privacy": {
+    "skipped": "Proxy idle audit unsupported for protocol=webdriver"
+  },
+  "memory": {
+    "skipped": "Safari WebKit XPC processes run under launchd outside safaridriver PID tree"
+  },
+  "idle": {
+    "skipped": "Safari WebKit XPC processes run under launchd outside safaridriver PID tree"
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 54.2,
+      "mean": 54.2,
+      "min": 54.1,
+      "max": 54.3,
+      "rsd_pct": 0.18,
+      "samples": [
+        54.3,
+        54.1
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 602.22,
+      "mean": 602.22,
+      "min": 593.99,
+      "max": 610.46,
+      "rsd_pct": 1.37,
+      "samples": [
+        593.99,
+        610.46
+      ]
+    }
+  }
+}

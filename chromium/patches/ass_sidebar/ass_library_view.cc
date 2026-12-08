@@ -217,6 +217,13 @@ void AssLibraryView::Open(const std::string& query) {
   }
 
   is_open_ = true;
+  if (web_view_ && web_view_->GetWebContents()) {
+    content::WebContents* wc = web_view_->GetWebContents();
+    if (wc->GetVisibility() != content::Visibility::VISIBLE) {
+      wc->SetPageFrozen(false);
+    }
+    wc->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+  }
   SetVisible(true);
   if (open_progress_ < 0.001f) {
     open_progress_ = 0.001f;
@@ -318,6 +325,13 @@ void AssLibraryView::HandleSwipe(const std::string& action,
         web_view_->GetWebContents()) {
       // Refresh active Library snapshot silently as it slides in.
       ass_webui::NotifyLibraryShow(web_view_->GetWebContents(), "");
+    }
+    if (web_view_ && web_view_->GetWebContents()) {
+      content::WebContents* wc = web_view_->GetWebContents();
+      if (wc->GetVisibility() != content::Visibility::VISIBLE) {
+        wc->SetPageFrozen(false);
+      }
+      wc->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
     }
     SetVisible(true);
     if (!swipe_started_open_) {
@@ -497,6 +511,13 @@ void AssLibraryView::FinishSettledState() {
   if (!settled_open) {
     SetID(0);
     SetVisible(false);
+    if (web_view_ && web_view_->GetWebContents()) {
+      content::WebContents* wc = web_view_->GetWebContents();
+      wc->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
+      if (wc->GetVisibility() != content::Visibility::VISIBLE) {
+        wc->SetPageFrozen(true);
+      }
+    }
     if (parent()) {
       parent()->InvalidateLayout();
     }

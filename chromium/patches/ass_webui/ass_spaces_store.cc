@@ -5,14 +5,24 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <utility>
+
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include <libproc.h>
+#include <sys/resource.h>
+#endif
 
 #include "base/auto_reset.h"
 #include "base/barrier_closure.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/memory_pressure_level.h"
+#include "base/memory/memory_pressure_listener.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -32,10 +42,13 @@
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -50,6 +63,7 @@
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/security_principal.h"
 #include "content/public/browser/site_instance.h"
@@ -86,6 +100,7 @@ const void *const kPinTabUserDataKey = &kPinTabUserDataKey;
 const void *const kAtcTabUserDataKey = &kAtcTabUserDataKey;
 const void *const kPendingExtSyncUserDataKey = &kPendingExtSyncUserDataKey;
 const void *const kAutoArchiveSchedulerKey = &kAutoArchiveSchedulerKey;
+const void *const kBackgroundSleepSchedulerKey = &kBackgroundSleepSchedulerKey;
 bool g_space_switch_batch_active = false;
 constexpr char kProfilePartitionDomain[] = "ass-profile";
 constexpr char kAgentPartitionDomain[] = "ass-agent";
@@ -171,6 +186,184 @@ bool PartitionConfigsMatch(
   }
   return current == *desired;
 }
+
+bool IsProtectedInternalOrActiveUrl(const GURL &url) {
+  if (!url.is_valid()) {
+    return false;
+  }
+  return url.SchemeIs("chrome") || url.SchemeIs(kAssScheme) ||
+         url.SchemeIs("devtools") || url.SchemeIs("chrome-extension") ||
+         IsAssBlankStartUrl(url);
+}
+
+bool IsTabAudibleOrCapturing(content::WebContents *wc) {
+  if (!wc) {
+    return false;
+  }
+  if (wc->IsCurrentlyAudible() || wc->HasPictureInPictureVideo()) {
+    return true;
+  }
+  if (auto *audible = RecentlyAudibleHelper::FromWebContents(wc)) {
+    if (audible->WasRecentlyAudible()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CanFreezeBackgroundWebContents(TabStripModel *model, int index,
+                                    content::WebContents *wc) {
+  if (!model || !wc || wc->WasDiscarded() || wc->IsLoading()) {
+    return false;
+  }
+  if (wc->GetVisibility() == content::Visibility::VISIBLE ||
+      model->GetActiveWebContents() == wc) {
+    return false;
+  }
+  if (IsProtectedInternalOrActiveUrl(wc->GetVisibleURL()) ||
+      IsProtectedInternalOrActiveUrl(wc->GetLastCommittedURL())) {
+    return false;
+  }
+  if (IsTabAudibleOrCapturing(wc) || ass_agent::AssAgentService::IsAgentTab(wc)) {
+    return false;
+  }
+  return true;
+}
+
+void FreezeInactiveSpaceTabs(BrowserWindowInterface *b,
+                             std::string_view active_space) {
+  if (!b || !b->GetTabStripModel()) {
+    return;
+  }
+  TabStripModel *model = b->GetTabStripModel();
+  const std::string target = NormalizeSpaceId(active_space);
+  for (int i = 0; i < model->count(); ++i) {
+    if (model->IsTabPinned(i)) {
+      continue;
+    }
+    content::WebContents *wc = model->GetWebContentsAt(i);
+    if (!CanFreezeBackgroundWebContents(model, i, wc)) {
+      continue;
+    }
+    if (GetOrAssignTabSpace(wc, target) != target) {
+      wc->SetPageFrozen(true);
+    }
+  }
+}
+
+uint8_t ResolveSleepPolicyCode(const PrefService *prefs) {
+  const std::string raw =
+      prefs ? prefs->GetString(kPrefPerfSleepPolicy) : std::string("balanced");
+  if (raw == "aggressive") {
+    return 0;
+  }
+  if (raw == "conservative") {
+    return 2;
+  }
+  return 1;
+}
+
+uint64_t ComputeSleepFootprintBudgetMb(uint8_t policy_code,
+                                       uint8_t pressure_code) {
+  // Target tab phys_footprint ceiling (excluding ~155MB base browser/GPU/UI):
+  // keeps 10 tabs hot with 0 discards and constrains 25+ tabs well under 800MB.
+  if (pressure_code >= 2) {
+    return 1;
+  }
+  switch (policy_code) {
+    case 0:  // Aggressive
+      return pressure_code == 1 ? 140ULL : 200ULL;
+    case 2:  // Conservative
+      return pressure_code == 1 ? 480ULL : 960ULL;
+    default:  // Balanced
+      return pressure_code == 1 ? 200ULL : 380ULL;
+  }
+}
+
+base::ProcessId LookupRendererPid(content::WebContents *wc) {
+  if (!wc || wc->WasDiscarded()) {
+    return base::kNullProcessId;
+  }
+  content::RenderFrameHost *rfh = wc->GetPrimaryMainFrame();
+  content::RenderProcessHost *rph = rfh ? rfh->GetProcess() : nullptr;
+  return rph ? rph->GetProcess().Pid() : base::kNullProcessId;
+}
+
+uint64_t LookupPidPhysFootprintBytes(base::ProcessId pid) {
+  if (pid <= 0) {
+    return 0;
+  }
+#if BUILDFLAG(IS_MAC)
+  rusage_info_v4 info{};
+  if (proc_pid_rusage(static_cast<int>(pid), RUSAGE_INFO_V4,
+                      reinterpret_cast<rusage_info_t *>(&info)) == 0) {
+    return info.ri_phys_footprint > 0 ? info.ri_phys_footprint
+                                      : info.ri_resident_size;
+  }
+  struct proc_taskinfo ti{};
+  if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTASKINFO, 0, &ti,
+                   sizeof(ti)) == static_cast<int>(sizeof(ti))) {
+    return ti.pti_resident_size / 3ULL;
+  }
+#endif
+  return 0;
+}
+
+class AssSleepSchedulerData : public base::SupportsUserData::Data,
+                              public base::MemoryPressureListener {
+ public:
+  explicit AssSleepSchedulerData(Profile *profile)
+      : profile_(profile),
+        pressure_registration_(
+            FROM_HERE,
+            base::MemoryPressureListenerTag::kMemoryPressureListenerPolicy,
+            this) {}
+  ~AssSleepSchedulerData() override { timer_.Stop(); }
+
+  void Schedule(bool fast) {
+    if (!profile_) {
+      return;
+    }
+    // Coalesce burst tab-creation / Space-switch events into one sweep with
+    // zero periodic idle timer overhead once settled.
+    timer_.Start(FROM_HERE,
+                 fast ? base::Milliseconds(350) : base::Milliseconds(1800),
+                 base::BindOnce(&AssSleepSchedulerData::OnTimer,
+                                weak_factory_.GetWeakPtr()));
+  }
+
+  void OnMemoryPressure(base::MemoryPressureLevel level) override {
+    if (!profile_) {
+      return;
+    }
+    int pressure_code = 0;
+    if (level == base::MEMORY_PRESSURE_LEVEL_MODERATE) {
+      pressure_code = 1;
+    } else if (level == base::MEMORY_PRESSURE_LEVEL_CRITICAL) {
+      pressure_code = 2;
+    } else {
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](Profile *p, int code) {
+                         RunBackgroundTabSleepSweep(p, code);
+                       },
+                       profile_.get(), pressure_code));
+  }
+
+ private:
+  void OnTimer() {
+    if (profile_) {
+      RunBackgroundTabSleepSweep(profile_, -1);
+    }
+  }
+
+  raw_ptr<Profile> profile_;
+  base::OneShotTimer timer_;
+  base::MemoryPressureListenerRegistration pressure_registration_;
+  base::WeakPtrFactory<AssSleepSchedulerData> weak_factory_{this};
+};
 
 } // namespace
 
@@ -729,6 +922,244 @@ std::string GetTabPinId(content::WebContents *wc) {
     return data->pin_id;
   }
   return std::string();
+}
+
+void TransferAssTabMetadata(content::WebContents *old_wc,
+                            content::WebContents *new_wc) {
+  if (!old_wc || !new_wc || old_wc == new_wc) {
+    return;
+  }
+  if (const auto *space = static_cast<const SpaceTabUserData *>(
+          old_wc->GetUserData(kSpaceTabUserDataKey))) {
+    auto copy = std::make_unique<SpaceTabUserData>(space->space_id);
+    copy->last_active_seq = space->last_active_seq;
+    copy->last_active_wall_time = space->last_active_wall_time;
+    new_wc->SetUserData(kSpaceTabUserDataKey, std::move(copy));
+  }
+  if (const auto *pin = static_cast<const PinTabUserData *>(
+          old_wc->GetUserData(kPinTabUserDataKey))) {
+    new_wc->SetUserData(kPinTabUserDataKey,
+                        std::make_unique<PinTabUserData>(pin->pin_id));
+  }
+  if (const auto *atc = static_cast<const AtcTabUserData *>(
+          old_wc->GetUserData(kAtcTabUserDataKey))) {
+    new_wc->SetUserData(kAtcTabUserDataKey,
+                        std::make_unique<AtcTabUserData>(atc->last_routed_url));
+  }
+}
+
+void ScheduleBackgroundSleepSweep(Profile *profile, bool fast) {
+  if (!profile || profile->IsOffTheRecord() || !profile->IsRegularProfile()) {
+    return;
+  }
+  auto *sched = static_cast<AssSleepSchedulerData *>(
+      profile->GetUserData(kBackgroundSleepSchedulerKey));
+  if (!sched) {
+    auto created = std::make_unique<AssSleepSchedulerData>(profile);
+    sched = created.get();
+    profile->SetUserData(kBackgroundSleepSchedulerKey, std::move(created));
+  }
+  sched->Schedule(fast);
+}
+
+int RunBackgroundTabSleepSweep(Profile *profile, int pressure_override) {
+  if (!profile || profile->IsOffTheRecord() || !profile->IsRegularProfile()) {
+    return 0;
+  }
+  PrefService *prefs = profile->GetPrefs();
+  auto *collection = ProfileBrowserCollection::GetForProfile(profile);
+  if (!collection) {
+    return 0;
+  }
+
+  struct TabEntry {
+    uint32_t id = 0;
+    raw_ptr<TabStripModel> model = nullptr;
+    raw_ptr<content::WebContents> wc = nullptr;
+    base::ProcessId pid = base::kNullProcessId;
+    uint64_t rss_mb = 0;
+    uint64_t last_active_ms = 0;
+    bool pinned = false;
+    bool active = false;
+    bool playing_audio = false;
+    bool has_unsaved_form = false;
+    bool agent_driven = false;
+    bool sleeping = false;
+  };
+
+  std::vector<TabEntry> entries;
+  std::map<base::ProcessId, size_t> pid_counts;
+  uint32_t next_id = 1;
+  const uint64_t now_ms = static_cast<uint64_t>(
+      std::max<int64_t>(1, base::Time::Now().InMillisecondsSinceUnixEpoch()));
+
+  collection->ForEach([&](BrowserWindowInterface *b) {
+    if (!b || b->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+        !b->GetTabStripModel()) {
+      return true;
+    }
+    TabStripModel *model = b->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) {
+      content::WebContents *wc = model->GetWebContentsAt(i);
+      if (!wc) {
+        continue;
+      }
+      const GURL &url = wc->GetVisibleURL().is_valid()
+                            ? wc->GetVisibleURL()
+                            : wc->GetLastCommittedURL();
+      if (IsProtectedInternalOrActiveUrl(url)) {
+        continue;
+      }
+      TabEntry entry;
+      entry.id = next_id++;
+      entry.model = model;
+      entry.wc = wc;
+      entry.pinned = model->IsTabPinned(i);
+      entry.active = (model->GetActiveWebContents() == wc) ||
+                     (wc->GetVisibility() == content::Visibility::VISIBLE);
+      entry.playing_audio = IsTabAudibleOrCapturing(wc);
+      entry.has_unsaved_form = wc->NeedToFireBeforeUnloadOrUnloadEvents();
+      entry.agent_driven = ass_agent::AssAgentService::IsAgentTab(wc);
+      entry.sleeping = wc->WasDiscarded();
+      if (!entry.sleeping && wc->IsLoading() && !entry.active) {
+        // Protect still-navigating tabs by treating them as unsaved/active-like
+        // until navigation settles.
+        entry.has_unsaved_form = true;
+      }
+      if (!entry.sleeping) {
+        entry.pid = LookupRendererPid(wc);
+        if (entry.pid != base::kNullProcessId) {
+          pid_counts[entry.pid]++;
+        }
+      }
+      base::Time last_t = GetTabLastActiveTime(wc);
+      if (last_t.is_null()) {
+        last_t = wc->GetLastActiveTime();
+      }
+      entry.last_active_ms = last_t.is_null()
+                                 ? now_ms
+                                 : static_cast<uint64_t>(std::max<int64_t>(
+                                       0, last_t.InMillisecondsSinceUnixEpoch()));
+      entries.push_back(std::move(entry));
+    }
+    return true;
+  });
+
+  if (entries.size() <= 1) {
+    return 0;
+  }
+
+  std::map<base::ProcessId, uint64_t> pid_bytes_cache;
+  base::ListValue tabs_json;
+  std::unordered_map<uint32_t, TabEntry *> by_id;
+  for (TabEntry &e : entries) {
+    if (!e.sleeping && e.pid != base::kNullProcessId) {
+      auto it = pid_bytes_cache.find(e.pid);
+      uint64_t bytes = 0;
+      if (it != pid_bytes_cache.end()) {
+        bytes = it->second;
+      } else {
+        bytes = LookupPidPhysFootprintBytes(e.pid);
+        pid_bytes_cache[e.pid] = bytes;
+      }
+      const size_t share = std::max<size_t>(1, pid_counts[e.pid]);
+      e.rss_mb = std::max<uint64_t>(1ULL, (bytes / (1024ULL * 1024ULL)) / share);
+    } else if (!e.sleeping) {
+      e.rss_mb = 24ULL;
+    }
+
+    auto *lifecycle =
+        resource_coordinator::TabLifecycleUnitExternal::FromWebContents(e.wc);
+    const bool auto_discardable = !lifecycle || lifecycle->IsAutoDiscardable();
+
+    base::DictValue item;
+    item.Set("id", static_cast<int>(e.id));
+    item.Set("lastActiveMs", static_cast<double>(e.last_active_ms));
+    item.Set("rssMb", static_cast<int>(std::min<uint64_t>(e.rss_mb, 2147483647ULL)));
+    item.Set("pinned", e.pinned);
+    item.Set("active", e.active);
+    item.Set("playingAudio", e.playing_audio);
+    item.Set("hasUnsavedForm", e.has_unsaved_form || !auto_discardable);
+    item.Set("agentDriven", e.agent_driven);
+    item.Set("sleeping", e.sleeping);
+    tabs_json.Append(std::move(item));
+    by_id[e.id] = &e;
+  }
+
+  std::optional<std::string> payload = base::WriteJson(tabs_json);
+  if (!payload) {
+    return 0;
+  }
+  const uint8_t policy_code = ResolveSleepPolicyCode(prefs);
+  const uint8_t pressure_code =
+      static_cast<uint8_t>(std::clamp(pressure_override, 0, 2));
+  const uint64_t target_mb =
+      ComputeSleepFootprintBudgetMb(policy_code, pressure_code);
+
+  ass_perf::ScopedRustBytes plan_bytes;
+  if (!ass_perf_plan_sleep(payload->data(), payload->size(), now_ms, policy_code,
+                           pressure_code, target_mb, plan_bytes.out_ptr(),
+                           plan_bytes.out_len())) {
+    return 0;
+  }
+  std::optional<base::Value> parsed = base::JSONReader::Read(
+      plan_bytes.as_string_view(), base::JSON_PARSE_RFC);
+  const base::DictValue *plan_dict = parsed ? parsed->GetIfDict() : nullptr;
+  if (!plan_dict) {
+    return 0;
+  }
+
+  if (const base::ListValue *freeze_list = plan_dict->FindList("freeze_ids")) {
+    for (const base::Value &id_val : *freeze_list) {
+      std::optional<int> id_opt = id_val.GetIfInt();
+      if (!id_opt || *id_opt <= 0) {
+        continue;
+      }
+      auto it = by_id.find(static_cast<uint32_t>(*id_opt));
+      if (it == by_id.end()) {
+        continue;
+      }
+      TabEntry *e = it->second;
+      if (e->wc && !e->wc->WasDiscarded() && !e->wc->IsLoading() &&
+          e->wc->GetVisibility() != content::Visibility::VISIBLE &&
+          !e->playing_audio && !e->agent_driven) {
+        e->wc->SetPageFrozen(true);
+      }
+    }
+  }
+
+  int discarded = 0;
+  if (const base::ListValue *evict_list = plan_dict->FindList("evict_ids")) {
+    for (const base::Value &id_val : *evict_list) {
+      std::optional<int> id_opt = id_val.GetIfInt();
+      if (!id_opt || *id_opt <= 0) {
+        continue;
+      }
+      auto it = by_id.find(static_cast<uint32_t>(*id_opt));
+      if (it == by_id.end()) {
+        continue;
+      }
+      TabEntry *e = it->second;
+      if (!e->wc || !e->model || e->wc->WasDiscarded() || e->active ||
+          e->wc->GetVisibility() == content::Visibility::VISIBLE ||
+          e->model->GetActiveWebContents() == e->wc ||
+          e->model->GetIndexOfWebContents(e->wc) == TabStripModel::kNoTab) {
+        continue;
+      }
+      auto *lifecycle =
+          resource_coordinator::TabLifecycleUnitExternal::FromWebContents(e->wc);
+      if (!lifecycle || !lifecycle->IsAutoDiscardable()) {
+        continue;
+      }
+      const uint64_t rss_kb = e->rss_mb * 1024ULL;
+      if (lifecycle->DiscardTab(
+              ::mojom::LifecycleUnitDiscardReason::PROACTIVE,
+              rss_kb)) {
+        discarded++;
+      }
+    }
+  }
+  return discarded;
 }
 
 namespace {
@@ -1692,6 +2123,17 @@ void SwitchBrowserToSpace(BrowserWindowInterface *b, std::string_view space_id,
   const std::string prev_profile_id = profile_id_in_spaces(raw_prev_space);
   const bool space_changed = (raw_prev_space != target);
   prefs->SetString(kPrefActiveSpace, target);
+  struct SpaceSwitchFinalize {
+    BrowserWindowInterface *browser;
+    std::string target_space;
+    bool changed;
+    ~SpaceSwitchFinalize() {
+      FreezeInactiveSpaceTabs(browser, target_space);
+      if (changed && browser) {
+        ScheduleBackgroundSleepSweep(browser->GetProfile(), /*fast=*/true);
+      }
+    }
+  } switch_finalize{b, target, space_changed};
   const std::string next_profile_id = profile_id_in_spaces(target);
   if (prev_profile_id != next_profile_id ||
       HasPendingExtensionSync(b->GetProfile())) {

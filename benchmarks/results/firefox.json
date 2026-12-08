@@ -1,0 +1,138 @@
+{
+  "id": "firefox",
+  "label": "Firefox",
+  "engine": "Gecko (SpiderMonkey)",
+  "installed": true,
+  "meta": {
+    "installed": true,
+    "version": "161.0",
+    "build": "16126.11.18",
+    "app_bundle_mb": 527.9,
+    "core_mb": 339.1,
+    "core_arch": "arm64+x86_64"
+  },
+  "launch": {
+    "cold_ms": {
+      "median": 760.03,
+      "mean": 841.19,
+      "min": 753.8,
+      "max": 1175.65,
+      "rsd_pct": 19.88,
+      "samples": [
+        1175.65,
+        753.8,
+        754.77,
+        760.03,
+        761.73
+      ]
+    },
+    "warm_ms": {
+      "median": 774.82,
+      "mean": 1034.52,
+      "min": 731.24,
+      "max": 2111.29,
+      "rsd_pct": 52.14,
+      "samples": [
+        731.24,
+        732.75,
+        774.82,
+        822.5,
+        2111.29
+      ]
+    }
+  },
+  "privacy": {
+    "observe_sec": 20,
+    "unique_hosts": [
+      "aus5.mozilla.org:443",
+      "content-signature-2.cdn.mozilla.net:443",
+      "firefox-portal-detection.com",
+      "firefox-settings-attachments.cdn.mozilla.net:443",
+      "firefox.settings.services.mozilla.com:443",
+      "location.services.mozilla.com:443",
+      "push.services.mozilla.com:443",
+      "safebrowsing.googleapis.com:443"
+    ],
+    "total_requests": 58,
+    "by_host": {
+      "aus5.mozilla.org:443": 1,
+      "content-signature-2.cdn.mozilla.net:443": 24,
+      "firefox-portal-detection.com": 3,
+      "firefox-settings-attachments.cdn.mozilla.net:443": 18,
+      "firefox.settings.services.mozilla.com:443": 7,
+      "location.services.mozilla.com:443": 1,
+      "push.services.mozilla.com:443": 3,
+      "safebrowsing.googleapis.com:443": 1
+    }
+  },
+  "memory": {
+    "tab_1": {
+      "proc_count": 9,
+      "phys_footprint_mb": 623.36,
+      "rss_mb": 1776.33,
+      "cpu_total_ms": 4492.43,
+      "interrupt_wkups": 552,
+      "pkg_idle_wkups": 0,
+      "billed_energy": 568554616
+    },
+    "tab_10": {
+      "proc_count": 12,
+      "phys_footprint_mb": 642.68,
+      "rss_mb": 2168.2,
+      "cpu_total_ms": 6038.28,
+      "interrupt_wkups": 1547,
+      "pkg_idle_wkups": 26,
+      "billed_energy": 578578589
+    },
+    "tab_25": {
+      "proc_count": 12,
+      "phys_footprint_mb": 893.92,
+      "rss_mb": 2321.31,
+      "cpu_total_ms": 9121.74,
+      "interrupt_wkups": 3155,
+      "pkg_idle_wkups": 65,
+      "billed_energy": 724106325
+    },
+    "phys_mb_per_extra_tab": 11.27
+  },
+  "idle": {
+    "duration_sec": 30.04,
+    "cpu_ms_burned": 1544.08,
+    "avg_cpu_pct": 5.141,
+    "interrupt_wkups_delta": 346,
+    "pkg_idle_wkups_delta": 7,
+    "wkups_per_sec": 11.52,
+    "billed_energy_delta": 94368129,
+    "median_phys_footprint_mb": 595.24,
+    "end_phys_footprint_mb": 626.35
+  },
+  "speedometer": {
+    "suite": "Speedometer 3.1",
+    "score": {
+      "median": 44.4,
+      "mean": 44.0,
+      "min": 42.9,
+      "max": 44.7,
+      "rsd_pct": 1.79,
+      "samples": [
+        42.9,
+        44.4,
+        44.7
+      ]
+    }
+  },
+  "jetstream": {
+    "suite": "JetStream 2.2",
+    "score": {
+      "median": 369.94,
+      "mean": 369.94,
+      "min": 364.6,
+      "max": 375.27,
+      "rsd_pct": 1.44,
+      "samples": [
+        364.6,
+        375.27
+      ]
+    }
+  }
+}
