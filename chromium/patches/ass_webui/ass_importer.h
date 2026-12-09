@@ -4,7 +4,9 @@
 #ifndef CHROME_BROWSER_ASS_WEBUI_ASS_IMPORTER_H_
 #define CHROME_BROWSER_ASS_WEBUI_ASS_IMPORTER_H_
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -66,6 +68,62 @@ struct ExportBundleResult {
   std::string path;
   std::string error;
 };
+
+enum class BrowserEngineKind {
+  kChromium,
+  kGecko,
+  kWebKitSafari,
+  kOrion,
+};
+
+struct MacBrowserSpec {
+  std::string browser_id;
+  std::string display_name;
+  BrowserEngineKind engine = BrowserEngineKind::kChromium;
+  std::string app_support_rel;
+  std::string bundle_id;
+  std::string alt_bundle_id;
+  std::string app_name;
+  std::string alt_app_name;
+  bool has_arc_sidebar = false;
+  bool is_auto_discovered = false;
+  std::string explicit_app_path;
+};
+
+struct DiscoveredMacBrowserApp {
+  std::string bundle_id;
+  std::string display_name;
+  std::string app_path;
+};
+
+// Returns the static 120+ macOS browser registry covering Chrome, Arc, ByeArc,
+// Dia, Safari, Zen, Firefox, Brave, Edge, Vivaldi, Opera, Orion, Helium, etc.
+const std::vector<MacBrowserSpec>& GetMacBrowserRegistry();
+
+// Combines the curated registry with dynamic discovery of unrecognized
+// Chromium/Gecko folders under `~/Library/Application Support/` and `.app`
+// browser bundles in `/Applications` & `~/Applications`.
+std::vector<MacBrowserSpec> DiscoverAllMacBrowsers();
+
+// Resolves a browser ID (including dynamically discovered `"auto:..."` keys).
+std::optional<MacBrowserSpec> FindMacBrowserSpec(std::string_view source);
+
+// Returns a `data:image/png;base64,...` 96x96 PNG icon from the installed
+// macOS `.app` bundle matching `bundle_id`, `app_name`, or `explicit_app_path`.
+// Results are cached thread-safely.
+std::string GetMacBrowserIconDataUrl(const std::string& bundle_id,
+                                     const std::string& app_name,
+                                     const std::string& explicit_app_path = "");
+
+// Checks whether an external browser `.app` matching `bundle_id` or `app_name`
+// is installed on macOS, optionally returning its resolved `.app` bundle path.
+bool HasMacBrowserAppInstalled(const std::string& bundle_id,
+                               const std::string& app_name,
+                               std::string* resolved_path_out = nullptr);
+
+// Enumerates browser `.app` bundles under `/Applications`,
+// `/System/Applications`, and `~/Applications` declaring HTTP/HTTPS + HTML.
+std::vector<DiscoveredMacBrowserApp> DiscoverInstalledBrowserAppsMac();
 
 // Validates that a Chromium profile directory name is strictly "Default" or
 // "Profile <digits>" with no path separators or traversal characters.

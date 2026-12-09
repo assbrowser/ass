@@ -28,6 +28,42 @@ THEMES = {
     "dark": {"ink": "#ffffff", "ground": "#000000"},
 }
 
+# Seed 3 Spaces + 2 Profiles for visual-lock captures so existing golden PNGs
+# remain locked while production new profiles start with 1 default Space.
+MULTI_SPACE_PREFS = {
+    "ass": {
+        "spaces": {
+            "list": json.dumps([
+                {
+                    "id": "personal",
+                    "name": "Personal",
+                    "icon": "circle",
+                    "profileLabel": "Personal",
+                    "themeId": "inherit",
+                    "allowAgents": False,
+                },
+                {
+                    "id": "work",
+                    "name": "Work",
+                    "icon": "briefcase",
+                    "profileLabel": "Work",
+                    "themeId": "inherit",
+                    "allowAgents": False,
+                },
+                {
+                    "id": "research",
+                    "name": "Research",
+                    "icon": "spark",
+                    "profileLabel": "Personal",
+                    "themeId": "inherit",
+                    "allowAgents": False,
+                },
+            ])
+        },
+        "profiles": {"list": json.dumps(["Personal", "Work"])},
+    }
+}
+
 # Surface pixel-diff budgets (max fraction of differing pixels with channel delta > 3).
 # Static CDP surfaces are deterministic (0.05% ceiling); WindowServer glass allows 0.25%.
 DIFF_BUDGET_CDP = 0.05
@@ -120,6 +156,7 @@ def capture_all_surfaces(app_bin: str, out_dir: str) -> list[tuple[str, float]]:
     with common.isolated_app(
         app_bin,
         extra_args=["--window-size=1100,760", "--window-position=120,80"],
+        prefs=MULTI_SPACE_PREFS,
     ) as (proc, port, tmp_root, _env):
         ch_t = common.wait_target(
             port, lambda t: t.get("url") == "chrome://ass-chrome/"

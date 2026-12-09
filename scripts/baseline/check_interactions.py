@@ -74,6 +74,21 @@ def run_compact_blend_sync(app_bin: str) -> None:
         conns = [c_hbar, c_st]
         try:
             time.sleep(0.8)
+            init_state = c_hbar.eval("""(async () => {
+              for (let i = 0; i < 40; i++) {
+                if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                await new Promise(r => setTimeout(r, 80));
+              }
+              return await window.assTheme.sendWithPromise('ass.chrome.getState');
+            })()""")
+            init_spaces = init_state.get("spaces") or []
+            init_profiles = init_state.get("profiles") or []
+            assert len(init_spaces) == 1 and init_spaces[0].get("id") == "personal" and init_spaces[0].get("name") == "Personal", (
+                f"Expected untouched new profile to start with 1 Space ('Personal'), got {init_spaces}"
+            )
+            assert init_profiles == ["Personal"], (
+                f"Expected untouched new profile to start with 1 Profile (['Personal']), got {init_profiles}"
+            )
             c_hbar.eval("""(() => {
               chrome.send('ass.chrome.updateSpace', [{
                 id: 'personal', name: 'Personal', themeId: 'custom',
@@ -740,6 +755,19 @@ def run_session_restore(app_bin: str) -> None:
     home_dir = os.path.join(tmp_root, "home")
     chromium_tmp = os.path.join(tmp_root, "ctmp")
     os.makedirs(os.path.join(profile_dir, "Default"), mode=0o700, exist_ok=True)
+    with open(os.path.join(profile_dir, "Default", "Preferences"), "w", encoding="utf-8") as fh:
+        json.dump({
+            "ass": {
+                "spaces": {
+                    "list": json.dumps([
+                        {"id": "personal", "name": "Personal", "icon": "circle", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                        {"id": "work", "name": "Work", "icon": "briefcase", "profileLabel": "Work", "themeId": "inherit", "allowAgents": False},
+                        {"id": "research", "name": "Research", "icon": "spark", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                    ])
+                },
+                "profiles": {"list": json.dumps(["Personal", "Work"])},
+            }
+        }, fh)
     os.makedirs(home_dir, mode=0o700, exist_ok=True)
     os.makedirs(chromium_tmp, mode=0o700, exist_ok=True)
 
@@ -1042,6 +1070,16 @@ def run_core_tab_interactions(app_bin: str) -> None:
         # exception in Preferences (exactly what older Mute Site wrote) to prove
         # Unmute permanently clears it across navigations & other Spaces.
         seed_prefs = {
+            "ass": {
+                "spaces": {
+                    "list": json.dumps([
+                        {"id": "personal", "name": "Personal", "icon": "circle", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                        {"id": "work", "name": "Work", "icon": "briefcase", "profileLabel": "Work", "themeId": "inherit", "allowAgents": False},
+                        {"id": "research", "name": "Research", "icon": "spark", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                    ])
+                },
+                "profiles": {"list": json.dumps(["Personal", "Work"])},
+            },
             "profile": {
                 "content_settings": {
                     "exceptions": {
@@ -1581,6 +1619,14 @@ def run_multi_profile_isolation(app_bin: str) -> None:
 
     seed_prefs = {
         "ass": {
+            "spaces": {
+                "list": json.dumps([
+                    {"id": "personal", "name": "Personal", "icon": "circle", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                    {"id": "work", "name": "Work", "icon": "briefcase", "profileLabel": "Work", "themeId": "inherit", "allowAgents": False},
+                    {"id": "research", "name": "Research", "icon": "spark", "profileLabel": "Personal", "themeId": "inherit", "allowAgents": False},
+                ])
+            },
+            "profiles": {"list": json.dumps(["Personal", "Work"])},
             "profile": {
                 "extensions_json": json.dumps({
                     "personal": {"ids": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "disabled": [], "pinned": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]},
@@ -3114,10 +3160,9 @@ def run_agent_e2e(bundle: str) -> None:
 
 
 def _find_ass_pq_sign() -> str:
-    chromium_out = os.environ.get("ASS_CHROMIUM_OUT", "")
     candidates = [
         os.environ.get("ASS_PQ_SIGN_BIN", ""),
-        os.path.join(chromium_out, "ass_pq_sign") if chromium_out else "",
+        os.path.join(os.environ.get("ASS_CHROMIUM_OUT", ""), "ass_pq_sign") if os.environ.get("ASS_CHROMIUM_OUT") else "",
         os.path.join(common.REPO_ROOT, "target", "release", "ass_pq_sign"),
     ]
     for cand in candidates:

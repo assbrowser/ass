@@ -11,6 +11,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ass_sidebar/ass_chrome_web_delegate.h"
 #include "chrome/browser/ass_sidebar/ass_popup_helpers.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -71,6 +72,8 @@ class AssModalWidget : public views::ViewObserver,
   void RefreshPalette();
   void ApplyWebBackground();
   void Dismiss();
+  void CompleteDismiss();
+  void QuickHideForReplacedModal();
 
   // content::WebContentsObserver:
   void RenderViewReady() override;
@@ -105,6 +108,8 @@ class AssModalWidget : public views::ViewObserver,
   AssPopupRevealHelper reveal_helper_;
   base::TimeTicks opened_at_;
   bool closing_ = false;
+  bool dismiss_fading_ = false;
+  base::OneShotTimer dismiss_tail_timer_;
 
   base::ScopedObservation<views::View, views::ViewObserver> anchor_observation_{
       this};

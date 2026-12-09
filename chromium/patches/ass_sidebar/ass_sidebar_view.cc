@@ -1264,6 +1264,23 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                 self->ApplyCollapsedState();
               },
               base::Unretained(this)));
+      if (prefs->FindPreference(ass_webui::kPrefWelcomeCompleted)) {
+        pref_registrar_.Add(
+            ass_webui::kPrefWelcomeCompleted,
+            base::BindRepeating(
+                [](AssSidebarView *self) {
+                  if (!self->browser_ || !self->browser_->GetProfile() ||
+                      !self->browser_->GetProfile()->GetPrefs()) {
+                    return;
+                  }
+                  if (self->browser_->GetProfile()->GetPrefs()->GetBoolean(
+                          ass_webui::kPrefWelcomeCompleted)) {
+                    self->did_launch_fade_ = false;
+                    self->MaybeStartLaunchContentFade();
+                  }
+                },
+                base::Unretained(this)));
+      }
     }
     theme_service_ = ThemeServiceFactory::GetForProfile(profile);
     if (theme_service_) {
@@ -2064,10 +2081,12 @@ void AssSidebarView::VisibilityChanged(views::View *starting_from,
                                        bool is_visible) {
   views::View::VisibilityChanged(starting_from, is_visible);
   if (space_glass_ && is_visible) {
-    InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&AssSidebarView::InvalidateSpaceGlassSurface,
-                                  weak_factory_.GetWeakPtr(), true));
+    InvalidateSpaceGlassSurface(/*resync_mac_glass=*/!main_window_glass_synced_);
+    if (!main_window_glass_synced_) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&AssSidebarView::InvalidateSpaceGlassSurface,
+                                    weak_factory_.GetWeakPtr(), true));
+    }
   }
 }
 
@@ -2085,6 +2104,13 @@ void AssSidebarView::OnMouseExited(const ui::MouseEvent &event) {
 void AssSidebarView::MaybeStartLaunchContentFade() {
   if (did_launch_fade_ || !content_anchor_) {
     return;
+  }
+  if (browser_ && browser_->GetProfile() && !browser_->GetProfile()->IsOffTheRecord() &&
+      !base::CommandLine::ForCurrentProcess()->HasSwitch("no-first-run")) {
+    PrefService *prefs = browser_->GetProfile()->GetPrefs();
+    if (prefs && !prefs->GetBoolean(ass_webui::kPrefWelcomeCompleted)) {
+      return;
+    }
   }
   views::Widget *w = GetWidget();
   if (!w || !w->IsVisible()) {

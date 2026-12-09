@@ -24,16 +24,6 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/non_client_view.h"
 
-API_AVAILABLE(macos(26.0))
-@interface AssMainSpaceGlassView : NSGlassEffectView
-@end
-
-@implementation AssMainSpaceGlassView
-- (NSView*)hitTest:(NSPoint)point {
-  return nil;
-}
-@end
-
 @interface AssMainSpaceVisualEffectView : NSVisualEffectView
 @end
 
@@ -765,11 +755,14 @@ void SetMainWindowSpaceGlassMac(gfx::NativeWindow window,
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (!enabled) {
+      BOOL removed = NO;
       for (NSView* sub in [[content subviews] copy]) {
         if ([sub.identifier isEqualToString:kAssMainSpaceGlassId]) {
           [sub removeFromSuperview];
+          removed = YES;
         }
       }
+      const BOOL was_glass = removed || ![nsw isOpaque];
       SyncMainWindowCompositorOpacityMac(window, /*opaque=*/true);
       [nsw setOpaque:YES];
       [nsw setHasShadow:YES];
@@ -779,7 +772,9 @@ void SetMainWindowSpaceGlassMac(gfx::NativeWindow window,
                       blue:static_cast<CGFloat>(SkColorGetB(chrome_color)) / 255.0
                      alpha:1.0];
       [CATransaction commit];
-      [nsw invalidateShadow];
+      if (was_glass) {
+        [nsw invalidateShadow];
+      }
       return;
     }
 
@@ -798,56 +793,9 @@ void SetMainWindowSpaceGlassMac(gfx::NativeWindow window,
       return;
     }
 
-    if (@available(macOS 26.0, *)) {
-      AssMainSpaceGlassView* glass = nil;
-      for (NSView* sub in [[content subviews] copy]) {
-        if ([sub.identifier isEqualToString:kAssMainSpaceGlassId]) {
-          if ([sub isKindOfClass:[AssMainSpaceGlassView class]]) {
-            glass = static_cast<AssMainSpaceGlassView*>(sub);
-          } else {
-            [sub removeFromSuperview];
-          }
-        }
-      }
-      const BOOL created = (glass == nil);
-      if (created) {
-        glass = [[AssMainSpaceGlassView alloc] initWithFrame:bounds];
-        glass.identifier = kAssMainSpaceGlassId;
-        glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        glass.wantsLayer = YES;
-        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
-      } else if ([[content subviews] firstObject] != glass) {
-        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
-      }
-      const BOOL frame_changed = created || !NSEqualRects(glass.frame, bounds);
-      glass.wantsLayer = YES;
-      glass.frame = bounds;
-      glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-      glass.style = NSGlassEffectViewStyleRegular;
-      glass.cornerRadius = 0.0;
-      glass.appearance = [NSAppearance
-          appearanceNamed:(dark ? NSAppearanceNameDarkAqua
-                                : NSAppearanceNameAqua)];
-      glass.tintColor = [NSColor
-          colorWithSRGBRed:static_cast<CGFloat>(SkColorGetR(chrome_color)) / 255.0
-                     green:static_cast<CGFloat>(SkColorGetG(chrome_color)) / 255.0
-                      blue:static_cast<CGFloat>(SkColorGetB(chrome_color)) / 255.0
-                     alpha:(dark ? 0.56 : 0.64)];
-      if (@available(macOS 27.0, *)) {
-        glass.effectIsInteractive = NO;
-      }
-      if (frame_changed) {
-        [glass setNeedsLayout:YES];
-        [glass layoutSubtreeIfNeeded];
-        [glass setNeedsDisplay:YES];
-      }
-      [CATransaction commit];
-      if (created || frame_changed) {
-        [nsw invalidateShadow];
-      }
-      return;
-    }
-
+    // Always use lightweight NSVisualEffectView (MaterialSidebar) for full-window
+    // Space Glass across all macOS versions: avoids macOS 26 Tahoe's bright 1px
+    // specular border around the window and heavy per-frame refraction pass.
     AssMainSpaceVisualEffectView* glass = nil;
     for (NSView* sub in [[content subviews] copy]) {
       if ([sub.identifier isEqualToString:kAssMainSpaceGlassId]) {
@@ -866,19 +814,32 @@ void SetMainWindowSpaceGlassMac(gfx::NativeWindow window,
       glass.wantsLayer = YES;
       glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
       glass.state = NSVisualEffectStateActive;
+      glass.material = NSVisualEffectMaterialSidebar;
       [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
     } else if ([[content subviews] firstObject] != glass) {
       [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
     }
     const BOOL frame_changed = created || !NSEqualRects(glass.frame, bounds);
-    glass.wantsLayer = YES;
-    glass.frame = bounds;
-    glass.material = NSVisualEffectMaterialSidebar;
-    glass.appearance = [NSAppearance
+    NSAppearance* target_appearance = [NSAppearance
         appearanceNamed:(dark ? NSAppearanceNameVibrantDark
                               : NSAppearanceNameVibrantLight)];
-    glass.state = NSVisualEffectStateActive;
-    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    const BOOL appearance_changed =
+        created || ![glass.appearance.name isEqualToString:target_appearance.name];
+    if (frame_changed) {
+      glass.frame = bounds;
+    }
+    if (appearance_changed) {
+      glass.appearance = target_appearance;
+    }
+    if (created) {
+      glass.material = NSVisualEffectMaterialSidebar;
+      glass.state = NSVisualEffectStateActive;
+      glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      if (CALayer* layer = glass.layer) {
+        layer.borderWidth = 0.0;
+        layer.masksToBounds = YES;
+      }
+    }
     if (frame_changed) {
       [glass setNeedsLayout:YES];
       [glass layoutSubtreeIfNeeded];

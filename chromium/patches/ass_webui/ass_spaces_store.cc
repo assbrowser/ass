@@ -408,26 +408,14 @@ std::string NormalizeProfileId(std::string_view label) {
 
 base::ListValue DefaultSpacesList() {
   base::ListValue spaces;
-  const struct {
-    const char *id;
-    const char *name;
-    const char *icon;
-    const char *profile;
-  } kDefaults[] = {
-      {"personal", "Personal", "circle", "Personal"},
-      {"work", "Work", "briefcase", "Work"},
-      {"research", "Research", "spark", "Personal"},
-  };
-  for (const auto &d : kDefaults) {
-    base::DictValue sp;
-    sp.Set("id", d.id);
-    sp.Set("name", d.name);
-    sp.Set("icon", d.icon);
-    sp.Set("profileLabel", d.profile);
-    sp.Set("themeId", "inherit");
-    sp.Set("allowAgents", false);
-    spaces.Append(std::move(sp));
-  }
+  base::DictValue sp;
+  sp.Set("id", "personal");
+  sp.Set("name", "Personal");
+  sp.Set("icon", "circle");
+  sp.Set("profileLabel", "Personal");
+  sp.Set("themeId", "inherit");
+  sp.Set("allowAgents", false);
+  spaces.Append(std::move(sp));
   return spaces;
 }
 
@@ -444,7 +432,6 @@ base::ListValue LoadSpacesList(const PrefService *prefs) {
     return DefaultSpacesList();
   }
   base::ListValue out;
-  bool has_personal = false;
   for (const base::Value &item : parsed->GetList()) {
     if (!item.is_dict() || out.size() >= 13) {
       continue;
@@ -459,9 +446,6 @@ base::ListValue LoadSpacesList(const PrefService *prefs) {
     std::string name = SanitizeSpaceLabel(*name_ptr, 24);
     if (name.empty()) {
       continue;
-    }
-    if (id == "personal") {
-      has_personal = true;
     }
     base::DictValue clean;
     clean.Set("id", id);
@@ -509,7 +493,7 @@ base::ListValue LoadSpacesList(const PrefService *prefs) {
     }
     out.Append(std::move(clean));
   }
-  if (!has_personal || out.empty()) {
+  if (out.empty()) {
     return DefaultSpacesList();
   }
   return out;
@@ -676,7 +660,6 @@ base::ListValue LoadProfilesList(const PrefService *prefs) {
   }
   if (out.empty()) {
     add("Personal");
-    add("Work");
   }
   return out;
 }
@@ -2101,7 +2084,31 @@ void SwitchBrowserToSpace(BrowserWindowInterface *b, std::string_view space_id,
     }
   }
   if (!valid) {
-    target = "personal";
+    std::string fallback;
+    for (const base::Value &item : spaces) {
+      const base::DictValue *sp = item.GetIfDict();
+      const std::string *id = sp ? sp->FindString("id") : nullptr;
+      if (!id || id->empty()) {
+        continue;
+      }
+      if (*id == "personal") {
+        fallback = "personal";
+        break;
+      }
+      const bool is_agent =
+          (*id == kAgentSpaceId) || sp->FindBool("isAgentSpace").value_or(false);
+      if (fallback.empty() && !is_agent) {
+        fallback = *id;
+      }
+    }
+    if (fallback.empty() && !spaces.empty()) {
+      if (const base::DictValue *sp = spaces[0].GetIfDict()) {
+        if (const std::string *id = sp->FindString("id"); id && !id->empty()) {
+          fallback = *id;
+        }
+      }
+    }
+    target = fallback.empty() ? "personal" : fallback;
   }
 
   auto profile_id_in_spaces = [&](std::string_view sid_raw) -> std::string {

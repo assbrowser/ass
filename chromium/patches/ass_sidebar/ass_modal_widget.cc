@@ -6,8 +6,11 @@
 #include "chrome/browser/ass_sidebar/ass_peek_widget.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
@@ -25,8 +28,11 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/skia/include/core/SkRRect.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -50,6 +56,12 @@ std::unordered_map<BrowserWindowInterface*, std::unique_ptr<AssModalWidget>>&
 ActiveModals() {
   static base::NoDestructor<
       std::unordered_map<BrowserWindowInterface*, std::unique_ptr<AssModalWidget>>>
+      widgets;
+  return *widgets;
+}
+
+std::vector<std::unique_ptr<AssModalWidget>>& RetiringModals() {
+  static base::NoDestructor<std::vector<std::unique_ptr<AssModalWidget>>>
       widgets;
   return *widgets;
 }
@@ -180,8 +192,8 @@ void AssModalWidget::ShowForBrowser(BrowserWindowInterface* browser,
   AssPeekWidget::CloseForBrowser(browser);
   auto& map = ActiveModals();
   if (auto it = map.find(browser);
-      it != map.end() && it->second && it->second->host() == host &&
-      query.empty()) {
+      it != map.end() && it->second && !it->second->dismiss_fading_ &&
+      it->second->host() == host && query.empty()) {
     if ((base::TimeTicks::Now() - it->second->opened_at_) <
         base::Milliseconds(250)) {
       if (it->second->widget_) {
@@ -192,7 +204,15 @@ void AssModalWidget::ShowForBrowser(BrowserWindowInterface* browser,
     map.erase(it);
     return;
   }
-  map.erase(browser);
+  if (auto it = map.find(browser);
+      it != map.end() && it->second && it->second->dismiss_fading_ &&
+      it->second->host() != host) {
+    it->second->QuickHideForReplacedModal();
+    RetiringModals().push_back(std::move(it->second));
+    map.erase(it);
+  } else {
+    map.erase(browser);
+  }
   map[browser] =
       std::make_unique<AssModalWidget>(browser, anchor_view, host, query);
 }
@@ -221,6 +241,7 @@ AssModalWidget::AssModalWidget(BrowserWindowInterface* browser,
 
 AssModalWidget::~AssModalWidget() {
   closing_ = true;
+  dismiss_tail_timer_.Stop();
   ass_webui::UnregisterLiveWebUIListener(this);
   pref_registrar_.Reset();
   native_theme_observation_.Reset();
@@ -482,7 +503,36 @@ void AssModalWidget::SyncBoundsToAnchor() {
 }
 
 void AssModalWidget::PostDismiss() {
-  if (closing_) {
+  if (closing_ || dismiss_fading_) {
+    return;
+  }
+  const char* test_env = std::getenv("ASS_TEST_WINDOW");
+  const bool fast_test =
+      test_env && std::string_view(test_env) == "invisible";
+  if (host_ == "welcome" && !fast_test && widget_) {
+    dismiss_fading_ = true;
+    if (views::FocusManager* fm = widget_->GetFocusManager()) {
+      fm->UnregisterAccelerators(this);
+    }
+    const int fade_ms = gfx::Animation::ShouldRenderRichAnimation() ? 550 : 120;
+#if BUILDFLAG(IS_MAC)
+    SetWindowIgnoresMouseEventsMac(widget_->GetNativeWindow(), true);
+    SetWindowAlphaMac(widget_->GetNativeWindow(), 0.0f, fade_ms);
+#else
+    if (ui::Layer* layer = widget_->GetLayer()) {
+      ui::ScopedLayerAnimationSettings settings(layer->GetAnimator());
+      settings.SetTransitionDuration(base::Milliseconds(fade_ms));
+      settings.SetTweenType(gfx::Tween::EASE_OUT_2);
+      layer->SetOpacity(0.0f);
+    }
+#endif
+    if (anchor_view_ && anchor_view_->GetWidget()) {
+      anchor_view_->GetWidget()->Activate();
+    }
+    dismiss_tail_timer_.Start(
+        FROM_HERE, base::Milliseconds(850),
+        base::BindOnce(&AssModalWidget::CompleteDismiss,
+                       weak_factory_.GetWeakPtr()));
     return;
   }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -490,12 +540,46 @@ void AssModalWidget::PostDismiss() {
       base::BindOnce(&AssModalWidget::Dismiss, weak_factory_.GetWeakPtr()));
 }
 
+void AssModalWidget::QuickHideForReplacedModal() {
+  if (!widget_) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  SetWindowIgnoresMouseEventsMac(widget_->GetNativeWindow(), true);
+  SetWindowAlphaMac(widget_->GetNativeWindow(), 0.0f, 120);
+#else
+  if (ui::Layer* layer = widget_->GetLayer()) {
+    layer->SetOpacity(0.0f);
+  }
+#endif
+}
+
+void AssModalWidget::CompleteDismiss() {
+  dismiss_tail_timer_.Stop();
+  Dismiss();
+}
+
 void AssModalWidget::Dismiss() {
   if (closing_) {
     return;
   }
   closing_ = true;
-  CloseForBrowser(browser_);
+  dismiss_tail_timer_.Stop();
+  if (browser_) {
+    auto& map = ActiveModals();
+    if (auto it = map.find(browser_);
+        it != map.end() && it->second.get() == this) {
+      map.erase(it);
+      return;
+    }
+  }
+  auto& retiring = RetiringModals();
+  for (auto it = retiring.begin(); it != retiring.end(); ++it) {
+    if (it->get() == this) {
+      retiring.erase(it);
+      return;
+    }
+  }
 }
 
 void AssModalWidget::OnViewBoundsChanged(views::View*) {
@@ -505,6 +589,10 @@ void AssModalWidget::OnViewBoundsChanged(views::View*) {
 void AssModalWidget::OnViewIsDeleting(views::View*) {
   anchor_observation_.Reset();
   anchor_view_ = nullptr;
+  if (dismiss_fading_) {
+    CompleteDismiss();
+    return;
+  }
   PostDismiss();
 }
 
@@ -514,6 +602,7 @@ void AssModalWidget::OnWidgetDestroying(views::Widget*) {
   native_theme_observation_.Reset();
   widget_observation_.Reset();
   reveal_helper_.Reset();
+  dismiss_tail_timer_.Stop();
   card_shadow_.reset();
   if (web_view_) {
     if (content::WebContents* wc = web_view_->GetWebContents()) {
@@ -526,7 +615,11 @@ void AssModalWidget::OnWidgetDestroying(views::Widget*) {
   scrim_view_ = nullptr;
   Observe(nullptr);
   if (!closing_) {
-    PostDismiss();
+    if (dismiss_fading_) {
+      CompleteDismiss();
+    } else {
+      PostDismiss();
+    }
   }
 }
 
@@ -539,7 +632,7 @@ bool AssModalWidget::AcceleratorPressed(const ui::Accelerator& accelerator) {
 }
 
 bool AssModalWidget::CanHandleAccelerators() const {
-  return !closing_ && widget_ != nullptr;
+  return !closing_ && !dismiss_fading_ && widget_ != nullptr;
 }
 
 }  // namespace ass_sidebar
