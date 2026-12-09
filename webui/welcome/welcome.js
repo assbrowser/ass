@@ -1,6 +1,8 @@
 // ass://welcome — First-Run Full-Window Onboarding & Studio Audio Engine
 // Zero inline HTML / innerHTML (Trusted Types `none` clean).
 // All dynamic DOM is built via createElement / createElementNS / textContent.
+// Single-director rAF architecture: strictly one active canvas loop per chapter,
+// cached ResizeObserver bounds (zero getBoundingClientRect() inside rAF).
 
 import {
   TAU,
@@ -21,6 +23,47 @@ const REDUCE_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
 const OS_DARK = matchMedia('(prefers-color-scheme: dark)');
 const root = document.documentElement;
 const pickerApi = window.assColorPicker || null;
+
+// ---- Zero-Reflow Cached Canvas Helper --------------------------------------
+function createCachedCanvas(canvas, maxDpr = 1.5, onResize = null) {
+  let ctx = null;
+  let w = 0;
+  let h = 0;
+  let dpr = 1;
+
+  const measure = (notify = false) => {
+    if (!canvas) return;
+    const nw = Math.max(0, Math.round(canvas.clientWidth || canvas.offsetWidth || 0));
+    const nh = Math.max(0, Math.round(canvas.clientHeight || canvas.offsetHeight || 0));
+    const ndpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    if (nw === 0 || nh === 0) return;
+    if (nw !== w || nh !== h || ndpr !== dpr || !ctx) {
+      w = nw;
+      h = nh;
+      dpr = ndpr;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx = canvas.getContext('2d');
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (notify && typeof onResize === 'function') onResize();
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined' && canvas) {
+    new ResizeObserver(() => measure(true)).observe(canvas);
+  }
+  window.addEventListener('resize', () => measure(true));
+
+  return {
+    get ctx() {
+      if (!ctx || w === 0 || h === 0) measure(false);
+      return ctx;
+    },
+    get w() { return w; },
+    get h() { return h; },
+    sync() { measure(false); },
+  };
+}
 
 // ---- Offline Studio WebAudio Engine ----------------------------------------
 const CHORD_MOODS = {
@@ -520,15 +563,25 @@ function createAudioEngine() {
     setTimeout(() => enabled && playFeltNote(spec.pad[3] * 1.5, 0.14, 4.0, 1.15), 220);
   }
 
-  function playFinaleScore() {
-    if (!enabled || !ctx) return;
+  // Warm final cadence chord that blooms immediately and decays cleanly to silence over 850ms
+  function playFinaleResolve() {
+    if (!enabled || !ctx || !master) return;
+    clearTimeout(motifTimer);
+    const now = ctx.currentTime;
     const spec = getActiveSpec();
+    if (padFilterA) {
+      padFilterA.frequency.cancelScheduledValues(now);
+      padFilterA.frequency.setTargetAtTime(1180, now, 0.08);
+    }
     const notes = [spec.pad[0], spec.pad[1], spec.pad[2], spec.pad[3], spec.scale[4], spec.scale[6]];
     notes.forEach((f, i) => {
       setTimeout(() => {
-        if (enabled) playFeltNote(f, 0.17 - i * 0.012, 4.4, 1.08);
-      }, i * 110);
+        if (ctx) playFeltNote(f, 0.19 - i * 0.015, 1.4, 1.12);
+      }, i * 32);
     });
+    master.gain.cancelScheduledValues(now);
+    master.gain.setTargetAtTime(0.92, now, 0.04);
+    master.gain.setTargetAtTime(0.0001, now + 0.18, 0.18);
   }
 
   function getLevel() {
@@ -551,7 +604,7 @@ function createAudioEngine() {
     playColorBloom,
     playImportOrbital,
     playImportComplete,
-    playFinaleScore,
+    playFinaleResolve,
     getLevel,
   };
 }
@@ -709,7 +762,6 @@ function ensureAccessiblePair(candInk, candGround) {
     ink = solveOptimalInk(ground, 7.65);
     return { ink, ground };
   }
-  // When user directly picks Ink, keep their hue and shift L cleanly until contrast >= 7.6
   const [, C, hDeg] = hexToOklch(ink);
   const wantLightInk = lumOf(ground) <= 0.36;
   let lo = wantLightInk ? 0.5 : 0.02;
@@ -730,7 +782,7 @@ function ensureAccessiblePair(candInk, candGround) {
   return { ink, ground };
 }
 
-// ---- Query Params (preview & visual QA only when !live) & State ------------
+// ---- Query Params (preview & QA only when !live) & State -----------------
 const params = new URLSearchParams(location.search);
 const previewAct = !live ? Math.max(1, Math.min(8, Number(params.get('act')) || 1)) : 1;
 const previewTone = !live ? (params.get('tone') || params.get('theme')) : null;
@@ -750,6 +802,7 @@ const initGround = initDark ? '#000000' : '#ffffff';
 
 const state = {
   chapter: previewAct,
+  soundDesired: true,
   isSystem: !previewTone,
   tone: initDark ? 'dark' : 'light',
   colorName: !previewTone ? 'System' : initDark ? 'Ink' : 'Paper',
@@ -766,10 +819,13 @@ const state = {
   valStep: previewVal,
   locked: false,
   finishing: false,
+  finaleExitStart: 0,
 };
 
 let fieldCtrl = null;
+let lastBackdropKey = '';
 let vibeThumbCanvases = [];
+let vibeThumbsDirty = true;
 
 // ---- Theme / Colors IPC Helpers --------------------------------------------
 const wireThemePayload = (override = {}) => ({
@@ -791,6 +847,7 @@ function matchPresetName(ink, ground, isSystem) {
 }
 
 function renderVibeThumbnails() {
+  vibeThumbsDirty = false;
   const ink = state.ink;
   for (const { canvas, id } of vibeThumbCanvases) {
     if (id === 'none') {
@@ -807,6 +864,10 @@ function renderVibeThumbnails() {
       renderArt(canvas, id, { ink, motion: 'still', maxDpr: 2, density: 10 });
     }
   }
+}
+
+function maybeRenderVibeThumbnails() {
+  if (state.chapter === 3 && vibeThumbsDirty) renderVibeThumbnails();
 }
 
 function applyColorsNow(ink, ground, { isSystem = false, label = null } = {}) {
@@ -847,7 +908,8 @@ function applyColorsNow(ink, ground, { isSystem = false, label = null } = {}) {
     el.textContent = state.colorName;
   }
   syncThemeToggleUI();
-  renderVibeThumbnails();
+  vibeThumbsDirty = true;
+  maybeRenderVibeThumbnails();
   syncRamsStudioUI();
 }
 
@@ -891,7 +953,7 @@ function commitThemeIPC() {
   clearTimeout(themeCommitTimer);
   if (!live || state.locked) return;
   const payload = wireThemePayload();
-  if (!payload.colors && contrastOf(state.ink, state.ground) < 7.5) return;
+  if (payload.colors && contrastOf(payload.colors.ink, payload.colors.ground) < 7.5) return;
   send('ass.setTheme', payload).then(
     (synced) => adoptThemeFromHost(synced, { skipSyncUi: true }),
     (reason) => {
@@ -928,22 +990,34 @@ function adoptThemeFromHost(t, { skipSyncUi = false } = {}) {
   if (fieldCtrl) fieldCtrl.setInk(ink);
   for (const el of $$('.space-label-sync')) el.textContent = state.colorName;
   syncThemeToggleUI();
+  vibeThumbsDirty = true;
+  if (state.chapter === 1) overtureCtrl.redraw();
+  else if (state.chapter === 7) valuesCtrl.redraw();
+  else if (state.chapter === 8) feastCtrl.redraw();
   if (!skipSyncUi) {
-    renderVibeThumbnails();
+    maybeRenderVibeThumbnails();
     syncRamsStudioUI();
   }
 }
 
-// ---- Topbar: Audio, Light/Dark & Skip --------------------------------------
+// ---- Topbar: Icon-Only Sound (Default ON) & Theme + Skip -------------------
 const audioBtn = $('audio-toggle');
 const audioIcoOff = $('audio-ico-off');
 const audioIcoOn = $('audio-ico-on');
-const audioLabel = $('audio-label');
 const eqBars = [$('eq-1'), $('eq-2'), $('eq-3')];
 let eqRaf = 0;
 
+function stopEqBars() {
+  cancelAnimationFrame(eqRaf);
+  eqRaf = 0;
+  eqBars.forEach((b) => { b.style.transform = 'scaleY(0.4)'; });
+}
+
 function updateEqBars() {
-  if (!audio.isEnabled) return;
+  if (!audio.isEnabled || state.finishing) {
+    stopEqBars();
+    return;
+  }
   const lvl = audio.getLevel();
   const t = performance.now() * 0.004;
   eqBars.forEach((bar, i) => {
@@ -953,54 +1027,66 @@ function updateEqBars() {
   eqRaf = requestAnimationFrame(updateEqBars);
 }
 
+function syncAudioUI(active) {
+  audioBtn.setAttribute('aria-pressed', String(active));
+  audioBtn.setAttribute('aria-label', active ? 'Mute sound and music' : 'Enable sound and music');
+  audioIcoOff.hidden = active;
+  audioIcoOn.hidden = !active;
+}
+
 async function ensureAudioStarted() {
-  if (audio.isEnabled) return;
+  if (!state.soundDesired) return false;
+  if (audio.isEnabled) return true;
   const ok = await audio.setEnabled(true);
   if (ok) {
-    audioBtn.setAttribute('aria-pressed', 'true');
-    audioIcoOff.hidden = true;
-    audioIcoOn.hidden = false;
-    audioLabel.textContent = 'Sound on';
+    syncAudioUI(true);
     audio.setState({ chapter: state.chapter });
     cancelAnimationFrame(eqRaf);
     eqRaf = requestAnimationFrame(updateEqBars);
   }
+  return ok;
 }
+
+// Sound defaults ON — seamlessly awaken WebAudio on very first user gesture anywhere
+function onFirstGesture(e) {
+  if (!state.soundDesired || audio.isEnabled || state.finishing) return;
+  if (e.target instanceof Element && e.target.closest('#audio-toggle')) return;
+  ensureAudioStarted();
+}
+document.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+document.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
 
 audioBtn.addEventListener('click', async (e) => {
   e.stopPropagation();
-  const next = !audio.isEnabled;
+  const next = !state.soundDesired;
+  state.soundDesired = next;
+  syncAudioUI(next);
   await audio.setEnabled(next);
-  audioBtn.setAttribute('aria-pressed', String(next));
-  audioIcoOff.hidden = next;
-  audioIcoOn.hidden = !next;
-  audioLabel.textContent = next ? 'Sound on' : 'Sound off';
   if (next) {
     audio.setState({ chapter: state.chapter });
     audio.playWoodTick(1.1);
     cancelAnimationFrame(eqRaf);
     eqRaf = requestAnimationFrame(updateEqBars);
   } else {
-    cancelAnimationFrame(eqRaf);
-    eqBars.forEach((b) => { b.style.transform = 'scaleY(0.4)'; });
+    stopEqBars();
   }
 });
 
 const themeBtn = $('theme-toggle');
 const sunIco = $('theme-ico-sun');
 const moonIco = $('theme-ico-moon');
-const themeLabel = $('theme-label');
 
 function syncThemeToggleUI() {
   const dark = state.tone === 'dark';
   themeBtn.setAttribute('aria-pressed', String(dark));
+  themeBtn.setAttribute('aria-label', dark ? 'Switch to Light tone' : 'Switch to Dark tone');
   sunIco.hidden = dark;
   moonIco.hidden = !dark;
-  themeLabel.textContent = dark ? 'Dark' : 'Light';
 }
 
-themeBtn.addEventListener('click', (e) => {
+themeBtn.addEventListener('click', async (e) => {
   e.stopPropagation();
+  await ensureAudioStarted();
   const nextDark = state.tone !== 'dark';
   const swatch = nextDark
     ? { id: 'mono-dark', label: 'Ink', ink: '#ffffff', ground: '#000000' }
@@ -1020,46 +1106,97 @@ themeBtn.addEventListener('click', (e) => {
   }
 });
 
-// ---- Persistent Full-Bleed Dot-Art Backdrop (#field-bg) ------------------
+// ---- Persistent Dot-Art Backdrop Controller (#field-bg) --------------------
+function destroyBackdrop() {
+  const fieldCanvas = $('field-bg');
+  fieldCanvas.style.opacity = '0';
+  if (fieldCtrl) {
+    fieldCtrl.destroy();
+    fieldCtrl = null;
+    const ctx = fieldCanvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, fieldCanvas.width, fieldCanvas.height);
+  }
+  lastBackdropKey = '';
+}
+
 function syncBackdropForChapter() {
   const ch = state.chapter;
   const fieldCanvas = $('field-bg');
-  const hideBg = ch === 7 || ch === 8 || state.finishing;
-  fieldCanvas.style.opacity = hideBg ? '0' : '1';
-  if (!fieldCtrl || hideBg) return;
 
-  const isVibe = ch === 3;
-  const isMaterial = ch === 5;
-  const isLayout = ch === 4;
+  // Chapters 1, 7, and 8 render their own dedicated full-screen canvases
+  if (ch === 1 || ch === 7 || ch === 8 || state.finishing) {
+    destroyBackdrop();
+    return;
+  }
 
-  let style = state.vibe;
-  if (ch === 1) style = 'constellation';
-  else if (isMaterial && style === 'none') style = 'waves';
+  let style;
+  let alpha;
+  let calm;
+  let cssOpacity;
 
-  const alpha = isVibe ? 0.78 : isMaterial ? 0.85 : isLayout ? 0.42 : 0.14;
-  const calm = !(isVibe || isMaterial);
-  fieldCtrl.update({
-    style,
-    motion: REDUCE_MOTION.matches ? 'still' : 'gentle',
-    ink: state.ink,
-    alpha,
-    calm,
-    maxDpr: 2,
-  });
+  if (ch === 2) {
+    // Chapter 2: strictly subtle starry constellation (never bright mark behind text)
+    style = 'constellation';
+    alpha = 0.55;
+    calm = true;
+    cssOpacity = '0.20';
+  } else if (ch === 3) {
+    style = state.vibe;
+    alpha = 0.78;
+    calm = false;
+    cssOpacity = '1';
+  } else if (ch === 4) {
+    style = state.vibe;
+    alpha = 0.42;
+    calm = true;
+    cssOpacity = '0.68';
+  } else if (ch === 5) {
+    style = state.vibe === 'none' ? 'waves' : state.vibe;
+    alpha = 0.85;
+    calm = false;
+    cssOpacity = '1';
+  } else {
+    // Chapter 6: subtle backdrop behind Import Studio
+    style = state.vibe === 'mark' ? 'constellation' : state.vibe;
+    alpha = 0.34;
+    calm = true;
+    cssOpacity = '0.32';
+  }
+
+  fieldCanvas.style.opacity = cssOpacity;
+  const motionMode = REDUCE_MOTION.matches ? 'still' : 'gentle';
+  const nextKey = `${style}|${alpha}|${calm}|${motionMode}`;
+  if (!fieldCtrl) {
+    fieldCtrl = mount(fieldCanvas, {
+      style,
+      motion: motionMode,
+      ink: state.ink,
+      alpha,
+      calm,
+      maxDpr: 1.5,
+    });
+    lastBackdropKey = nextKey;
+  } else if (nextKey !== lastBackdropKey) {
+    fieldCtrl.update({
+      style,
+      motion: motionMode,
+      ink: state.ink,
+      alpha,
+      calm,
+      maxDpr: 1.5,
+    });
+    lastBackdropKey = nextKey;
+  }
 }
 
-fieldCtrl = mount($('field-bg'), {
-  style: state.vibe,
-  motion: REDUCE_MOTION.matches ? 'still' : 'gentle',
-  ink: state.ink,
-  alpha: 0.14,
-  calm: true,
-  maxDpr: 2,
-});
-
-// ---- CHAPTER 1: Butter-Smooth Zero-GC Float32Array Overture Sculpture ----
-function mountOvertureSculpture() {
+// ---- CHAPTER 1: Single-Loop Zero-GC Float32Array Overture Sculpture --------
+const overtureCtrl = (() => {
   const canvas = $('overture-canvas');
+  let rafId = 0;
+  let active = false;
+  const cached = createCachedCanvas(canvas, 2, () => {
+    if (active) drawFrame(performance.now());
+  });
   const { pts, rmax } = layout('honeycomb', 27);
   const N = pts.length;
   const settled = instantMode || REDUCE_MOTION.matches;
@@ -1105,100 +1242,125 @@ function mountOvertureSculpture() {
   let ptrX = 999, ptrY = 999;
   const tStart = performance.now();
   let lastT = tStart;
-  let allSettled = settled;
-
-  $('ch-1').addEventListener('pointermove', (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const rx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    const ry = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
-    tlx = clamp(rx * 0.72, -0.85, 0.85);
-    tly = clamp(ry * 0.72, -0.85, 0.85);
-    ptrX = rx * 1.1;
-    ptrY = ry * 1.1;
-    allSettled = false;
-  });
-
-  let cw = 0, ch = 0;
-  let ctx = null;
-  const resize = () => {
-    const res = fitCanvas(canvas, 2);
-    ctx = res[0];
-    cw = res[1];
-    ch = res[2];
-  };
-  resize();
-  window.addEventListener('resize', resize);
 
   const omega = 16.0;
   const omega2 = omega * omega;
   const damp2 = 2 * 0.88 * omega;
 
-  const step = (now) => {
+  let canvasLeft = 0, canvasTop = 0, canvasW = 300, canvasH = 300;
+  const syncRect = () => {
+    const r = canvas.getBoundingClientRect();
+    canvasLeft = r.left;
+    canvasTop = r.top;
+    canvasW = Math.max(1, r.width);
+    canvasH = Math.max(1, r.height);
+  };
+  window.addEventListener('resize', syncRect);
+
+  $('ch-1').addEventListener('pointermove', (e) => {
+    if (!active) return;
+    if (canvasW <= 1) syncRect();
+    const rx = ((e.clientX - canvasLeft) / canvasW) * 2 - 1;
+    const ry = ((e.clientY - canvasTop) / canvasH) * 2 - 1;
+    tlx = clamp(rx * 0.72, -0.85, 0.85);
+    tly = clamp(ry * 0.72, -0.85, 0.85);
+    ptrX = rx * 1.1;
+    ptrY = ry * 1.1;
+  });
+
+  const drawFrame = (now) => {
+    const ctx = cached.ctx;
+    const cw = cached.w;
+    const ch = cached.h;
+    if (!ctx || cw <= 0 || ch <= 0) return;
+
     const elapsed = now - tStart;
     const dt = clamp((now - lastT) / 1000, 0.004, 0.025);
     lastT = now;
 
-    if (ctx && cw > 0 && ch > 0 && state.chapter === 1) {
-      ctx.clearRect(0, 0, cw, ch);
-      lx += (tlx - lx) * 0.12;
-      ly += (tly - ly) * 0.12;
-      const lz = Math.sqrt(Math.max(0.08, 1 - lx * lx - ly * ly));
-      const cx = cw * 0.5;
-      const cy = ch * 0.5;
-      const R = Math.min(cw, ch) * 0.42;
-      const rScale = rmax * R * 0.88;
+    ctx.clearRect(0, 0, cw, ch);
+    lx += (tlx - lx) * 0.12;
+    ly += (tly - ly) * 0.12;
+    const lz = Math.sqrt(Math.max(0.08, 1 - lx * lx - ly * ly));
+    const cx = cw * 0.5;
+    const cy = ch * 0.5;
+    const R = Math.min(cw, ch) * 0.42;
+    const rScale = rmax * R * 0.88;
 
-      ctx.fillStyle = state.ink;
-      ctx.beginPath();
+    ctx.fillStyle = state.ink;
+    ctx.beginPath();
 
-      for (let i = 0; i < N; i++) {
-        let x = pxArr[i];
-        let y = pyArr[i];
-        if (!settled && elapsed >= delayMs[i]) {
-          let vx = vxArr[i];
-          let vy = vyArr[i];
-          let ax = omega2 * (tx[i] - x) - damp2 * vx;
-          let ay = omega2 * (ty[i] - y) - damp2 * vy;
+    for (let i = 0; i < N; i++) {
+      let x = pxArr[i];
+      let y = pyArr[i];
+      if (!settled && elapsed >= delayMs[i]) {
+        let vx = vxArr[i];
+        let vy = vyArr[i];
+        let ax = omega2 * (tx[i] - x) - damp2 * vx;
+        let ay = omega2 * (ty[i] - y) - damp2 * vy;
 
-          const dx = x - ptrX;
-          const dy = y - ptrY;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < 0.14 && d2 > 0.0001) {
-            const d = Math.sqrt(d2);
-            const push = (0.37 - d) * 14.0;
-            ax += (dx / d) * push;
-            ay += (dy / d) * push;
-          }
-          vx += ax * dt;
-          vy += ay * dt;
-          x += vx * dt;
-          y += vy * dt;
-          pxArr[i] = x;
-          pyArr[i] = y;
-          vxArr[i] = vx;
-          vyArr[i] = vy;
+        const dx = x - ptrX;
+        const dy = y - ptrY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 0.14 && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const push = (0.37 - d) * 14.0;
+          ax += (dx / d) * push;
+          ay += (dy / d) * push;
         }
-        const lit = Math.max(0, nx[i] * lx + ny[i] * ly + nz[i] * lz);
-        const level = cover[i] * (0.44 * (0.5 + 0.5 * nz[i]) + 0.56 * lit);
-        const r = rScale * Math.sqrt(Math.min(1, level));
-        if (r < 0.35) continue;
-        const sx = cx + x * R;
-        const sy = cy + y * R;
-        ctx.moveTo(sx + r, sy);
-        ctx.arc(sx, sy, r, 0, TAU);
+        vx += ax * dt;
+        vy += ay * dt;
+        x += vx * dt;
+        y += vy * dt;
+        pxArr[i] = x;
+        pyArr[i] = y;
+        vxArr[i] = vx;
+        vyArr[i] = vy;
       }
-      ctx.fill();
+      const lit = Math.max(0, nx[i] * lx + ny[i] * ly + nz[i] * lz);
+      const level = cover[i] * (0.44 * (0.5 + 0.5 * nz[i]) + 0.56 * lit);
+      const r = rScale * Math.sqrt(Math.min(1, level));
+      if (r < 0.35) continue;
+      const sx = cx + x * R;
+      const sy = cy + y * R;
+      ctx.moveTo(sx + r, sy);
+      ctx.arc(sx, sy, r, 0, TAU);
     }
-    if (state.chapter === 1 || !allSettled) {
-      if (elapsed > 1400) allSettled = true;
-      requestAnimationFrame(step);
+    ctx.fill();
+  };
+
+  const step = (now) => {
+    if (!active) return;
+    drawFrame(now);
+    if (!settled) {
+      rafId = requestAnimationFrame(step);
     } else {
-      setTimeout(() => requestAnimationFrame(step), 260);
+      rafId = 0;
     }
   };
-  requestAnimationFrame(step);
-}
-mountOvertureSculpture();
+
+  return {
+    start() {
+      cached.sync();
+      syncRect();
+      if (active) return;
+      active = true;
+      lastT = performance.now();
+      drawFrame(lastT);
+      if (!settled) rafId = requestAnimationFrame(step);
+    },
+    redraw() {
+      if (active) drawFrame(performance.now());
+    },
+    stop() {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+})();
 
 $('ch-1').addEventListener('click', async () => {
   await ensureAudioStarted();
@@ -1558,7 +1720,7 @@ $('btn-ch2-next').addEventListener('click', (e) => {
   advanceFromColor();
 });
 
-// ---- CHAPTER 3 (Step B): Vibe — Live ART_CATALOG Gallery + Aligned Blur ----
+// ---- CHAPTER 3 (Step B): Vibe — Live ART_CATALOG Gallery + Locked Blur ----
 const vibeGallery = $('vibe-gallery');
 function syncVibeSelection() {
   for (const b of $$('#vibe-gallery .vibe-thumb')) {
@@ -1676,7 +1838,7 @@ for (const btn of $$('#layout-choices .type-choice')) {
   });
 }
 
-// ---- CHAPTER 5 (Step D): Material — Real Full-Viewport Ass Chrome --------
+// ---- CHAPTER 5 (Step D): Material — Stable Glass + Opaque Matte Overlay ----
 const layoutChapter = $('ch-4');
 const matChapter = $('ch-5');
 const matCaption = $('mat-caption');
@@ -1723,9 +1885,7 @@ for (const btn of $$('#mat-choices .type-choice')) {
   });
 }
 
-// ---- CHAPTER 6: Broad Zero-Jitter Import Studio (Live C++ + Preview) -----
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const BROWSER_ORDER = ['chrome', 'arc', 'dia', 'safari', 'zen', 'brave', 'firefox', 'edge'];
+// ---- CHAPTER 6: Dynamic Installed-Only Import Studio ---------------------
 const BROWSER_LABELS = {
   chrome: 'Chrome',
   arc: 'Arc',
@@ -1735,6 +1895,9 @@ const BROWSER_LABELS = {
   brave: 'Brave',
   firefox: 'Firefox',
   edge: 'Edge',
+  orion: 'Orion',
+  vivaldi: 'Vivaldi',
+  opera: 'Opera',
 };
 const BROWSER_ICON_FILES = {
   chrome: '../icons/chrome.svg',
@@ -1743,14 +1906,9 @@ const BROWSER_ICON_FILES = {
   safari: '../icons/safari.svg',
   zen: '../icons/zen.svg',
 };
-const BROWSER_INLINE_PATHS = {
-  brave: 'M15.68 0l2.096 2.38s1.84-.512 2.709.358c.868.87 1.584 1.638 1.584 1.638l-.562 1.381.715 2.047s-2.104 7.98-2.35 8.955c-.486 1.919-.818 2.66-2.198 3.633-1.38.972-3.884 2.66-4.293 2.916-.409.256-.92.692-1.38.692-.46 0-.97-.436-1.38-.692a185.796 185.796 0 01-4.293-2.916c-1.38-.973-1.712-1.714-2.197-3.633-.247-.975-2.351-8.955-2.351-8.955l.715-2.047-.562-1.381s.716-.768 1.585-1.638c.868-.87 2.708-.358 2.708-.358L8.321 0h7.36zm-3.679 14.936c-.14 0-1.038.317-1.758.69-.72.373-1.242.637-1.409.742-.167.104-.065.301.087.409.152.107 2.194 1.69 2.393 1.866.198.175.489.464.687.464.198 0 .49-.29.688-.464.198-.175 2.24-1.759 2.392-1.866.152-.108.254-.305.087-.41-.167-.104-.689-.368-1.41-.741-.72-.373-1.617-.69-1.757-.69zm0-11.278s-.409.001-1.022.206-1.278.46-1.584.46c-.307 0-2.581-.434-2.581-.434S4.119 7.152 4.119 7.849c0 .697.339.881.68 1.243l2.02 2.149c.192.203.59.511.356 1.066-.235.555-.58 1.26-.196 1.977.384.716 1.042 1.194 1.464 1.115.421-.08 1.412-.598 1.776-.834.364-.237 1.518-1.19 1.518-1.554 0-.365-1.193-1.02-1.413-1.168-.22-.15-1.226-.725-1.247-.95-.02-.227-.012-.293.284-.851.297-.559.831-1.304.742-1.8-.089-.495-.95-.753-1.565-.986-.615-.232-1.799-.671-1.947-.74-.148-.068-.11-.133.339-.175.448-.043 1.719-.212 2.292-.052.573.16 1.552.403 1.632.532.079.13.149.134.067.579-.081.445-.5 2.581-.541 2.96-.04.38-.12.63.288.724.409.094 1.097.256 1.333.256s.924-.162 1.333-.256c.408-.093.329-.344.288-.723-.04-.38-.46-2.516-.541-2.961-.082-.445-.012-.45.067-.579.08-.129 1.059-.372 1.632-.532.573-.16 1.845.009 2.292.052.449.042.487.107.339.175-.148.069-1.332.508-1.947.74-.615.233-1.476.49-1.565.986-.09.496.445 1.241.742 1.8.297.558.304.624.284.85-.02.226-1.026.802-1.247.95-.22.15-1.413.804-1.413 1.169 0 .364 1.154 1.317 1.518 1.554.364.236 1.355.755 1.776.834.422.079 1.08-.4 1.464-1.115.384-.716.039-1.422-.195-1.977-.235-.555.163-.863.355-1.066l2.02-2.149c.341-.362.68-.546.68-1.243 0-.697-2.695-3.96-2.695-3.96s-2.274.436-2.58.436c-.307 0-.972-.256-1.585-.461-.613-.205-1.022-.206-1.022-.206z',
-  firefox: 'M12 1.5C6.2 1.5 1.5 6.2 1.5 12S6.2 22.5 12 22.5 22.5 17.8 22.5 12c0-2.1-.6-4.1-1.7-5.8-.3 1.4-1.3 2.5-2.7 2.8.8-1.3.8-2.9 0-4.3-1.4-1-3-1.5-4.7-1.6.9.7 1.4 1.8 1.3 3-.9-.6-2.1-.7-3.1-.3-1.2.5-2 1.6-2.1 2.9-.1 1.7 1.2 3.2 2.9 3.4 1.1.1 2.1-.4 2.7-1.2.1 1.8-1.2 3.4-3 3.7-2.2.3-4.2-1.2-4.5-3.4-.2-1.4.4-2.8 1.5-3.7-.9-.2-1.8 0-2.6.5C5.2 9.4 4.8 12.1 5.9 14.5c1.3 2.9 4.5 4.5 7.6 3.9 3.4-.6 5.8-3.7 5.5-7.1-.1-.9-.3-1.7-.7-2.4-.5 2-2.2 3.5-4.2 3.7-.3 0-.6 0-.9-.1 2.1.1 4-1.3 4.5-3.3.3-1.3-.1-2.7-1-3.6C15.4 2.4 13.7 1.5 12 1.5z',
-  edge: 'M21.8 14.3c-.7.4-1.5.6-2.4.7-2.6.2-5-1.5-5.6-4.1-.2-.8-.1-1.6.2-2.3.9.4 2 1.4 2.6 2.6 1.2-2.4.7-5.7-1.7-7.7C13 1.9 10.3 1.5 7.8 2.4 4.1 3.7 1.7 7.2 1.7 11.2c0 5.5 4.5 10 10.1 10 4.5 0 8.4-2.9 9.7-6.9h.3zM7.6 14.7c-.8-1.9.1-4.1 1.9-4.9.5-.2 1-.3 1.5-.3-.7 1.4-.5 3.1.4 4.4.9 1.2 2.4 2 4 2-2.7 1.7-6.3 1-7.8-1.2z',
-};
 
-const PREVIEW_SCANS = {
-  chrome: {
+const PREVIEW_SCANS = [
+  {
     browserId: 'chrome', displayName: 'Chrome', installed: true, hasData: true, tccBlocked: false,
     bookmarksCount: 412, historyCount: 2480, extensionsCount: 9, passwordsCount: 64, spacesCount: 4,
     profiles: [
@@ -1759,7 +1917,7 @@ const PREVIEW_SCANS = {
       { dirName: 'Profile 2', displayName: 'Side Project', email: '', isPrimary: false, bookmarksCount: 66, historyCount: 360, extensionsCount: 1, passwordsCount: 8, spacesCount: 1 },
     ],
   },
-  arc: {
+  {
     browserId: 'arc', displayName: 'Arc', installed: true, hasData: true, tccBlocked: false,
     bookmarksCount: 268, historyCount: 1840, extensionsCount: 7, passwordsCount: 48, spacesCount: 4,
     profiles: [
@@ -1767,7 +1925,7 @@ const PREVIEW_SCANS = {
       { dirName: 'Profile 1', displayName: 'Studio', email: '', isPrimary: false, bookmarksCount: 128, historyCount: 740, extensionsCount: 3, passwordsCount: 20, spacesCount: 2 },
     ],
   },
-  dia: {
+  {
     browserId: 'dia', displayName: 'Dia', installed: true, hasData: true, tccBlocked: false,
     bookmarksCount: 194, historyCount: 960, extensionsCount: 5, passwordsCount: 34, spacesCount: 2,
     profiles: [
@@ -1775,42 +1933,25 @@ const PREVIEW_SCANS = {
       { dirName: 'Profile 1', displayName: 'Research', email: '', isPrimary: false, bookmarksCount: 62, historyCount: 340, extensionsCount: 2, passwordsCount: 12, spacesCount: 1 },
     ],
   },
-  safari: {
+  {
     browserId: 'safari', displayName: 'Safari', installed: true, hasData: true, tccBlocked: false,
     bookmarksCount: 310, historyCount: 1920, extensionsCount: 0, passwordsCount: 82, spacesCount: 3,
     profiles: [],
   },
-  zen: {
+  {
     browserId: 'zen', displayName: 'Zen', installed: true, hasData: true, tccBlocked: false,
     bookmarksCount: 215, historyCount: 1150, extensionsCount: 0, passwordsCount: 29, spacesCount: 3,
     profiles: [],
   },
-  brave: {
-    browserId: 'brave', displayName: 'Brave', installed: true, hasData: true, tccBlocked: false,
-    bookmarksCount: 290, historyCount: 1340, extensionsCount: 6, passwordsCount: 51, spacesCount: 2,
-    profiles: [
-      { dirName: 'Default', displayName: 'Main', email: '', isPrimary: true, bookmarksCount: 210, historyCount: 940, extensionsCount: 4, passwordsCount: 35, spacesCount: 1 },
-      { dirName: 'Profile 1', displayName: 'Quiet', email: '', isPrimary: false, bookmarksCount: 80, historyCount: 400, extensionsCount: 2, passwordsCount: 16, spacesCount: 1 },
-    ],
-  },
-  firefox: {
-    browserId: 'firefox', displayName: 'Firefox', installed: true, hasData: true, tccBlocked: false,
-    bookmarksCount: 364, historyCount: 3120, extensionsCount: 0, passwordsCount: 73, spacesCount: 4,
-    profiles: [],
-  },
-  edge: {
-    browserId: 'edge', displayName: 'Edge', installed: true, hasData: true, tccBlocked: false,
-    bookmarksCount: 178, historyCount: 890, extensionsCount: 5, passwordsCount: 42, spacesCount: 2,
-    profiles: [],
-  },
-};
+];
 
 const importStudio = $('import-studio');
 const browserGrid = $('browser-grid');
+const importEmptyEl = $('import-empty');
+const importSelectStatusEl = $('import-select-status');
 const phaseSelect = $('import-phase-select');
 const phaseConfigure = $('import-phase-configure');
 const phaseTransfer = $('import-phase-transfer');
-const importWhisper = $('import-whisper');
 const tccBanner = $('imp-tcc-banner');
 const columnsEl = $('imp-columns');
 const profilesListEl = $('imp-profiles-list');
@@ -1821,11 +1962,14 @@ const transferStatus = $('import-transfer-status');
 const transferExtsEl = $('imp-transfer-extensions');
 const importNextBtn = $('btn-ch6-next');
 
-let scannedMap = new Map(Object.entries(PREVIEW_SCANS));
+let scannedList = live ? [] : PREVIEW_SCANS;
+let scannedMap = new Map(scannedList.map((b) => [b.browserId, b]));
 let scanStarted = false;
+let scanResolved = !live;
 let selectedProfiles = new Set();
+let userToggledProfiles = false;
 let selectedCategories = { bookmarks: true, spaces: true, history: true, extensions: true };
-let orbitSpinAngle = 0;
+let userToggledCategories = new Set();
 
 function formatNum(n) {
   return Number(n || 0).toLocaleString();
@@ -1834,24 +1978,37 @@ function plural(n, one, many = `${one}s`) {
   return `${formatNum(n)} ${Number(n) === 1 ? one : many}`;
 }
 
-function makeBrowserGraphic(browserId, size = 48) {
-  if (BROWSER_ICON_FILES[browserId]) {
+function browserDisplayName(spec, fallbackId) {
+  return (spec && spec.displayName) || BROWSER_LABELS[fallbackId] || fallbackId;
+}
+
+// Native macOS NSWorkspace PNG (`iconDataUrl`) first, then bundled official SVGs, then crisp globe glyph
+function makeBrowserGraphic(spec, size = 48) {
+  const id = spec && spec.browserId ? spec.browserId : '';
+  const dataUrl = spec && typeof spec.iconDataUrl === 'string' ? spec.iconDataUrl : '';
+  if (dataUrl.startsWith('data:image/') || dataUrl.startsWith('chrome://')) {
     const img = document.createElement('img');
-    img.src = BROWSER_ICON_FILES[browserId];
+    img.className = 'browser-app-icon';
+    img.src = dataUrl;
     img.alt = '';
     img.width = size;
     img.height = size;
     return img;
   }
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', BROWSER_INLINE_PATHS[browserId] || BROWSER_INLINE_PATHS.edge);
-  svg.appendChild(path);
-  return svg;
+  if (BROWSER_ICON_FILES[id]) {
+    const img = document.createElement('img');
+    img.className = 'browser-app-icon';
+    img.src = BROWSER_ICON_FILES[id];
+    img.alt = '';
+    img.width = size;
+    img.height = size;
+    return img;
+  }
+  const ico = document.createElement('kubai-icon');
+  ico.setAttribute('name', 'globe');
+  ico.setAttribute('stroke', '1.5');
+  ico.setAttribute('size', String(Math.round(size * 0.78)));
+  return ico;
 }
 
 function makeCheckEl() {
@@ -1865,8 +2022,7 @@ function makeCheckEl() {
 }
 
 function summarizeSpec(spec) {
-  if (!spec) return 'Checking…';
-  if (!spec.installed) return 'Not installed on this Mac';
+  if (!spec) return 'Ready to import';
   if (spec.tccBlocked) return 'Permission needed for Safari library';
   const parts = [];
   const pCount = Array.isArray(spec.profiles) ? spec.profiles.length : 0;
@@ -1891,7 +2047,7 @@ function computeBrowserStats(spec) {
   }
   const active = profs.filter((p) => selectedProfiles.has(p.dirName));
   const use = active.length ? active : profs;
-  return use.reduce(
+  const summed = use.reduce(
     (acc, p) => ({
       bookmarks: acc.bookmarks + (Number(p.bookmarksCount) || 0),
       spaces: acc.spaces + (Number(p.spacesCount) || 0),
@@ -1901,99 +2057,188 @@ function computeBrowserStats(spec) {
     }),
     { bookmarks: 0, spaces: 0, history: 0, extensions: 0, passwords: 0 },
   );
+  // Fall back to top-level counts if profile records omit granular history/spaces totals
+  return {
+    bookmarks: summed.bookmarks || Number(spec.bookmarksCount) || 0,
+    spaces: summed.spaces || Number(spec.spacesCount) || 0,
+    history: summed.history || Number(spec.historyCount) || 0,
+    extensions: summed.extensions || Number(spec.extensionsCount) || 0,
+    passwords: summed.passwords || Number(spec.passwordsCount) || 0,
+  };
 }
 
 function renderBrowserGrid() {
   browserGrid.textContent = '';
-  for (const id of BROWSER_ORDER) {
-    const spec = scannedMap.get(id) || {
-      browserId: id,
-      displayName: BROWSER_LABELS[id],
-      installed: !live,
-      hasData: false,
-      tccBlocked: false,
-      profiles: [],
-    };
+  const installed = scannedList.filter((b) => b && b.installed);
+  if (installed.length === 0) {
+    browserGrid.hidden = true;
+    importEmptyEl.hidden = !scanResolved;
+    return;
+  }
+  browserGrid.hidden = false;
+  importEmptyEl.hidden = true;
+
+  for (const spec of installed) {
+    const name = browserDisplayName(spec, spec.browserId);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'browser-mark';
-    btn.dataset.browser = id;
-    btn.dataset.installed = String(spec.installed);
-    btn.disabled = live && !spec.installed;
-    btn.setAttribute('aria-label', `Import from ${spec.displayName || BROWSER_LABELS[id]}`);
+    btn.dataset.browser = spec.browserId;
+    btn.setAttribute('aria-label', `Import from ${name}`);
 
     const label = document.createElement('span');
-    label.textContent = spec.displayName || BROWSER_LABELS[id];
-    btn.append(makeBrowserGraphic(id, 48), label);
+    label.textContent = name;
+    btn.append(makeBrowserGraphic(spec, 48), label);
     browserGrid.appendChild(btn);
 
-    btn.addEventListener('pointerenter', () => {
-      importWhisper.textContent = `${spec.displayName || BROWSER_LABELS[id]} · ${summarizeSpec(spec)}`;
-      audio.playWoodTick(1.08);
-    });
-    btn.addEventListener('pointerleave', () => {
-      importWhisper.textContent = 'Nothing is read until you choose a browser.';
-    });
+    btn.addEventListener('pointerenter', () => audio.playWoodTick(1.08));
     btn.addEventListener('click', async () => {
       await ensureAudioStarted();
       audio.playWoodTick(1.16);
-      openConfigureBrowser(id);
+      openConfigureBrowser(spec.browserId);
     });
   }
 }
 
+const importOrbitCtrl = (() => {
+  const canvas = $('import-orbit-canvas');
+  let angle = 0;
+  let rafId = 0;
+  let active = false;
+  const cached = createCachedCanvas(canvas, 2, () => {
+    if (active) drawFrame();
+  });
+
+  const drawFrame = () => {
+    const ctx = cached.ctx;
+    const w = cached.w;
+    const h = cached.h;
+    if (!ctx || w <= 0 || h <= 0) return;
+
+    ctx.clearRect(0, 0, w, h);
+    if (!REDUCE_MOTION.matches && !instantMode) {
+      angle += importNextBtn.hidden ? 0.036 : 0.009;
+    }
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const count = 48;
+    const baseR = importNextBtn.hidden ? 74 : 64;
+    ctx.fillStyle = state.ink;
+    for (let i = 0; i < count; i++) {
+      const a = angle + (i / count) * TAU;
+      const pulse = importNextBtn.hidden ? 0.6 + 0.4 * Math.sin(a * 3 - angle * 3) : 1;
+      const r = 1.4 + pulse * 1.3;
+      ctx.globalAlpha = importNextBtn.hidden ? 0.25 + pulse * 0.65 : 0.45;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * baseR, cy + Math.sin(a) * baseR, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  const step = () => {
+    if (!active) return;
+    drawFrame();
+    if (!REDUCE_MOTION.matches && !instantMode) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  return {
+    start() {
+      cached.sync();
+      if (active) return;
+      active = true;
+      drawFrame();
+      if (!REDUCE_MOTION.matches && !instantMode) rafId = requestAnimationFrame(step);
+    },
+    stop() {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+})();
+
 function setImportPhase(phase) {
   state.importPhase = phase;
   importStudio.dataset.phase = phase;
-  phaseSelect.hidden = phase !== 'select';
-  phaseConfigure.hidden = phase !== 'configure';
-  phaseTransfer.hidden = phase !== 'transfer';
+  const map = [
+    ['select', phaseSelect],
+    ['configure', phaseConfigure],
+    ['transfer', phaseTransfer],
+  ];
+  for (const [key, el] of map) {
+    const on = key === phase;
+    if (!on && document.activeElement instanceof Element && el.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    el.dataset.active = String(on);
+    el.inert = !on;
+  }
+  if (state.chapter === 6 && phase === 'transfer') importOrbitCtrl.start();
+  else importOrbitCtrl.stop();
 }
 
 function setInlineNote(text) {
   if (!text) {
     inlineNoteEl.textContent = '';
     inlineNoteEl.hidden = true;
+    importSelectStatusEl.textContent = '';
+    importSelectStatusEl.hidden = true;
   } else {
     inlineNoteEl.textContent = text;
     inlineNoteEl.hidden = false;
+    importSelectStatusEl.textContent = text;
+    importSelectStatusEl.hidden = false;
   }
 }
 
 function openConfigureBrowser(bKey) {
-  const spec = scannedMap.get(bKey) || PREVIEW_SCANS[bKey];
+  const spec = scannedMap.get(bKey) || PREVIEW_SCANS.find((b) => b.browserId === bKey) || {
+    browserId: bKey,
+    displayName: browserDisplayName(null, bKey),
+    installed: true,
+    hasData: true,
+    tccBlocked: false,
+    profiles: [],
+  };
   state.browser = bKey;
+  userToggledProfiles = false;
+  userToggledCategories = new Set();
+  // Always enable all 4 categories by default (never drop history/spaces/extensions on async load)
+  selectedCategories = { bookmarks: true, spaces: true, history: true, extensions: true };
   setInlineNote('');
 
-  $('imp-chosen-icon-wrap').replaceChildren(makeBrowserGraphic(bKey, 28));
-  $('imp-transfer-icon-wrap').replaceChildren(makeBrowserGraphic(bKey, 48));
-  $('imp-chosen-title').textContent = `From ${spec.displayName || BROWSER_LABELS[bKey]}`;
+  $('imp-chosen-icon-wrap').replaceChildren(makeBrowserGraphic(spec, 28));
+  $('imp-transfer-icon-wrap').replaceChildren(makeBrowserGraphic(spec, 48));
+  $('imp-chosen-title').textContent = `From ${browserDisplayName(spec, bKey)}`;
   $('imp-chosen-summary').textContent = summarizeSpec(spec);
 
   const profs = Array.isArray(spec.profiles) ? spec.profiles : [];
   selectedProfiles = new Set(profs.map((p) => p.dirName));
-  if (live && profs.length === 0 && ['chrome', 'brave', 'dia', 'arc', 'edge'].includes(bKey)) {
+
+  renderConfigureLists(spec);
+  setImportPhase('configure');
+
+  if (live && profs.length === 0) {
     send('ass.import.listProfiles', { source: bKey }).then(
       (res) => {
         if (state.browser !== bKey || !res || !Array.isArray(res.profiles) || !res.profiles.length) return;
-        spec.profiles = res.profiles;
-        selectedProfiles = new Set(res.profiles.map((p) => p.dirName));
-        renderConfigureLists(spec);
+        const updated = { ...spec, profiles: res.profiles };
+        scannedMap.set(bKey, updated);
+        if (!userToggledProfiles) {
+          selectedProfiles = new Set(res.profiles.map((p) => p.dirName));
+        }
+        renderConfigureLists(updated);
       },
       () => {},
     );
   }
-
-  const stats = computeBrowserStats(spec);
-  selectedCategories = {
-    bookmarks: stats.bookmarks > 0 || !spec.hasData,
-    spaces: stats.spaces > 0,
-    history: stats.history > 0,
-    extensions: stats.extensions > 0,
-  };
-
-  renderConfigureLists(spec);
-  setImportPhase('configure');
 }
 
 function renderConfigureLists(spec) {
@@ -2039,6 +2284,7 @@ function renderConfigureLists(spec) {
       profilesListEl.appendChild(row);
 
       row.addEventListener('click', () => {
+        userToggledProfiles = true;
         if (selectedProfiles.has(prof.dirName)) {
           if (selectedProfiles.size > 1) selectedProfiles.delete(prof.dirName);
         } else {
@@ -2058,7 +2304,7 @@ function renderConfigureLists(spec) {
     text.className = 'imp-row-text';
     const lbl = document.createElement('span');
     lbl.className = 'imp-row-label';
-    lbl.textContent = spec.displayName || BROWSER_LABELS[spec.browserId];
+    lbl.textContent = browserDisplayName(spec, spec.browserId);
     const sub = document.createElement('span');
     sub.className = 'imp-row-sub';
     sub.textContent = 'Imports cleanly into your active Space';
@@ -2077,35 +2323,30 @@ function renderConfigureLists(spec) {
       id: 'bookmarks',
       label: 'Bookmarks & Folders',
       sub: 'Structured tree & favicons',
-      count: plural(stats.bookmarks, 'item'),
-      available: stats.bookmarks > 0 || !live,
+      count: stats.bookmarks > 0 ? plural(stats.bookmarks, 'item') : 'Ready',
     },
     {
       id: 'spaces',
       label: 'Spaces & Pinned Tabs',
       sub: 'Restores grouped workspaces',
-      count: stats.spaces > 0 ? plural(stats.spaces, 'space') : 'When available',
-      available: stats.spaces > 0 || !live,
+      count: stats.spaces > 0 ? plural(stats.spaces, 'space') : 'If present',
     },
     {
       id: 'history',
       label: 'Browsing History',
       sub: 'Local omnibox & Command Bar search',
-      count: plural(stats.history, 'visit'),
-      available: stats.history > 0 || !live,
+      count: stats.history > 0 ? plural(stats.history, 'visit') : 'If present',
     },
     {
       id: 'extensions',
       label: 'Extensions',
       sub: 'Web Store install checklist',
-      count: plural(stats.extensions, 'extension'),
-      available: stats.extensions > 0 || !live,
+      count: stats.extensions > 0 ? plural(stats.extensions, 'extension') : 'If present',
     },
   ];
 
   typesListEl.textContent = '';
   for (const cat of categories) {
-    if (!cat.available && cat.id !== 'bookmarks') continue;
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'imp-row-toggle';
@@ -2131,13 +2372,13 @@ function renderConfigureLists(spec) {
     typesListEl.appendChild(row);
 
     row.addEventListener('click', () => {
+      userToggledCategories.add(cat.id);
       selectedCategories[cat.id] = !selectedCategories[cat.id];
       audio.playWoodTick(selectedCategories[cat.id] ? 1.12 : 0.9);
       renderConfigureLists(spec);
     });
   }
 
-  // Honest macOS Keychain passwords CSV affordance
   const pwRow = document.createElement('button');
   pwRow.type = 'button';
   pwRow.className = 'imp-row-toggle imp-row-action';
@@ -2172,34 +2413,34 @@ function renderConfigureLists(spec) {
 }
 
 function applyScanPayload(res) {
+  scanResolved = true;
   const list = res && Array.isArray(res.browsers) ? res.browsers : [];
-  if (!list.length) return;
-  const nextMap = new Map();
-  for (const item of list) {
-    if (item && item.browserId) nextMap.set(item.browserId, item);
-  }
-  for (const id of BROWSER_ORDER) {
-    if (!nextMap.has(id)) {
-      nextMap.set(id, {
-        browserId: id,
-        displayName: BROWSER_LABELS[id],
-        installed: false,
-        hasData: false,
-        tccBlocked: false,
-        profiles: [],
-      });
-    }
-  }
-  scannedMap = nextMap;
+  const installed = list.filter((b) => b && b.installed && b.browserId);
+  scannedList = installed;
+  scannedMap = new Map(installed.map((b) => [b.browserId, b]));
   renderBrowserGrid();
+
   if (state.importPhase === 'configure' && state.browser) {
     const curSpec = scannedMap.get(state.browser);
-    if (curSpec) renderConfigureLists(curSpec);
+    if (curSpec) {
+      $('imp-chosen-icon-wrap').replaceChildren(makeBrowserGraphic(curSpec, 28));
+      $('imp-transfer-icon-wrap').replaceChildren(makeBrowserGraphic(curSpec, 48));
+      const profs = Array.isArray(curSpec.profiles) ? curSpec.profiles : [];
+      if (!userToggledProfiles && profs.length > 0) {
+        selectedProfiles = new Set(profs.map((p) => p.dirName));
+      }
+      // Keep non-unchecked categories active when real scan data arrives asynchronously
+      for (const catKey of ['bookmarks', 'spaces', 'history', 'extensions']) {
+        if (!userToggledCategories.has(catKey)) selectedCategories[catKey] = true;
+      }
+      renderConfigureLists(curSpec);
+    }
   }
 }
 
 function scanLocalBrowsers(force = false) {
   if (!live) {
+    scanResolved = true;
     renderBrowserGrid();
     return;
   }
@@ -2210,22 +2451,24 @@ function scanLocalBrowsers(force = false) {
     () => {
       send('ass.getInstalledBrowsers').then(
         (found) => {
-          if (!found) return;
-          const next = new Map();
-          for (const id of BROWSER_ORDER) {
-            next.set(id, {
-              browserId: id,
-              displayName: BROWSER_LABELS[id],
-              installed: Boolean(found[id]),
-              hasData: Boolean(found[id]),
-              tccBlocked: false,
-              profiles: [],
-            });
+          const list = [];
+          if (found && typeof found === 'object') {
+            for (const [id, ok] of Object.entries(found)) {
+              if (ok) {
+                list.push({
+                  browserId: id,
+                  displayName: BROWSER_LABELS[id] || id,
+                  installed: true,
+                  hasData: true,
+                  tccBlocked: false,
+                  profiles: [],
+                });
+              }
+            }
           }
-          scannedMap = next;
-          renderBrowserGrid();
+          applyScanPayload({ browsers: list });
         },
-        () => {},
+        () => applyScanPayload({ browsers: [] }),
       );
     },
   );
@@ -2262,7 +2505,6 @@ function runHtmlImport() {
   audio.playWoodTick(1.1);
   if (!live) {
     setInlineNote('Preview only — Bookmarks HTML picker opens in live Ass.');
-    importWhisper.textContent = 'Preview only — Bookmarks HTML picker opens in live Ass.';
     return;
   }
   if (state.locked) {
@@ -2271,17 +2513,12 @@ function runHtmlImport() {
   }
   send('ass.import.pickHtml').then(
     (res) => {
-      const msg = (res && res.message) || 'Bookmarks imported.';
-      setInlineNote(msg);
-      importWhisper.textContent = msg;
+      setInlineNote((res && res.message) || 'Bookmarks imported.');
       audio.playImportComplete();
     },
     (reason) => {
       const str = String(reason);
-      if (str !== 'cancelled') {
-        setInlineNote(`Could not import HTML: ${str}`);
-        importWhisper.textContent = `Could not import HTML: ${str}`;
-      }
+      if (str !== 'cancelled') setInlineNote(`Could not import HTML: ${str}`);
     },
   );
 }
@@ -2290,7 +2527,6 @@ function runPasswordsCsvImport() {
   audio.playWoodTick(1.1);
   if (!live) {
     setInlineNote('Preview only — Passwords CSV picker opens in live Ass.');
-    importWhisper.textContent = 'Preview only — Passwords CSV picker opens in live Ass.';
     return;
   }
   if (state.locked) {
@@ -2299,17 +2535,12 @@ function runPasswordsCsvImport() {
   }
   send('ass.import.pickPasswordsCsv').then(
     (res) => {
-      const msg = (res && res.message) || 'Passwords imported into Ass.';
-      setInlineNote(msg);
-      importWhisper.textContent = msg;
+      setInlineNote((res && res.message) || 'Passwords imported into Ass.');
       audio.playImportComplete();
     },
     (reason) => {
       const str = String(reason);
-      if (str !== 'cancelled') {
-        setInlineNote(`Could not import CSV: ${str}`);
-        importWhisper.textContent = `Could not import CSV: ${str}`;
-      }
+      if (str !== 'cancelled') setInlineNote(`Could not import CSV: ${str}`);
     },
   );
 }
@@ -2347,7 +2578,8 @@ $('btn-import-skip-2').addEventListener('click', skipImport);
 $('btn-import-run').addEventListener('click', async () => {
   await ensureAudioStarted();
   const bKey = state.browser || 'chrome';
-  const label = BROWSER_LABELS[bKey] || bKey;
+  const curSpec = scannedMap.get(bKey);
+  const label = browserDisplayName(curSpec, bKey);
   setImportPhase('transfer');
   importNextBtn.hidden = true;
   transferExtsEl.hidden = true;
@@ -2391,34 +2623,7 @@ importNextBtn.addEventListener('click', async () => {
   goChapter(7);
 });
 
-function tickImportOrbit() {
-  const canvas = $('import-orbit-canvas');
-  const [ctx, w, h] = fitCanvas(canvas, 2);
-  if (ctx && w > 0 && h > 0 && state.chapter === 6 && state.importPhase === 'transfer') {
-    if (!REDUCE_MOTION.matches && !instantMode) {
-      orbitSpinAngle += importNextBtn.hidden ? 0.036 : 0.009;
-    }
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const count = 48;
-    const baseR = importNextBtn.hidden ? 74 : 64;
-    ctx.fillStyle = state.ink;
-    for (let i = 0; i < count; i++) {
-      const a = orbitSpinAngle + (i / count) * TAU;
-      const pulse = importNextBtn.hidden ? 0.6 + 0.4 * Math.sin(a * 3 - orbitSpinAngle * 3) : 1;
-      const r = 1.4 + pulse * 1.3;
-      ctx.globalAlpha = importNextBtn.hidden ? 0.25 + pulse * 0.65 : 0.45;
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * baseR, cy + Math.sin(a) * baseR, r, 0, TAU);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-  requestAnimationFrame(tickImportOrbit);
-}
-requestAnimationFrame(tickImportOrbit);
-
-// ---- CHAPTER 7: Values — 6 Pixel-Locked Chapters, Zero Jargon ------------
+// ---- CHAPTER 7: Values — Single-Loop 6 Pixel-Locked Chapters --------------
 let speedY = 0;
 let speedVel = 0;
 let pointerX = 0.5;
@@ -2446,6 +2651,7 @@ function setValStep(n, withAudio = true) {
   nextBtn.tabIndex = visible ? 0 : -1;
 
   if (withAudio) audio.playAirMorph((clamped - 1) % 4);
+  if (state.chapter === 7) valuesCtrl.redraw();
 }
 
 for (const tick of $$('#values-ticks .v-tick')) {
@@ -2524,10 +2730,20 @@ for (let i = 0; i < VAL_N; i++) {
   valW[i] = ((i * 73) % 100) / 100;
 }
 
-function tickValuesCanvas(now) {
+const valuesCtrl = (() => {
   const canvas = $('values-canvas');
-  const [ctx, w, h] = fitCanvas(canvas, 2);
-  if (ctx && w > 0 && h > 0 && state.chapter === 7) {
+  let rafId = 0;
+  let active = false;
+  const cached = createCachedCanvas(canvas, 1.5, () => {
+    if (active) drawFrame(performance.now());
+  });
+
+  const drawFrame = (now) => {
+    const ctx = cached.ctx;
+    const w = cached.w;
+    const h = cached.h;
+    if (!ctx || w <= 0 || h <= 0) return;
+
     ctx.clearRect(0, 0, w, h);
     const ink = state.ink;
     const anim = !instantMode && !REDUCE_MOTION.matches;
@@ -2721,12 +2937,37 @@ function tickValuesCanvas(now) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-  }
-  requestAnimationFrame(tickValuesCanvas);
-}
-requestAnimationFrame(tickValuesCanvas);
+  };
 
-// ---- CHAPTER 8: 3,200+ Dot Generative Visual Feast (#feast-canvas) -------
+  const step = (now) => {
+    if (!active) return;
+    drawFrame(now);
+    if (!instantMode && !REDUCE_MOTION.matches) rafId = requestAnimationFrame(step);
+    else rafId = 0;
+  };
+
+  return {
+    start() {
+      cached.sync();
+      if (active) return;
+      active = true;
+      drawFrame(performance.now());
+      if (!instantMode && !REDUCE_MOTION.matches) rafId = requestAnimationFrame(step);
+    },
+    redraw() {
+      if (active) drawFrame(performance.now());
+    },
+    stop() {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+})();
+
+// ---- CHAPTER 8: 3,200+ Dot Generative Visual Feast + Bloom Exit ----------
 const FEAST_N = 3200;
 const feastU = new Float32Array(FEAST_N);
 const feastV = new Float32Array(FEAST_N);
@@ -2762,32 +3003,58 @@ let feastPX = 0.5;
 let feastPY = 0.5;
 
 $('ch-8').addEventListener('pointermove', (e) => {
+  if (state.chapter !== 8) return;
   feastPX = e.clientX / Math.max(1, window.innerWidth);
   feastPY = e.clientY / Math.max(1, window.innerHeight);
 });
 
-function tickFeastCanvas(now) {
+const feastCtrl = (() => {
   const canvas = $('feast-canvas');
-  const [ctx, w, h] = fitCanvas(canvas, 2);
-  if (ctx && w > 0 && h > 0 && state.chapter === 8 && !state.finishing) {
+  let rafId = 0;
+  let active = false;
+  const cached = createCachedCanvas(canvas, 1.5, () => {
+    if (active) drawFrame(performance.now());
+  });
+
+  const drawFrame = (now) => {
+    const ctx = cached.ctx;
+    const w = cached.w;
+    const h = cached.h;
+    if (!ctx || w <= 0 || h <= 0) return;
+
     ctx.clearRect(0, 0, w, h);
     const ink = state.ink;
     const anim = !instantMode && !REDUCE_MOTION.matches;
     const t = anim ? now * 0.00042 : 0.65;
 
+    let exitP = 0;
+    if (state.finishing && state.finaleExitStart > 0) {
+      const raw = clamp((now - state.finaleExitStart) / 450, 0, 1);
+      exitP = 1 - Math.pow(1 - raw, 3);
+      if (raw >= 1) {
+        active = false;
+        return;
+      }
+    }
+
     const cx = w * 0.5 + (feastPX - 0.5) * 44;
     const cy = h * 0.49 + (feastPY - 0.5) * 28;
-    const scaleM = Math.min(w, h);
+    const scaleM = Math.min(w, h) * (1 + exitP * 0.58);
+    const alphaExit = 1 - exitP;
     const rotY = (feastPX - 0.5) * 0.38 + t * 0.18;
     const cosR = Math.cos(rotY);
     const sinR = Math.sin(rotY);
 
-    const g = ctx.createRadialGradient(cx, cy, 18, cx, cy, Math.max(w, h) * 0.58);
-    g.addColorStop(0, `${ink}14`);
-    g.addColorStop(0.5, `${ink}06`);
-    g.addColorStop(1, `${ink}00`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
+    if (alphaExit > 0.04) {
+      const g = ctx.createRadialGradient(cx, cy, 18, cx, cy, Math.max(w, h) * 0.58);
+      g.addColorStop(0, `${ink}14`);
+      g.addColorStop(0.5, `${ink}06`);
+      g.addColorStop(1, `${ink}00`);
+      ctx.fillStyle = g;
+      ctx.globalAlpha = alphaExit;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 1;
+    }
 
     for (let i = 0; i < FEAST_N; i++) {
       const layer = feastLayer[i];
@@ -2836,7 +3103,7 @@ function tickFeastCanvas(now) {
       feastPXArr[i] = sx;
       feastPYArr[i] = sy;
       feastRadArr[i] = feastSize[i] * clamp(persp * 0.85, 0.5, 2.2);
-      feastAlphaArr[i] = clamp(baseA * persp * 0.68 * textFade, 0.04, 0.86);
+      feastAlphaArr[i] = clamp(baseA * persp * 0.68 * textFade * alphaExit, 0.02, 0.86);
     }
 
     ctx.fillStyle = ink;
@@ -2858,24 +3125,71 @@ function tickFeastCanvas(now) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-  }
-  requestAnimationFrame(tickFeastCanvas);
-}
-requestAnimationFrame(tickFeastCanvas);
+  };
 
-// ---- Finish & Enter Ass --------------------------------------------------
-function finishWelcome() {
+  const step = (now) => {
+    if (!active) return;
+    drawFrame(now);
+    if (active && (!instantMode && !REDUCE_MOTION.matches || state.finishing)) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  return {
+    start() {
+      cached.sync();
+      if (active) return;
+      active = true;
+      drawFrame(performance.now());
+      if (!instantMode && !REDUCE_MOTION.matches) rafId = requestAnimationFrame(step);
+    },
+    startBloomExit() {
+      state.finaleExitStart = performance.now();
+      if (!active) {
+        active = true;
+        rafId = requestAnimationFrame(step);
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(step);
+      }
+    },
+    redraw() {
+      if (active) drawFrame(performance.now());
+    },
+    stop() {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+})();
+
+// ---- Finish & Cinematic Enter Ass ----------------------------------------
+function finishWelcome(fromSkip = false) {
   if (state.finishing) return;
   const finaleStatus = $('finale-status');
   const enterBtn = $('btn-enter-ass');
   const skipBtn = $('skip');
 
   if (!live) {
-    audio.playFinaleScore();
-    triggerIrisWipe(() => {
+    state.finishing = true;
+    document.body.dataset.finishing = 'true';
+    stopEqBars();
+    if (!fromSkip && state.chapter === 8) {
+      audio.playFinaleResolve();
+      feastCtrl.startBloomExit();
+    } else {
+      audio.setEnabled(false);
+    }
+    setTimeout(() => {
       finaleStatus.textContent = 'Preview complete — in Ass this opens your browser.';
       finaleStatus.hidden = false;
-    });
+      delete document.body.dataset.finishing;
+      state.finishing = false;
+    }, instantMode ? 0 : 480);
     return;
   }
   if (state.locked) {
@@ -2887,13 +3201,22 @@ function finishWelcome() {
   document.body.dataset.finishing = 'true';
   enterBtn.disabled = true;
   skipBtn.disabled = true;
-  audio.playFinaleScore();
+  stopEqBars();
+
+  if (!fromSkip) {
+    audio.playFinaleResolve();
+    if (state.chapter === 8) feastCtrl.startBloomExit();
+  } else {
+    audio.setEnabled(false);
+  }
 
   const submit = () => {
     send('ass.finishWelcome', { open_agents: false }).then(
       (res) => {
         const dest = res && typeof res.redirect === 'string' ? res.redirect : START_URL;
-        if (!assTheme.isModal) location.assign(dest);
+        if (!assTheme.isModal) {
+          setTimeout(() => location.assign(dest), 240);
+        }
       },
       (reason) => {
         state.finishing = false;
@@ -2911,27 +3234,43 @@ function finishWelcome() {
     );
   };
 
-  if (instantMode || REDUCE_MOTION.matches) submit();
-  else {
-    triggerIrisWipe(() => {});
-    setTimeout(submit, 220);
+  if (instantMode || REDUCE_MOTION.matches || fromSkip) {
+    submit();
+  } else {
+    setTimeout(submit, 120);
   }
 }
 
 $('btn-enter-ass').addEventListener('click', async () => {
   await ensureAudioStarted();
-  finishWelcome();
+  finishWelcome(false);
 });
 
-$('skip').addEventListener('click', async (e) => {
+$('skip').addEventListener('click', (e) => {
   e.stopPropagation();
-  await ensureAudioStarted();
-  finishWelcome();
+  finishWelcome(true);
 });
 
-// ---- 8-Chapter Navigation & Kubai Rail -----------------------------------
+// ---- 8-Chapter Navigation & Single-Loop Coordinator ----------------------
 const chapters = $$('.chapter');
 const kNavs = $$('#kubai-rail .k-nav');
+
+function syncChapterLoops() {
+  const ch = state.chapter;
+  if (ch === 1) overtureCtrl.start();
+  else overtureCtrl.stop();
+
+  if (ch === 6 && state.importPhase === 'transfer') importOrbitCtrl.start();
+  else importOrbitCtrl.stop();
+
+  if (ch === 7) valuesCtrl.start();
+  else valuesCtrl.stop();
+
+  if (ch === 8) feastCtrl.start();
+  else feastCtrl.stop();
+
+  syncBackdropForChapter();
+}
 
 function goChapter(next) {
   const clamped = Math.max(1, Math.min(8, next));
@@ -2952,8 +3291,9 @@ function goChapter(next) {
   });
 
   audio.setState({ chapter: clamped });
-  syncBackdropForChapter();
+  syncChapterLoops();
   if (clamped === 2) syncRamsStudioUI();
+  if (clamped === 3) maybeRenderVibeThumbnails();
   if (clamped === 6) scanLocalBrowsers(false);
 }
 
@@ -3002,7 +3342,7 @@ document.addEventListener('keydown', async (e) => {
       audio.playAirMorph(state.chapter % 4);
       goChapter(state.chapter + 1);
     } else {
-      finishWelcome();
+      finishWelcome(false);
     }
   }
 });
@@ -3025,12 +3365,14 @@ function adoptStartPrefsFromHost(p) {
   if (typeof p.spaceGlass === 'boolean') setMaterialGlass(p.spaceGlass);
 }
 
+syncAudioUI(state.soundDesired);
 applyColorsNow(state.ink, state.ground, { isSystem: state.isSystem, label: state.colorName });
 setLayoutMode(state.layout);
 setMaterialGlass(state.spaceGlass);
 setValStep(state.valStep, false);
 goChapter(state.chapter);
-if (previewPick && BROWSER_ORDER.includes(previewPick)) {
+
+if (previewPick) {
   openConfigureBrowser(previewPick);
 } else {
   setImportPhase('select');
@@ -3045,6 +3387,8 @@ if (live) {
   send('ass.getTheme').then((t) => adoptThemeFromHost(t), () => {});
   send('ass.getSettings').then(adoptSettingsFromHost, () => {});
   send('ass.getStartPrefs').then(adoptStartPrefsFromHost, () => {});
+  // Eagerly scan installed browsers so Chapter 6 is instantaneous with zero race
+  scanLocalBrowsers(false);
 }
 
 OS_DARK.addEventListener('change', () => {
@@ -3054,6 +3398,7 @@ OS_DARK.addEventListener('change', () => {
       isSystem: true,
       label: 'System',
     });
+    if (state.chapter === 1) overtureCtrl.redraw();
   }
 });
 
