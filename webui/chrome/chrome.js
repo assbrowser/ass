@@ -168,6 +168,7 @@ const EMPTY_STATE = {
   chromeMode: 'sidebar',
   isPrivate: false,
   isFullscreen: false,
+  spaceGlass: false,
   ramInspector: true,
   totalRamMb: 0,
   recentDownload: null,
@@ -227,6 +228,7 @@ function normalize(raw) {
   s.mruTabs = Array.isArray(s.mruTabs) ? s.mruTabs : [];
   if (!['standard', 'strict', 'off'].includes(s.shieldLevel)) s.shieldLevel = 'standard';
   s.ramInspector = s.ramInspector !== false;
+  s.spaceGlass = s.spaceGlass === true;
   s.totalRamMb = Number.isFinite(s.totalRamMb) && s.totalRamMb > 0 ? Math.round(s.totalRamMb) : 0;
   const dl = s.recentDownload;
   s.recentDownload = dl && typeof dl === 'object' && Number.isInteger(dl.id) && dl.id >= 0 ? dl : null;
@@ -345,6 +347,37 @@ syncDocHidden();
 
 let spaceCtrls = [];
 let wireStaticControls = null;
+let didInitialEnter = false;
+let enterCleanupTimer = 0;
+
+function clearChromeEntrance() {
+  if (enterCleanupTimer) {
+    clearTimeout(enterCleanupTimer);
+    enterCleanupTimer = 0;
+  }
+  body.classList.remove('is-entering');
+}
+
+function startChromeEntrance() {
+  if (didInitialEnter) return;
+  didInitialEnter = true;
+  body.dataset.hydrated = 'true';
+  if (body.dataset.compactOverlay === 'true' || reducedMotion.matches) return;
+  const curPane = $('.space-pane.is-current');
+  if (curPane) {
+    const entries = $$('.tab-list > .tab-row, .tab-list > .split-pair', curPane);
+    for (let i = 0; i < entries.length && i < 6; i += 1) {
+      entries[i].style.setProperty('--enter-i', String(i));
+    }
+  }
+  const topTabNodes = $$('.top-tabs > .top-tab');
+  for (let i = 0; i < topTabNodes.length && i < 6; i += 1) {
+    topTabNodes[i].style.setProperty('--enter-i', String(i));
+  }
+  body.classList.add('is-entering');
+  clearTimeout(enterCleanupTimer);
+  enterCleanupTimer = setTimeout(clearChromeEntrance, 380);
+}
 
 function ensureModeDom(mode) {
   if (mode === 'collapsed' && !$('.hbar')) {
@@ -382,12 +415,32 @@ function render(next) {
   state = next;
 
   ensureModeDom(state.chromeMode);
+  const modeChanged = prev !== EMPTY_STATE && prev.chromeMode !== state.chromeMode;
+  if (modeChanged) clearChromeEntrance();
   body.dataset.mode = state.chromeMode;
   body.dataset.compactHover = String(Boolean(state.isCompactHover));
   body.dataset.private = String(Boolean(state.isPrivate));
   body.dataset.fullscreen = state.isFullscreen ? 'true' : 'false';
   body.dataset.agent = state.tabs.some((t) => t.isAgent) ? 'working' : 'idle';
   document.documentElement.dataset.sidebarSide = state.sidebarSide;
+  if (state.spaceGlass) document.documentElement.dataset.spaceGlass = '1';
+  else delete document.documentElement.dataset.spaceGlass;
+  if (!hasBridge && modeChanged && !reducedMotion.matches && !document.hidden) {
+    const surface = state.chromeMode === 'sidebar'
+      ? $('.sidebar')
+      : (state.chromeMode === 'top' ? $('.top-chrome') : $('.hbar'));
+    if (surface && surface.animate) {
+      const dx = state.chromeMode === 'sidebar' ? (state.sidebarSide === 'right' ? 10 : -10) : 0;
+      const dy = state.chromeMode === 'sidebar' ? 0 : -6;
+      surface.animate(
+        [
+          { opacity: 0.72, transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.992)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+        ],
+        { duration: 230, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      );
+    }
+  }
   // A tab menu acts on a tab index: any change in the strip's shape voids it.
   if (menu && (state.chromeMode !== 'sidebar' || (menu.shape !== null && stripShape(state) !== menu.shape))) {
     closeMenu(false);
@@ -413,6 +466,9 @@ function render(next) {
   renderRam();
   renderRestorePrompt();
   guardApprovalPosition();
+  if (!didInitialEnter && prev === EMPTY_STATE) {
+    startChromeEntrance();
+  }
 
   const spaceLimitReached = state.spaces.length >= MAX_SPACES;
   for (const addBtn of $$('[data-space-new]')) {
@@ -1541,7 +1597,10 @@ function createPane() {
   const id = el('div', 'space-head-id');
   const icoHolder = el('span', 'space-head-ico-holder');
   const name = el('span', 'space-head-name');
-  id.append(icoHolder, name);
+  const agentBadge = el('span', 'space-agent-badge', 'Agents');
+  agentBadge.title = 'Approved agents can access tabs in this Space';
+  agentBadge.hidden = true;
+  id.append(icoHolder, name, agentBadge);
   const edit = button('space-edit-btn', 'Edit Space', 'Edit Space');
   edit.setAttribute('aria-haspopup', 'dialog');
   edit.setAttribute('aria-expanded', 'false');
@@ -1665,6 +1724,7 @@ function updateTabsScrollOverflow(scrollEl) {
 }
 
 function updatePane(pane, space) {
+  pane.classList.toggle('is-current', space.id === state.activeSpaceId);
   pane.setAttribute('aria-label', state.isPrivate ? 'Private tabs' : `${space.name} Space`);
   pane.dataset.spaceId = space.id;
   const exts = pinnedExtensionsOfSpace(state, space);
@@ -1682,6 +1742,10 @@ function updatePane(pane, space) {
     holder.replaceChildren(spaceIcon(space.icon, 'space-head-ico'));
   }
   $('.space-head-name', pane).textContent = space.name;
+  const agentBadge = $('.space-agent-badge', pane);
+  if (agentBadge) {
+    agentBadge.hidden = !(state.agentEnabled && !state.isPrivate && Boolean(space.allowAgents) && !space.isAgentSpace);
+  }
   const edit = $('.space-edit-btn', pane);
   edit.setAttribute('aria-label', `Edit ${space.name} Space`);
   const { folders, rootPins, byPinId } = splitPinnedTreeForSpace(state, space.id);
@@ -1693,7 +1757,8 @@ function updatePane(pane, space) {
     : (state.archivedTabs || []).filter((a) => (a.spaceId || 'personal') === space.id);
   renderArchivedBox($('.archived-box', pane), archived, space.id);
   const tabs = realTabsOfSpace(state, space.id);
-  $('.archive-btn', pane).hidden = state.isPrivate || tabs.length <= 1 || space.id !== state.activeSpaceId;
+  const hasClearable = tabs.some((t) => !t.active);
+  $('.archive-btn', pane).hidden = state.isPrivate || !hasClearable || space.id !== state.activeSpaceId;
   const list = $('.tab-list', pane);
   list.setAttribute('aria-label', state.isPrivate ? 'Private tabs' : `${space.name} tabs`);
   syncEntries(list, listEntries(tabs));
@@ -1862,34 +1927,49 @@ function createAgentPill(owner) {
   orb.className = 'thinking-orb agent-pill-orb';
   orb.width = 14;
   orb.height = 14;
-  rest.append(orb, el('span', '', 'Agent'));
+  rest.append(orb, el('span', 'agent-pill-label', 'Agent'));
   pill.append(rest, el('span', 'agent-pill-act', 'Take over'));
   pill.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (Number.isInteger(owner._d.agentTabId)) send('ass.chrome.takeOverTab', { tabId: owner._d.agentTabId });
+    if (owner._d.isShared) {
+      send('ass.chrome.shareTabWithAgent', { index: owner._d.index, shared: false });
+    } else if (Number.isInteger(owner._d.agentTabId)) {
+      send('ass.chrome.takeOverTab', { tabId: owner._d.agentTabId });
+    }
   });
   return pill;
 }
 
 function updateAgentPill(pill, tab) {
-  pill.hidden = !tab.isAgent;
+  const show = Boolean(tab.isAgent || tab.isShared);
+  pill.hidden = !show;
   const canTake = Number.isInteger(tab.agentTabId);
-  pill.disabled = !canTake;
-  pill.setAttribute('aria-label', canTake ? 'Take over from agent' : 'Agent is using this tab');
-  pill.title = canTake ? 'Take over from agent' : 'Agent is using this tab';
+  pill.disabled = !(tab.isShared || canTake);
+  pill.dataset.shared = tab.isShared ? 'true' : 'false';
+  const restLabel = $('.agent-pill-label', pill);
+  if (restLabel) restLabel.textContent = tab.isAgent ? 'Agent' : 'Shared';
+  const actLabel = $('.agent-pill-act', pill);
+  if (actLabel) actLabel.textContent = tab.isShared ? 'Stop sharing' : 'Take over';
+  const label = tab.isShared
+    ? 'Stop sharing tab with agent'
+    : (canTake ? 'Take over from agent' : 'Agent is using this tab');
+  pill.setAttribute('aria-label', label);
+  pill.title = label;
   const orb = $('.agent-pill-orb', pill);
   if (orb) {
-    if (tab.isAgent) {
+    if (show) {
       const ab = state.activeAgentTab;
       const paused = Boolean(ab && ab.paused);
-      const orbState = orbStateFromAction(ab && ab.liveAction, paused);
+      const orbState = tab.isAgent
+        ? orbStateFromAction(ab && ab.liveAction, paused)
+        : 'connecting';
       updateThinkingOrb(orb, {
         size: 20,
         displaySize: 13,
-        invert: true,
+        invert: Boolean(tab.isAgent),
         speed: 0.55,
         state: orbState,
-        paused,
+        paused: tab.isAgent ? paused : false,
       });
     } else {
       unmountThinkingOrb(orb);
@@ -1918,6 +1998,7 @@ function updateTabRow(row, tab) {
   row.classList.toggle('active', Boolean(tab.active));
   row.classList.toggle('loading', Boolean(tab.isLoading));
   row.classList.toggle('is-agent', Boolean(tab.isAgent));
+  row.classList.toggle('is-shared', Boolean(tab.isShared));
   syncAgentTabBeam(row, Boolean(tab.isAgent));
   const sleeping = Boolean(tab.isDiscarded) && !tab.active;
   row.classList.toggle('sleeping', sleeping);
@@ -2352,10 +2433,12 @@ function resolveExternalDropTarget(d) {
   // When dragging a pinned tile inside its own pinned-grid, stay in 2D FLIP reorder mode!
   if (body.dataset.mode === 'sidebar' && d.pinned && d.list) {
     const gr = d.list.getBoundingClientRect();
+    const activeRule = curPane ? $('.space-rule', curPane) : null;
+    const ruleGuard = activeRule ? activeRule.getBoundingClientRect().top - 2 : gr.bottom + 6;
     if (
       gr.width > 0 &&
       x >= gr.left - 12 && x <= gr.right + 12 &&
-      y >= gr.top - 10 && y <= gr.bottom + 8
+      y >= gr.top - 10 && y <= Math.min(gr.bottom + 6, ruleGuard)
     ) {
       setPinnedItemCollapsed(d, false);
       if (d.dropTarget) {
@@ -2393,10 +2476,11 @@ function resolveExternalDropTarget(d) {
 
     if (activePins && !activePins.hidden) {
       const r = activePins.getBoundingClientRect();
+      const maxPinY = d.fromFolderId ? (ruleTop - 2) : (Math.max(r.bottom, ruleTop) + 8);
       if (
         r.width > 0 &&
         x >= paneRect.left - 6 && x <= paneRect.right + 6 &&
-        y >= Math.min(r.top, paneRect.top) - 8 && y <= Math.max(r.bottom, ruleTop) + 8
+        y >= Math.min(r.top, paneRect.top) - 8 && y <= maxPinY
       ) {
         const toIndex = computePinInsertIndex(activePins, x, y);
         syncPinPlaceholder(d, activePins, toIndex);
@@ -2404,7 +2488,7 @@ function resolveExternalDropTarget(d) {
       } else {
         clearPinPlaceholder(d, true);
       }
-    } else if (activePinDrop && curPane._d.id === d.spaceId) {
+    } else if (activePinDrop && curPane._d.id === d.spaceId && !d.fromFolderId) {
       clearPinPlaceholder(d, false);
       const dr = activePinDrop.getBoundingClientRect();
       const topEdge = Math.min(paneRect.top, dr.top > 0 ? dr.top : paneRect.top) - 6;
@@ -2470,7 +2554,12 @@ function resolveExternalDropTarget(d) {
         const unpinTop = activeRule ? activeRule.getBoundingClientRect().top - 4 : (d.list ? d.list.getBoundingClientRect().bottom + 4 : r.top + 60);
         if (y >= unpinTop) {
           const tabList = $('.tab-list', curPane) || $('.tabs-scroll', curPane) || curPane;
-          target = { kind: 'unpin-zone', node: tabList, space: curPane._d };
+          const live = pendingState || state;
+          const realList = $('.tab-list', curPane);
+          const slot = realList
+            ? computeTabDropSlot(realList, y, null, live.tabs, d.from, d.from >= 0)
+            : null;
+          target = { kind: 'unpin-zone', node: tabList, space: curPane._d, tabList: realList, slot };
         }
       } else if (curPane._d.id !== d.spaceId) {
         const tabList = $('.tab-list', curPane);
@@ -2590,7 +2679,7 @@ function updatePointerDrag(d) {
       setPinnedItemCollapsed(d, false);
     }
     if (body.dataset.mode === 'sidebar' && d.kind === 'pinned') {
-      if (target && target.kind === 'pane' && target.tabList && target.slot) {
+      if (target && (target.kind === 'pane' || target.kind === 'unpin-zone') && target.tabList && target.slot) {
         showTabDropIndicator(d, target.tabList, target.slot.lineY);
       } else {
         hideTabDropIndicator(d);
@@ -2925,20 +3014,17 @@ function finishPointerDrag(commit) {
 
   let didExternalOrSplit = false;
   let switchedSpaceId = '';
-  if (commit && target && (isLive || d.fromFolderId || target.kind === 'pin-folder' || target.kind === 'pin-root')) {
+  if (commit && target && (isLive || (d.pinned && d.pinId) || d.fromFolderId || target.kind === 'pin-folder' || target.kind === 'pin-root')) {
     didExternalOrSplit = true;
     if (target.kind === 'pin-folder') {
       if (d.pinned && d.pinId) {
         send('ass.chrome.movePinNode', { id: d.pinId, parentId: target.folderId, toIndex: -1, spaceId: target.space.id });
-        toast('Moved into folder');
       } else if (isLive && liveIdx >= 0) {
         send('ass.chrome.setTabPinned', { index: liveIdx, pinned: true, parentId: target.folderId });
-        toast('Pinned in folder');
       }
     } else if (target.kind === 'pin-root') {
       if (d.pinId) {
         send('ass.chrome.movePinNode', { id: d.pinId, parentId: '', toIndex: target.toIndex >= 0 ? target.toIndex : -1, spaceId: target.space.id });
-        toast('Moved to top level pins');
       }
     } else if (target.kind === 'pin') {
       const targetSpId = target.space ? target.space.id : d.spaceId;
@@ -2947,26 +3033,29 @@ function finishPointerDrag(commit) {
         const payload = { index: liveIdx, spaceId: targetSpId, pin: true };
         if (Number.isInteger(target.toIndex) && target.toIndex >= 0) payload.pinToIndex = target.toIndex;
         send('ass.chrome.moveTabToSpace', payload);
-        toast(`Pinned in ${target.space.name}`);
       } else {
         const payload = { index: liveIdx, pinned: true };
         if (Number.isInteger(target.toIndex) && target.toIndex >= 0) payload.toIndex = target.toIndex;
         send('ass.chrome.setTabPinned', payload);
-        toast('Tab pinned');
       }
     } else if (target.kind === 'unpin-zone') {
-      send('ass.chrome.setTabPinned', { id: d.pinId || '', index: liveIdx, pinned: false });
-      toast('Tab unpinned');
+      const payload = { id: d.pinId || '', index: liveIdx, pinned: false };
+      if (target.slot && Number.isInteger(target.slot.modelToIndex) && target.slot.modelToIndex >= 0) {
+        payload.toIndex = target.slot.modelToIndex;
+      }
+      send('ass.chrome.setTabPinned', payload);
     } else if (target.kind === 'space-btn') {
       switchedSpaceId = target.space.id;
       const payload = { index: liveIdx, spaceId: target.space.id };
       if (d.pinId) payload.pinId = d.pinId;
       send('ass.chrome.moveTabToSpace', payload);
-      toast(`Moved to ${target.space.name}`);
     } else if (target.kind === 'pane') {
-      if (d.pinned && d.spaceId === target.space.id && liveIdx >= 0) {
-        send('ass.chrome.setTabPinned', { id: d.pinId || '', index: liveIdx, pinned: false });
-        toast('Tab unpinned');
+      if (d.pinned && d.spaceId === target.space.id) {
+        const payload = { id: d.pinId || '', index: liveIdx, pinned: false };
+        if (target.slot && Number.isInteger(target.slot.modelToIndex) && target.slot.modelToIndex >= 0) {
+          payload.toIndex = target.slot.modelToIndex;
+        }
+        send('ass.chrome.setTabPinned', payload);
       } else {
         switchedSpaceId = target.space.id;
         const payload = { index: liveIdx, spaceId: target.space.id };
@@ -2975,7 +3064,6 @@ function finishPointerDrag(commit) {
           payload.toIndex = target.slot.modelToIndex;
         }
         send('ass.chrome.moveTabToSpace', payload);
-        toast(`Moved to ${target.space.name}`);
       }
     }
   } else if (commit && splitWith && okShape && splitWith._d) {
@@ -3203,8 +3291,8 @@ function wireTabDrag(list, axis) {
 const DEFAULT_SWIPE_SENS = 0.72;
 const SWIPE_SUCCESS_THRESHOLD = 0.26;
 const SWIPE_VELOCITY_WEIGHT = 0.42;
-const SPACE_SPRING_STIFFNESS = 1200;
-const SPACE_SPRING_DAMPING = 80;
+const SPACE_SPRING_STIFFNESS = 470;
+const SPACE_SPRING_DAMPING = 27.2;
 const SPACE_SPRING_MASS = 1.0;
 const RUBBER_STRENGTH = 0.35;
 const RUBBER_MAX_PX = 56;
@@ -3484,10 +3572,21 @@ function setSpaceStripsSwiping(on) {
 function positionStripAtFloat(posFloat) {
   const count = state.spaces.length;
   if (!count) return;
-  const clamped = Math.max(0, Math.min(count - 1, posFloat));
-  const lo = Math.floor(clamped);
+  if (count === 1) {
+    updateSpaceStripSwipe(0, 0, 0);
+    return;
+  }
+  if (posFloat < 0) {
+    updateSpaceStripSwipe(0, 1, Math.max(-0.08, posFloat));
+    return;
+  }
+  if (posFloat > count - 1) {
+    updateSpaceStripSwipe(count - 2, count - 1, Math.min(1.08, 1 + (posFloat - (count - 1))));
+    return;
+  }
+  const lo = Math.floor(posFloat);
   const hi = Math.min(count - 1, lo + 1);
-  const frac = clamped - lo;
+  const frac = posFloat - lo;
   updateSpaceStripSwipe(lo, hi, frac);
 }
 
@@ -3564,7 +3663,7 @@ function animateSpaceSpringTo(targetIdx, initialVel = 0, switchedSpace = false, 
   if (switchedSpace && !isColorBlending) {
     applyColorBlendAtPos(spaceSpring.pos, true);
   }
-  spaceSpring.vel = Math.max(-8, Math.min(8, initialVel));
+  spaceSpring.vel = Math.max(-5.2, Math.min(5.2, initialVel));
   track.classList.add('is-swiping');
   setSpaceStripsSwiping(true);
   if (!spaceSpring.raf) {
@@ -4119,7 +4218,7 @@ function attachSpaceStrip({ strip, indicatorClass, btnClass }) {
     const fromSlot = cache.slots[fromIdx];
     const toSlot = cache.slots[toIdx] || fromSlot;
     if (!fromSlot || !toSlot) return;
-    const k = Math.max(0, Math.min(1, t));
+    const k = fromIdx === toIdx ? 0 : Math.max(-0.08, Math.min(1.08, t));
     const x = fromSlot.left + (toSlot.left - fromSlot.left) * k;
     if (indicator.style.opacity !== '1') indicator.style.opacity = '1';
     indicator.style.setProperty('--indicator-x', `${x.toFixed(1)}px`);
@@ -4602,6 +4701,7 @@ function updateTopTab(t, tab) {
   t.classList.toggle('loading', Boolean(tab.isLoading));
   t.classList.toggle('sleeping', Boolean(tab.isDiscarded) && !tab.active);
   t.classList.toggle('is-agent', Boolean(tab.isAgent));
+  t.classList.toggle('is-shared', Boolean(tab.isShared));
   syncAgentTabBeam(t, Boolean(tab.isAgent));
   t.setAttribute('aria-selected', String(Boolean(tab.active)));
   t.title = tab.title || 'New tab';
@@ -4721,14 +4821,6 @@ function renderApproval() {
     approval = { key: null, kind: 'connection', id: null, handoffId: null, actionId: null, shownAt: 0, timer: 0 };
     return;
   }
-  if (approvalOrb) {
-    mountThinkingOrb(approvalOrb, {
-      size: 20,
-      displaySize: 20,
-      speed: 0.55,
-      state: orbStateFromAction('', false, kind),
-    });
-  }
   const allowBtn = $('[data-approve="true"]', approvalCard);
   approvalCard.dataset.kind = kind;
   if (kind === 'handoff') {
@@ -4747,21 +4839,33 @@ function renderApproval() {
     $('.approval-peer', approvalCard).textContent = p.peerSummary || '';
     if (allowBtn) allowBtn.textContent = 'Allow';
   }
-  if (approval.key === key) return;
-  clearTimeout(approval.timer);
-  approval = {
-    key,
-    kind,
-    id: p.agentId || null,
-    handoffId: p.handoffId || null,
-    actionId: p.actionId || null,
-    shownAt: performance.now(),
-    timer: 0,
-  };
-  approvalCard.hidden = false;
-  for (const b of $$('[data-approve]', approvalCard)) b._freshEnter = false;
-  setArmed(false);
-  approval.timer = setTimeout(() => setArmed(true), APPROVAL_DEAD_MS);
+  const keyChanged = approval.key !== key;
+  if (keyChanged) {
+    clearTimeout(approval.timer);
+    approval = {
+      key,
+      kind,
+      id: p.agentId || null,
+      handoffId: p.handoffId || null,
+      actionId: p.actionId || null,
+      shownAt: performance.now(),
+      timer: 0,
+    };
+    approvalCard.hidden = false;
+    for (const b of $$('[data-approve]', approvalCard)) b._freshEnter = false;
+    setArmed(false);
+    approval.timer = setTimeout(() => setArmed(true), APPROVAL_DEAD_MS);
+  }
+  // Mount/update AFTER `approvalCard.hidden = false` so IntersectionObserver
+  // sees the rendered layout rect instead of pausing on `display: none`.
+  if (approvalOrb) {
+    mountThinkingOrb(approvalOrb, {
+      size: 20,
+      displaySize: 20,
+      speed: 0.72,
+      state: orbStateFromAction('', false, kind),
+    });
+  }
 }
 
 function deadTimePassed() {
@@ -4800,7 +4904,16 @@ function guardApprovalPosition() {
   approval.at = at;
 }
 
-// ---- Download chip (most recent completed or running download) -----------
+// ---- Download chip (Zen circular progress -> compact file badge -> hover pill) ----
+let dlAnim = null;
+let dlExitTimer = 0;
+let dlAutoPeekTimer = 0;
+let dlLastId = null;
+let dlWasInProgress = false;
+let dlAutoPeekUntil = 0;
+let dlMenuOpen = false;
+let dlHovered = false;
+
 function formatBytes(n) {
   if (!Number.isFinite(n) || n <= 0) return '';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -4813,24 +4926,318 @@ function formatBytes(n) {
   return `${i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+function downloadFileExt(name) {
+  if (typeof name !== 'string') return '';
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot >= name.length - 1) return '';
+  const ext = name.slice(dot + 1).trim();
+  return /^[A-Za-z0-9]{1,4}$/.test(ext) ? ext : '';
+}
+
+function downloadHostLabel(url) {
+  if (typeof url !== 'string' || !/^https?:/i.test(url)) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function middleTruncateFilename(name, maxLen = 26) {
+  if (typeof name !== 'string' || name.length <= maxLen) return name || 'Download';
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > 0 && name.length - dot <= 8;
+  const ext = hasExt ? name.slice(dot) : '';
+  const stem = hasExt ? name.slice(0, dot) : name;
+  const tailLen = hasExt ? Math.min(4, Math.max(0, stem.length - 6)) : 5;
+  const headLen = Math.max(6, maxLen - ext.length - tailLen - 1);
+  if (headLen + tailLen + 1 >= stem.length) return name;
+  const tail = tailLen > 0 ? stem.slice(-tailLen) : '';
+  return `${stem.slice(0, headLen)}…${tail}${ext}`;
+}
+
+function isDownloadImage(dl, ext) {
+  if (dl && typeof dl.mimeType === 'string' && /^image\//i.test(dl.mimeType)) return true;
+  return /^(png|jpe?g|webp|gif|svg|avif|heic|bmp|ico)$/i.test(ext || '');
+}
+
+function makeDownloadIcon(ext, inProgress, isImg) {
+  if (inProgress) {
+    const wrap = document.createElementNS(SVG_NS, 'svg');
+    wrap.setAttribute('class', 'dl-ring-svg');
+    wrap.setAttribute('viewBox', '0 0 28 28');
+    wrap.setAttribute('aria-hidden', 'true');
+
+    const trackCircle = document.createElementNS(SVG_NS, 'circle');
+    trackCircle.setAttribute('class', 'dl-ring-track');
+    trackCircle.setAttribute('cx', '14');
+    trackCircle.setAttribute('cy', '14');
+    trackCircle.setAttribute('r', '10.5');
+
+    const fillCircle = document.createElementNS(SVG_NS, 'circle');
+    fillCircle.setAttribute('class', 'dl-ring-fill');
+    fillCircle.setAttribute('cx', '14');
+    fillCircle.setAttribute('cy', '14');
+    fillCircle.setAttribute('r', '10.5');
+
+    const stem = document.createElementNS(SVG_NS, 'path');
+    stem.setAttribute('class', 'dl-ring-arrow');
+    stem.setAttribute('d', 'M14 9.5V17.4');
+
+    const head = document.createElementNS(SVG_NS, 'path');
+    head.setAttribute('class', 'dl-ring-arrow');
+    head.setAttribute('d', 'M11 14.6L14 17.6L17 14.6');
+
+    wrap.append(trackCircle, fillCircle, stem, head);
+    return wrap;
+  }
+
+  const doc = document.createElementNS(SVG_NS, 'svg');
+  doc.setAttribute('class', 'dl-doc-svg');
+  doc.setAttribute('viewBox', '0 0 22 26');
+  doc.setAttribute('aria-hidden', 'true');
+
+  const bodyPath = document.createElementNS(SVG_NS, 'path');
+  bodyPath.setAttribute('class', 'dl-doc-body');
+  bodyPath.setAttribute('d', 'M5 2H13.5L19 7.5V21.2C19 22.75 17.75 24 16.2 24H5C3.45 24 2.2 22.75 2.2 21.2V4.8C2.2 3.25 3.45 2 5 2Z');
+
+  const fold = document.createElementNS(SVG_NS, 'path');
+  fold.setAttribute('class', 'dl-doc-fold');
+  fold.setAttribute('d', 'M13.4 2V6C13.4 6.85 14.08 7.55 14.95 7.55H19');
+
+  doc.append(bodyPath, fold);
+  if (isImg) {
+    const frame = document.createElementNS(SVG_NS, 'rect');
+    frame.setAttribute('class', 'dl-doc-img-frame');
+    frame.setAttribute('x', '5');
+    frame.setAttribute('y', '11');
+    frame.setAttribute('width', '11.2');
+    frame.setAttribute('height', '9');
+    frame.setAttribute('rx', '1.6');
+    const sun = document.createElementNS(SVG_NS, 'circle');
+    sun.setAttribute('class', 'dl-doc-img-glyph');
+    sun.setAttribute('cx', '8');
+    sun.setAttribute('cy', '14');
+    sun.setAttribute('r', '1.15');
+    const hill = document.createElementNS(SVG_NS, 'path');
+    hill.setAttribute('class', 'dl-doc-img-glyph');
+    hill.setAttribute('d', 'M6 19L9.2 15.6L11.4 17.8L13 16.2L15.2 19Z');
+    doc.append(frame, sun, hill);
+  } else if (ext) {
+    const badge = document.createElementNS(SVG_NS, 'rect');
+    badge.setAttribute('class', 'dl-doc-badge');
+    badge.setAttribute('x', '4.35');
+    badge.setAttribute('y', '13.5');
+    badge.setAttribute('width', '12.5');
+    badge.setAttribute('height', '6.6');
+    badge.setAttribute('rx', '1.8');
+
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.setAttribute('class', 'dl-doc-ext');
+    label.setAttribute('x', '10.6');
+    label.setAttribute('y', '18.4');
+    label.textContent = ext.toUpperCase();
+    doc.append(badge, label);
+  } else {
+    const l1 = document.createElementNS(SVG_NS, 'path');
+    l1.setAttribute('class', 'dl-doc-line');
+    l1.setAttribute('d', 'M6 13H15.2');
+    const l2 = document.createElementNS(SVG_NS, 'path');
+    l2.setAttribute('class', 'dl-doc-line');
+    l2.setAttribute('d', 'M6 16.8H12.8');
+    doc.append(l1, l2);
+  }
+  return doc;
+}
+
+function syncDownloadExpanded() {
+  clearTimeout(dlAutoPeekTimer);
+  dlAutoPeekTimer = 0;
+  if (!downloadChip._d || downloadChip.dataset.dlState === 'exiting') {
+    delete downloadChip.dataset.dlExpanded;
+    return;
+  }
+  const peekActive = !downloadChip._d.inProgress && performance.now() < dlAutoPeekUntil;
+  const expanded = dlHovered || dlMenuOpen || peekActive;
+  downloadChip.dataset.dlExpanded = expanded ? 'true' : 'false';
+  if (peekActive && !dlHovered && !dlMenuOpen) {
+    const wait = Math.max(80, Math.round(dlAutoPeekUntil - performance.now()));
+    dlAutoPeekTimer = setTimeout(() => {
+      dlAutoPeekTimer = 0;
+      syncDownloadExpanded();
+    }, wait);
+  }
+}
+
+function finishDownloadExit() {
+  clearTimeout(dlExitTimer);
+  dlExitTimer = 0;
+  clearTimeout(dlAutoPeekTimer);
+  dlAutoPeekTimer = 0;
+  dlAnim = null;
+  if (downloadChip.dataset.dlState !== 'exiting') return;
+  downloadChip.hidden = true;
+  delete downloadChip.dataset.dlState;
+  delete downloadChip.dataset.dlExpanded;
+  downloadChip.style.removeProperty('--dl-progress');
+  dlLastId = null;
+  dlWasInProgress = false;
+  dlAutoPeekUntil = 0;
+}
+
 function renderDownload() {
   const dl = state.recentDownload;
-  downloadChip.hidden = !dl;
+  const wasHidden = downloadChip.hidden;
+  const wasExiting = downloadChip.dataset.dlState === 'exiting';
   downloadChip._d = dl;
-  if (!dl) return;
+  if (!dl) {
+    if (wasHidden || wasExiting) return;
+    downloadChip.dataset.dlState = 'exiting';
+    downloadChip.removeAttribute('data-in-progress');
+    downloadChip.removeAttribute('data-indeterminate');
+    clearTimeout(dlAutoPeekTimer);
+    dlAutoPeekTimer = 0;
+    if (dlAnim) {
+      dlAnim.cancel();
+      dlAnim = null;
+    }
+    if (!document.hidden && downloadChip.animate) {
+      const frames = reducedMotion.matches
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+            { opacity: 0, transform: 'translate3d(0, 8px, 0) scale(0.92)' },
+          ];
+      dlAnim = downloadChip.animate(frames, {
+        duration: reducedMotion.matches ? 130 : 165,
+        easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+        fill: 'forwards',
+      });
+      dlAnim.onfinish = finishDownloadExit;
+      dlExitTimer = setTimeout(finishDownloadExit, 200);
+    } else {
+      finishDownloadExit();
+    }
+    return;
+  }
+
+  clearTimeout(dlExitTimer);
+  dlExitTimer = 0;
+  if (dlAnim) {
+    dlAnim.cancel();
+    dlAnim = null;
+  }
+  downloadChip.hidden = false;
+  downloadChip.dataset.dlState = 'open';
+
   const name = typeof dl.filename === 'string' && dl.filename ? dl.filename : 'Download';
-  const size = formatBytes(dl.bytes);
-  $('[data-dl-name]').textContent = name;
-  $('[data-dl-size]').textContent = dl.inProgress
-    ? [size, 'Downloading…'].filter(Boolean).join(' · ')
-    : [size, 'Show in Finder'].filter(Boolean).join(' · ');
+  const ext = downloadFileExt(name);
+  const isImg = isDownloadImage(dl, ext);
+  const recv = Number.isFinite(dl.receivedBytes) ? dl.receivedBytes : dl.bytes;
+  const total = Number.isFinite(dl.totalBytes) ? dl.totalBytes : 0;
+  const inProgress = Boolean(dl.inProgress);
+  const justCompleted = !inProgress && ((dlLastId === dl.id && dlWasInProgress) || ((wasHidden || wasExiting) && dlLastId === null));
+  dlLastId = dl.id;
+  dlWasInProgress = inProgress;
+
+  if (inProgress) {
+    dlAutoPeekUntil = 0;
+  } else if (justCompleted) {
+    dlAutoPeekUntil = performance.now() + 3400;
+  }
+
+  const hasKnownTotal = inProgress && total > 0;
+  const pct = hasKnownTotal ? Math.max(0.03, Math.min(1, recv / total)) : 0;
+  downloadChip.dataset.inProgress = String(inProgress);
+  downloadChip.dataset.indeterminate = String(inProgress && !hasKnownTotal);
+  downloadChip.style.setProperty('--dl-progress', String(hasKnownTotal ? pct : (inProgress ? 0.3 : 1)));
+
+  const icoHolder = $('.dl-ico', downloadChip);
+  const icoKey = inProgress ? '__progress__' : `file:${isImg ? 'IMG' : ext.toUpperCase()}`;
+  if (icoHolder && icoHolder.dataset.dlIcoKey !== icoKey) {
+    icoHolder.dataset.dlIcoKey = icoKey;
+    icoHolder.replaceChildren(makeDownloadIcon(ext, inProgress, isImg));
+  }
+
+  const size = formatBytes(recv);
+  $('[data-dl-name]').textContent = middleTruncateFilename(name, 26);
+  if (hasKnownTotal) {
+    $('[data-dl-size]').textContent = `${size} / ${formatBytes(total)} · ${Math.round(pct * 100)}%`;
+  } else if (inProgress) {
+    $('[data-dl-size]').textContent = [size, 'Downloading…'].filter(Boolean).join(' · ');
+  } else {
+    const detail = ext ? ext.toLowerCase() : (downloadHostLabel(dl.url) || 'Done');
+    $('[data-dl-size]').textContent = [size, detail].filter(Boolean).join(' · ');
+  }
   const open = $('[data-dl-open]');
-  open.setAttribute('aria-label', `${name}, show in Finder`);
-  open.title = `Show ${name} in Finder`;
+  open.setAttribute('aria-label', inProgress ? `${name}, downloading` : `Open ${name}`);
+  open.title = inProgress ? `${name} (downloading)` : `Click to open ${name} · Drag out to share · Right-click for options`;
+  syncDownloadExpanded();
+
+  if ((wasHidden || wasExiting || justCompleted) && !document.hidden && downloadChip.animate) {
+    const frames = reducedMotion.matches
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : justCompleted && !wasHidden
+        ? [
+            { transform: 'scale(0.88)' },
+            { transform: 'scale(1.06)', offset: 0.56 },
+            { transform: 'scale(1)' },
+          ]
+        : [
+            { opacity: 0, transform: 'translate3d(0, 10px, 0) scale(0.9)' },
+            { opacity: 1, transform: 'translate3d(0, -1px, 0) scale(1.04)', offset: 0.68 },
+            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+          ];
+    dlAnim = downloadChip.animate(frames, {
+      duration: reducedMotion.matches ? 140 : 280,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    });
+    dlAnim.onfinish = () => { dlAnim = null; };
+  }
+}
+
+function downloadMenuSpec(dl) {
+  if (!dl) return null;
+  const canShow = !dl.inProgress && dl.canShowInFolder !== false;
+  const hasSource = Boolean(
+    (typeof dl.referrer === 'string' && dl.referrer)
+    || (typeof dl.url === 'string' && dl.url),
+  );
+  const hasLink = Boolean(typeof dl.url === 'string' && dl.url);
+  return {
+    shape: `download:${dl.id}`,
+    items: [
+      mItem('Show in Finder', 'ass.chrome.openDownload', { id: dl.id, reveal: true }, { disabled: !canShow }),
+      SEP,
+      mItem('Go To Download Page', 'ass.chrome.openDownloadSource', { id: dl.id }, { disabled: !hasSource }),
+      mItem('Copy Download Link', 'ass.chrome.copyDownloadLink', { id: dl.id }, { disabled: !hasLink }),
+      SEP,
+      mItem('Delete', 'ass.chrome.deleteDownloadFile', { id: dl.id }, { disabled: dl.inProgress || Boolean(dl.fileExternallyRemoved) }),
+      mItem('Remove from History', 'ass.chrome.removeDownloadFromHistory', { id: dl.id }),
+      mItem('Clear Download Preview', 'ass.chrome.dismissDownload', { id: dl.id }),
+    ],
+  };
 }
 
 let dlDrag = null;
 let dlDraggedUntil = 0;
+downloadChip.addEventListener('pointerenter', () => {
+  dlHovered = true;
+  syncDownloadExpanded();
+});
+downloadChip.addEventListener('pointerleave', () => {
+  dlHovered = false;
+  if (downloadChip._d && !downloadChip._d.inProgress && dlAutoPeekUntil > performance.now()) {
+    dlAutoPeekUntil = Math.min(dlAutoPeekUntil, performance.now() + 700);
+  }
+  syncDownloadExpanded();
+});
+downloadChip.addEventListener('focusin', () => {
+  syncDownloadExpanded();
+});
+downloadChip.addEventListener('focusout', () => {
+  if (!downloadChip.contains(document.activeElement)) syncDownloadExpanded();
+});
 const dlOpenBtn = $('[data-dl-open]');
 dlOpenBtn.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !downloadChip._d || downloadChip._d.inProgress) return;
@@ -4849,7 +5256,13 @@ dlOpenBtn.addEventListener('pointerup', () => { dlDrag = null; });
 dlOpenBtn.addEventListener('pointercancel', () => { dlDrag = null; });
 dlOpenBtn.addEventListener('click', () => {
   if (performance.now() < dlDraggedUntil) return;
-  if (downloadChip._d) send('ass.chrome.openDownload', { id: downloadChip._d.id });
+  if (!downloadChip._d) return;
+  if (downloadChip._d.inProgress) {
+    dlHovered = !dlHovered;
+    syncDownloadExpanded();
+    return;
+  }
+  send('ass.chrome.openDownload', { id: downloadChip._d.id, reveal: false });
 });
 $('[data-dl-dismiss]').addEventListener('click', () => {
   if (downloadChip._d) send('ass.chrome.dismissDownload', { id: downloadChip._d.id });
@@ -4978,7 +5391,7 @@ function extMenuSpec(ext) {
     shape: null,
     items: [
       mItem('Open extension', 'ass.chrome.openExtension', { id: ext.id }),
-      mItem('Unpin from sidebar', 'ass.chrome.setExtensionPinned', { id: ext.id, pinned: false }, { toast: 'Extension unpinned' }),
+      mItem('Unpin from sidebar', 'ass.chrome.setExtensionPinned', { id: ext.id, pinned: false }),
       SEP,
       mItem('Manage extensions', 'ass.chrome.openExtensions'),
     ],
@@ -4996,7 +5409,7 @@ function pinFolderMenuSpec(folder, spaceId, folderEl) {
       },
       SEP,
       mItem('Delete Folder (Keep Tabs)', 'ass.chrome.deletePinFolder', { id: folder.id, unpinChildren: false }),
-      mItem('Delete Folder & Unpin', 'ass.chrome.deletePinFolder', { id: folder.id, unpinChildren: true }, { toast: 'Folder & pins removed' }),
+      mItem('Delete Folder & Unpin', 'ass.chrome.deletePinFolder', { id: folder.id, unpinChildren: true }),
     ],
   };
 }
@@ -5007,7 +5420,7 @@ function tabMenuSpec(tab) {
   if (tab.pinned && (tab.dormant || i < 0)) {
     const items = [
       mItem('Open Pinned Tab', 'ass.chrome.activatePin', { id: tab.pinId || '' }),
-      mItem('Unpin Tab', 'ass.chrome.unpinPin', { id: tab.pinId || '', index: -1 }, { toast: 'Tab unpinned' }),
+      mItem('Unpin Tab', 'ass.chrome.unpinPin', { id: tab.pinId || '', index: -1 }),
     ];
     if (spFolders.length && tab.pinId) {
       items.push(SEP, { type: 'head', label: 'Move to Folder' });
@@ -5020,7 +5433,7 @@ function tabMenuSpec(tab) {
     if (targets.length) {
       items.push(SEP, { type: 'head', label: 'Move to Space' });
       for (const s of targets) {
-        items.push(mItem(s.name, 'ass.chrome.moveTabToSpace', { pinId: tab.pinId || '', index: -1, spaceId: s.id }, { toast: `Moved to ${s.name}` }));
+        items.push(mItem(s.name, 'ass.chrome.moveTabToSpace', { pinId: tab.pinId || '', index: -1, spaceId: s.id }));
       }
     }
     return { shape: stripShape(state), items };
@@ -5041,18 +5454,19 @@ function tabMenuSpec(tab) {
   items.push(
     SEP,
     tab.pinned
-      ? mItem('Unload Pin', 'ass.chrome.unloadPin', { id: tab.pinId || '', index: i }, { toast: 'Pin unloaded' })
+      ? mItem('Unload Pin', 'ass.chrome.unloadPin', { id: tab.pinId || '', index: i })
       : null,
-    mItem(tab.pinned ? 'Unpin Tab' : 'Pin Tab', 'ass.chrome.setTabPinned', { id: tab.pinId || '', index: i, pinned: !tab.pinned },
-      { toast: tab.pinned ? 'Tab unpinned' : 'Tab pinned' }),
+    mItem(tab.pinned ? 'Unpin Tab' : 'Pin Tab', 'ass.chrome.setTabPinned', { id: tab.pinId || '', index: i, pinned: !tab.pinned }),
     mItem('Duplicate Tab', 'ass.chrome.duplicateTab', { index: i }),
     mItem(tab.isMuted ? 'Unmute Tab' : 'Mute Tab', 'ass.chrome.toggleMuteTab', { index: i }),
     mItem('Copy Clean URL', 'ass.chrome.copyCleanUrl', { index: i },
-      { disabled: tab.isBlankStart || !tab.url, toast: 'Clean URL copied' }),
+      { disabled: tab.isBlankStart || !tab.url }),
     mItem('Copy for AI', 'ass.chrome.copyForAi', { index: i },
       { disabled: tab.isBlankStart || !tab.url }),
-    state.agentEnabled && !tab.isAgent && !tab.isBlankStart && /^https?:/i.test(tab.url || '')
-      ? mItem('Share Tab with Agent', 'ass.chrome.shareTabWithAgent', { index: i })
+    state.agentEnabled && !tab.isBlankStart && /^https?:/i.test(tab.url || '')
+      ? (tab.isAgent || tab.isShared
+        ? mItem('Stop Sharing Tab with Agent', 'ass.chrome.shareTabWithAgent', { index: i, shared: false })
+        : mItem('Share Tab with Agent', 'ass.chrome.shareTabWithAgent', { index: i, shared: true }))
       : null,
   );
   const filteredItems = items.filter(Boolean);
@@ -5060,7 +5474,7 @@ function tabMenuSpec(tab) {
   if (targets.length) {
     filteredItems.push(SEP, { type: 'head', label: 'Move to Space' });
     for (const s of targets) {
-      filteredItems.push(mItem(s.name, 'ass.chrome.moveTabToSpace', { index: i, spaceId: s.id }, { toast: `Moved to ${s.name}` }));
+      filteredItems.push(mItem(s.name, 'ass.chrome.moveTabToSpace', { index: i, spaceId: s.id }));
     }
   }
   const others = state.tabs.some((t) => !t.pinned && !t.isBlankStart && t.index !== i && t.spaceId === tab.spaceId);
@@ -5068,7 +5482,7 @@ function tabMenuSpec(tab) {
     filteredItems.push(
       SEP,
       !state.isPrivate && !tab.isBlankStart
-        ? mItem('Archive Tab', 'ass.chrome.archiveTab', { index: i }, { toast: 'Tab archived' })
+        ? mItem('Archive Tab', 'ass.chrome.archiveTab', { index: i })
         : null,
       mItem('Close Tab', 'ass.chrome.closeTab', { index: i }),
       mItem('Close Other Tabs', 'ass.chrome.closeOtherTabs', { index: i }, { disabled: !others }),
@@ -5123,11 +5537,25 @@ function barMenuSpec() {
     SEP,
   ];
   if (top) {
-    items.push(cmd('Switch to Sidebar', 'layout_sidebar'));
-  } else if (!state.isCompactHover) {
-    items.push(cmd('Show Sidebar', 'toggle_collapse'));
+    items.push(
+      cmd('Switch to Sidebar', 'layout_sidebar'),
+      cmd('Compact Mode', 'toggle_compact'),
+    );
+  } else if (state.isCompactHover) {
+    items.push(
+      cmd('Compact Mode', 'toggle_compact', { checked: true }),
+      cmd('Switch to Sidebar', 'layout_sidebar'),
+      cmd('Switch to Top Bar', 'layout_top'),
+    );
+  } else {
+    items.push(
+      cmd('Show Sidebar', 'toggle_collapse'),
+      cmd('Compact Mode', 'toggle_compact'),
+      cmd('Switch to Top Bar', 'layout_top'),
+    );
   }
   items.push(
+    SEP,
     cmd('Theme…', 'open_theme'),
     cmd('Library…', 'open_library', { arg: libraryArg() }),
     cmd('Settings…', 'open_settings'),
@@ -5174,7 +5602,6 @@ function renderMenu(spec, at) {
         return;
       }
       send(x.method, x.payload);
-      if (x.toast) toast(x.toast);
     });
     return b;
   });
@@ -5199,6 +5626,8 @@ function openMenu(spec, trigger, x, y, byKeyboard) {
     return;
   }
   clearTimeout(tabMenu._hideTimer);
+  dlMenuOpen = Boolean(trigger && trigger.closest && trigger.closest('.download-chip'));
+  syncDownloadExpanded();
   menu = { shape: spec.shape, trigger };
   renderMenu(spec, { x, y });
   tabMenu.hidden = false;
@@ -5223,6 +5652,10 @@ function closeMenu(restoreFocus) {
   if (!menu) return;
   const trigger = menu.trigger;
   menu = null;
+  if (dlMenuOpen) {
+    dlMenuOpen = false;
+    syncDownloadExpanded();
+  }
   tabMenu.classList.remove('open');
   tabMenu._hideTimer = setTimeout(() => {
     tabMenu.hidden = true;
@@ -5243,8 +5676,9 @@ document.addEventListener('contextmenu', (e) => {
   }
   const extNode = t.closest('.side-ext-btn, .top-ext-btn');
   const tabNode = t.closest('.tab-row, .pin-tile, .pin-folder-tab, .split-half, .top-tab, .top-pin-btn');
+  const dlNode = t.closest('.download-chip');
   let spec = null;
-  let anchor = extNode || tabNode;
+  let anchor = extNode || tabNode || dlNode;
   if (extNode && extNode._d) {
     if (hasBridge) {
       e.preventDefault();
@@ -5259,6 +5693,8 @@ document.addEventListener('contextmenu', (e) => {
     spec = extMenuSpec(extNode._d);
   } else if (tabNode && tabNode._d) {
     spec = tabMenuSpec(tabNode._d);
+  } else if (dlNode && dlNode._d) {
+    spec = downloadMenuSpec(dlNode._d);
   } else if (t.closest('.sidebar')) {
     const pane = t.closest('.space-pane');
     spec = sidebarMenuSpec(pane && pane._d ? pane._d.id : state.activeSpaceId);
@@ -5327,11 +5763,13 @@ document.addEventListener('scroll', (e) => {
 // Toast
 // --------------------------------------------------------------------------
 let toastTimer = 0;
-function toast(text) {
-  toastEl.textContent = text;
-  toastEl.classList.add('show');
+function toast() {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), TOAST_MS);
+  toastTimer = 0;
+  if (toastEl) {
+    toastEl.classList.remove('show');
+    toastEl.hidden = true;
+  }
 }
 
 function renderRestorePrompt() {
@@ -5400,7 +5838,6 @@ wireStaticControls = function wireStaticRoot(root) {
       if (!state.addressEdit) return;
       send('ass.chrome.copyCleanUrl');
       flashDone(b);
-      toast('Clean URL copied');
     });
   }
   for (const b of $$('[data-copy-ai]', root)) {
@@ -5409,7 +5846,6 @@ wireStaticControls = function wireStaticRoot(root) {
       if (!state.addressEdit) return;
       send('ass.chrome.copyForAi');
       flashDone(b);
-      toast('Copied for AI');
     });
   }
 };
@@ -5467,7 +5903,11 @@ const preview = {
         if (tab(p.index)) Object.assign(tab(p.index), { pinned: false, spaceId: p.spaceId });
         break;
       case 'ass.chrome.shareTabWithAgent':
-        if (tab(p.index)) tab(p.index).isAgent = true;
+        if (tab(p.index)) {
+          const on = p.shared !== false;
+          tab(p.index).isShared = on;
+          if (!on) tab(p.index).isAgent = false;
+        }
         break;
       case 'ass.chrome.duplicateTab': {
         const src = tab(p.index);
@@ -5553,15 +5993,36 @@ const preview = {
         break;
       }
       case 'ass.chrome.runCommand':
-        if (p.command === 'layout_top') s.chromeMode = 'top';
-        else if (p.command === 'layout_sidebar') s.chromeMode = 'sidebar';
-        else if (p.command === 'toggle_collapse') s.chromeMode = s.chromeMode === 'sidebar' ? 'collapsed' : 'sidebar';
-        else if (p.command === 'toggle_compact') s.isCompactHover = !s.isCompactHover;
-        else if (p.command === 'flip_sidebar_side') s.sidebarSide = s.sidebarSide === 'right' ? 'left' : 'right';
-        else return;
+        if (p.command === 'layout_top') {
+          s.chromeMode = 'top';
+          s.isCompactHover = false;
+        } else if (p.command === 'layout_sidebar') {
+          s.chromeMode = 'sidebar';
+          s.isCompactHover = false;
+        } else if (p.command === 'toggle_collapse') {
+          if (s.isCompactHover) {
+            s.isCompactHover = false;
+            s.chromeMode = 'sidebar';
+          } else {
+            s.chromeMode = s.chromeMode === 'sidebar' ? 'collapsed' : 'sidebar';
+          }
+        } else if (p.command === 'toggle_compact') {
+          s.isCompactHover = !s.isCompactHover;
+          s.chromeMode = s.isCompactHover ? 'collapsed' : 'sidebar';
+        } else if (p.command === 'flip_sidebar_side') {
+          s.sidebarSide = s.sidebarSide === 'right' ? 'left' : 'right';
+        } else {
+          return;
+        }
         break;
-      case 'ass.chrome.toggleSidebar': s.chromeMode = s.chromeMode === 'sidebar' ? 'collapsed' : 'sidebar'; break;
-      case 'ass.chrome.setLayout': s.chromeMode = p.layout; break;
+      case 'ass.chrome.toggleSidebar':
+        s.isCompactHover = false;
+        s.chromeMode = s.chromeMode === 'sidebar' ? 'collapsed' : 'sidebar';
+        break;
+      case 'ass.chrome.setLayout':
+        s.isCompactHover = false;
+        s.chromeMode = p.layout;
+        break;
       case 'ass.chrome.setShieldLevel': s.shieldLevel = p.level; break;
       case 'ass.chrome.decideApproval': s.pendingApproval = null; break;
       case 'ass.chrome.setAgentPaused':
@@ -5638,10 +6099,8 @@ const preview = {
         reindex();
         break;
       case 'ass.chrome.openExtension':
-        toast('Opened extension');
         return;
       case 'ass.chrome.openExtensions':
-        toast('Opened Extensions');
         return;
       case 'ass.chrome.setExtensionPinned':
         if (!p.pinned) s.pinnedExtensions = s.pinnedExtensions.filter((x) => x.id !== p.id);
@@ -5774,6 +6233,7 @@ const preview = {
 // Start
 // --------------------------------------------------------------------------
 if (hasBridge) {
+  document.documentElement.dataset.live = '1';
   // Live app: never sample data. Without the theme bridge nothing renders.
   const api = window.assTheme;
   if (!api) throw new Error('ass-chrome: apply.js bridge missing');
@@ -5825,15 +6285,12 @@ if (hasBridge) {
   });
   api.addWebUIListener('ass-chrome-state', receiveState);
   api.addWebUIListener('ass-wheel-phase', onNativeWheelPhase);
-  // Native ⌘⇧C / ⌘⇧A confirm here with the same toast as the pill buttons.
-  api.addWebUIListener('ass-chrome-toast', (msg) => {
-    if (typeof msg === 'string' && msg) toast(msg);
-  });
   api.sendWithPromise('ass.getTheme').then((theme) => {
     canonicalTheme = theme;
     api.apply(theme);
   }).catch(() => {});
   api.sendWithPromise('ass.chrome.getState').then(receiveState).catch(() => {});
+  setTimeout(() => { body.dataset.hydrated = 'true'; }, 120);
 } else {
   preview.start();
 }

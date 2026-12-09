@@ -975,7 +975,7 @@ function paintOrb(inst, nowMs) {
   ctx.clearRect(0, 0, cssSize, cssSize);
   const drawFn = MODE_FRAMES[resolved.mode];
   if (!drawFn) return;
-  const frame = drawFn(cssSize, cssSize, elapsed, resolved.opts);
+  const frame = drawFn(cssSize, elapsed, resolved.opts);
   const tint = inst.tint || null;
   paintFrame(ctx, frame, dark, tint);
 }
@@ -1034,6 +1034,17 @@ function syncOrbClock() {
   }
 }
 
+function isOrbInRenderedViewport(canvas) {
+  if (!canvas || !canvas.isConnected) return false;
+  if (canvas.getClientRects().length === 0 || canvas.closest('[hidden]')) return false;
+  const r = canvas.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return false;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  if (vw <= 0 || vh <= 0) return true;
+  return r.bottom >= -64 && r.top <= vh + 64 && r.right >= -64 && r.left <= vw + 64;
+}
+
 export function mountThinkingOrb(canvas, options = {}) {
   if (!canvas) return null;
   ensureThemeObserver();
@@ -1057,9 +1068,10 @@ export function mountThinkingOrb(canvas, options = {}) {
     invert: Boolean(options.invert),
     paused: Boolean(options.paused),
     tint: typeof options.tint === 'string' ? parseRgbCss(options.tint) : options.tint || null,
-    visible: true,
+    visible: isOrbInRenderedViewport(canvas),
     frozenSec: 1.25,
     io: null,
+    ro: null,
   };
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', options.ariaLabel || DEFAULT_LABELS[state] || 'Agent working');
@@ -1072,6 +1084,27 @@ export function mountThinkingOrb(canvas, options = {}) {
       { rootMargin: '64px' },
     );
     inst.io.observe(canvas);
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    inst.ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const w = e.contentRect ? e.contentRect.width : 0;
+        const h = e.contentRect ? e.contentRect.height : 0;
+        if (w <= 0 || h <= 0) {
+          inst.visible = false;
+          syncOrbClock();
+        } else {
+          inst.visible = isOrbInRenderedViewport(canvas);
+          if (inst.io) {
+            inst.io.unobserve(canvas);
+            inst.io.observe(canvas);
+          }
+          paintOrb(inst, performance.now());
+          syncOrbClock();
+        }
+      }
+    });
+    inst.ro.observe(canvas);
   }
   mountedOrbs.set(canvas, inst);
   if (!orbT0) orbT0 = performance.now();
@@ -1099,6 +1132,13 @@ export function updateThinkingOrb(canvas, patch = {}) {
   if ('tint' in patch) {
     inst.tint = typeof patch.tint === 'string' ? parseRgbCss(patch.tint) : patch.tint || null;
   }
+  if (!inst.visible && isOrbInRenderedViewport(canvas)) {
+    inst.visible = true;
+    if (inst.io) {
+      inst.io.unobserve(canvas);
+      inst.io.observe(canvas);
+    }
+  }
   paintOrb(inst, performance.now());
   syncOrbClock();
   return inst;
@@ -1108,6 +1148,7 @@ export function unmountThinkingOrb(canvas) {
   const inst = mountedOrbs.get(canvas);
   if (!inst) return;
   if (inst.io) inst.io.disconnect();
+  if (inst.ro) inst.ro.disconnect();
   mountedOrbs.delete(canvas);
   syncOrbClock();
 }

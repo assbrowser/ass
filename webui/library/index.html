@@ -37,6 +37,10 @@
               <kubai-icon name="download" trigger="parent"></kubai-icon>
               <span>Downloads</span>
             </button>
+            <button class="lib-tab" type="button" role="tab" id="tab-routing" data-tab="routing" aria-controls="view-routing" aria-selected="false" tabindex="-1">
+              <kubai-icon name="waypoints" trigger="parent"></kubai-icon>
+              <span>Routing</span>
+            </button>
             <button class="lib-tab" type="button" role="tab" id="tab-extensions" data-tab="extensions" aria-controls="view-extensions" aria-selected="false" tabindex="-1">
               <kubai-icon name="puzzle" trigger="parent"></kubai-icon>
               <span>Extensions</span>
@@ -144,11 +148,34 @@
               </div>
               <div class="lib-tools" id="history-tools" data-open="false" hidden>
                 <div class="lib-tools-inner">
-                  <div class="sh-seg" role="group" aria-label="Show" id="history-views">
-                    <button type="button" data-view="all" aria-pressed="true">All <span class="lib-seg-n num" data-n="all"></span></button>
-                    <button type="button" data-view="today" aria-pressed="false">Today <span class="lib-seg-n num" data-n="today"></span></button>
-                    <button type="button" data-view="yesterday" aria-pressed="false">Yesterday <span class="lib-seg-n num" data-n="yesterday"></span></button>
-                    <button type="button" data-view="earlier" aria-pressed="false">Earlier <span class="lib-seg-n num" data-n="earlier"></span></button>
+                  <div class="lib-tools-head">
+                    <span class="lib-tools-title">Filter history…</span>
+                    <button class="sh-btn lib-tools-done" type="button" id="history-tools-done">Done</button>
+                  </div>
+                  <div class="lib-tools-group">
+                    <span class="lib-tool-label">When</span>
+                    <div class="sh-seg flat-chips" role="group" aria-label="When" id="history-views">
+                      <button type="button" data-view="all" aria-pressed="true">All <span class="lib-seg-n num" data-n="all"></span></button>
+                      <button type="button" data-view="today" aria-pressed="false">Today <span class="lib-seg-n num" data-n="today"></span></button>
+                      <button type="button" data-view="week" aria-pressed="false">This week <span class="lib-seg-n num" data-n="week"></span></button>
+                      <button type="button" data-view="month" aria-pressed="false">This month <span class="lib-seg-n num" data-n="month"></span></button>
+                    </div>
+                  </div>
+                  <div class="lib-tools-group">
+                    <span class="lib-tool-label">Sort by</span>
+                    <div class="sh-seg lib-tools-grid" role="group" aria-label="Sort by" id="history-sort">
+                      <button type="button" data-sort="date" aria-pressed="true">By Date</button>
+                      <button type="button" data-sort="site" aria-pressed="false">By Site</button>
+                      <button type="button" data-sort="most" aria-pressed="false">Most Visited</button>
+                      <button type="button" data-sort="last" aria-pressed="false">Last Visited</button>
+                    </div>
+                  </div>
+                  <div class="lib-tools-group">
+                    <span class="lib-tool-label">What to look through</span>
+                    <div class="sh-seg lib-tools-grid" role="group" aria-label="Scope" id="history-scope">
+                      <button type="button" data-scope="history" aria-pressed="true">History</button>
+                      <button type="button" data-scope="closed" aria-pressed="false">Closed Tabs</button>
+                    </div>
                   </div>
                   <button class="sh-btn" type="button" id="history-clear-open" aria-expanded="false" aria-controls="history-clear-bar">Clear history…</button>
                 </div>
@@ -216,19 +243,113 @@
               <div class="lib-master-bar">
                 <label class="lib-filter">
                   <kubai-icon name="search"></kubai-icon>
-                  <input class="sh-input" id="downloads-filter" type="search" placeholder="Search downloads…" aria-label="Search downloads" spellcheck="false" autocomplete="off">
+                  <input class="sh-input" id="downloads-filter" type="search" placeholder="Search downloads" aria-label="Search downloads" spellcheck="false" autocomplete="off">
                 </label>
+                <button class="lib-tool" type="button" id="downloads-tools-open" aria-expanded="false" aria-controls="downloads-tools">
+                  <kubai-icon name="filter" trigger="parent"></kubai-icon>
+                  Filter
+                </button>
                 <button class="lib-tool" type="button" id="downloads-clear">Clear completed</button>
+              </div>
+              <div class="lib-tools" id="downloads-tools" data-open="false" hidden>
+                <div class="lib-tools-inner lib-dl-tools-inner">
+                  <div class="lib-tools-head">
+                    <span class="lib-tools-title">Filter downloads…</span>
+                    <button class="sh-btn lib-tools-done" type="button" id="downloads-tools-done">Done</button>
+                  </div>
+                  <div class="lib-tools-group">
+                    <span class="lib-tool-label">Status</span>
+                    <div class="sh-seg lib-tools-grid" role="group" aria-label="Download status" id="downloads-views">
+                      <button type="button" data-dl-view="all" aria-pressed="true">All</button>
+                      <button type="button" data-dl-view="active" aria-pressed="false">Active</button>
+                      <button type="button" data-dl-view="completed" aria-pressed="false">Completed</button>
+                      <button type="button" data-dl-view="failed" aria-pressed="false">Failed</button>
+                    </div>
+                  </div>
+                  <div class="lib-tools-group">
+                    <span class="lib-tool-label">File type</span>
+                    <div class="sh-seg lib-tools-wrap" role="group" aria-label="File type" id="downloads-types">
+                      <button type="button" data-dl-type="all" aria-pressed="true">All</button>
+                      <button type="button" data-dl-type="images" aria-pressed="false">Images</button>
+                      <button type="button" data-dl-type="documents" aria-pressed="false">Docs</button>
+                      <button type="button" data-dl-type="media" aria-pressed="false">Media</button>
+                      <button type="button" data-dl-type="archives" aria-pressed="false">Archives</button>
+                      <button type="button" data-dl-type="other" aria-pressed="false">Other</button>
+                    </div>
+                  </div>
+                  <button class="sh-btn lib-dl-missing-btn" type="button" id="downloads-remove-missing" hidden>Remove missing files</button>
+                </div>
               </div>
               <div class="lib-scroll" id="downloads-scroll">
                 <div class="lib-list" id="downloads-list" role="listbox" aria-label="Downloads"></div>
-                <div class="lib-empty" id="downloads-empty" hidden>
+                <div class="lib-empty lib-dl-empty" id="downloads-empty" hidden>
+                  <kubai-icon class="lib-empty-ico" name="download" aria-hidden="true"></kubai-icon>
                   <h2 id="downloads-empty-title"></h2>
                   <p class="sh-dim" id="downloads-empty-text"></p>
                 </div>
               </div>
             </div>
             <div class="lib-detail" id="downloads-detail"></div>
+          </section>
+
+          <!-- Routing / Air Traffic Control -->
+          <section class="lib-view" id="view-routing" role="tabpanel" aria-labelledby="tab-routing" hidden>
+            <header class="lib-bar">
+              <div class="lib-bar-id">
+                <h1>Routing</h1>
+                <span class="lib-count num" id="routing-count" hidden></span>
+              </div>
+              <div class="lib-bar-actions">
+                <label class="lib-filter">
+                  <kubai-icon name="search"></kubai-icon>
+                  <input class="sh-input" id="routing-filter" type="search" placeholder="Search routes…" aria-label="Search routes" spellcheck="false" autocomplete="off">
+                </label>
+                <button class="sh-btn solid" type="button" id="routing-new" aria-expanded="false" aria-controls="routing-editor">
+                  <kubai-icon name="plus" stroke="2" trigger="parent"></kubai-icon>
+                  New
+                </button>
+              </div>
+            </header>
+            <div class="lib-scroll lib-scroll-pad" id="routing-scroll">
+              <div class="lib-routing-wrap">
+                <div class="lib-routing-editor" id="routing-editor" hidden>
+                  <div class="lib-routing-form">
+                    <div class="lib-routing-field">
+                      <label class="lib-tool-label" for="routing-pattern">Site or domain</label>
+                      <input class="sh-input" id="routing-pattern" type="text" maxlength="160" placeholder="Type a site (e.g. github.com)…" spellcheck="false" autocomplete="off">
+                    </div>
+                    <div class="lib-routing-field">
+                      <label class="lib-tool-label" for="routing-space">Target Space</label>
+                      <div class="select-wrap">
+                        <select class="sh-select" id="routing-space" aria-label="Target Space"></select>
+                        <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="lib-routing-actions">
+                    <button class="sh-btn solid" type="button" id="routing-save">Save route</button>
+                    <button class="sh-btn" type="button" id="routing-cancel">Cancel</button>
+                    <span class="sh-dim" id="routing-err" role="status" aria-live="polite"></span>
+                  </div>
+                </div>
+
+                <div class="lib-routing-list" id="routing-rules-list" role="list"></div>
+
+                <footer class="lib-routing-default-row">
+                  <div class="lib-routing-default-meta">
+                    <span class="lib-routing-default-title">Default route for external links</span>
+                    <p class="sh-dim">Where unmatched links from other apps open.</p>
+                  </div>
+                  <div class="select-wrap">
+                    <select class="sh-select" id="routing-default-target" aria-label="Default route for external links">
+                      <option value="little_ass">Little Ass (floating peek)</option>
+                      <option value="active">Current Space</option>
+                    </select>
+                    <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
+                  </div>
+                </footer>
+              </div>
+            </div>
           </section>
 
           <!-- Extensions -->

@@ -99,6 +99,7 @@ let cliInfo = {
 };
 let snap = null;
 let log = [];
+let logCleared = false;
 let replays = [];
 let recordedTabs = [];
 const replayProgress = new Map();
@@ -294,8 +295,8 @@ function render() {
   $('stop-all-live').disabled = !live || conns.length === 0;
 
   renderClients(conns);
-  if (Array.isArray(snap.audit_log)) {
-    log = snap.audit_log;
+  if (!logCleared && Array.isArray(snap.audit_log)) {
+    log = mergeAuditLogs(snap.audit_log, log);
     renderLog();
   }
 }
@@ -996,11 +997,48 @@ function refreshCliStatus() {
   );
 }
 
+function auditLogKey(e) {
+  if (!e || typeof e !== 'object') return '';
+  return `${e.ts || e.time || ''}|${e.tool || ''}|${e.client || ''}|${e.detail || ''}`;
+}
+
+function mergeAuditLogs(incoming, current) {
+  const nextArr = Array.isArray(incoming) ? incoming : [];
+  const curArr = Array.isArray(current) ? current : [];
+  const curKeys = new Set(curArr.map(auditLogKey).filter(Boolean));
+  const merged = [];
+  const seen = new Set();
+  const push = (e) => {
+    if (!e || typeof e !== 'object') return;
+    const k = auditLogKey(e);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    merged.push(e);
+  };
+  const hasOverlap = nextArr.some((e) => {
+    const k = auditLogKey(e);
+    return Boolean(k && curKeys.has(k));
+  });
+  if (hasOverlap) {
+    for (const e of nextArr) {
+      const k = auditLogKey(e);
+      if (k && curKeys.has(k)) break;
+      push(e);
+    }
+  }
+  for (const e of curArr) push(e);
+  for (const e of nextArr) push(e);
+  return merged.slice(0, 200);
+}
+
 function refreshLog() {
   if (!live) return;
   send('ass.getAgentAuditLog').then(
     (entries) => {
-      log = Array.isArray(entries) ? entries : [];
+      const nextLog = Array.isArray(entries) ? entries : [];
+      if (!logCleared) {
+        log = mergeAuditLogs(nextLog, log);
+      }
       renderLog();
     },
     (reason) => failed('Log not read', reason),
@@ -1214,7 +1252,8 @@ assTheme.addWebUIListener('ass-settings-changed', (next) => {
 });
 assTheme.addWebUIListener('ass-agent-activity', (entry) => {
   if (!entry || typeof entry !== 'object') return;
-  log = [entry, ...log].slice(0, 100);
+  logCleared = false;
+  log = mergeAuditLogs([], [entry, ...log]);
   renderLog();
 });
 assTheme.addWebUIListener('ass-agent-replay-progress', (ev) => {

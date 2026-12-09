@@ -103,6 +103,16 @@
   const spaceIcon = (id, className) =>
     svg(SPACE_ICONS[SPACE_ICON_ALIASES[id] || id] || SPACE_ICONS.circle, className);
 
+  function arrowRightSvg() {
+    const node = document.createElementNS(SVG_NS, 'svg');
+    node.setAttribute('viewBox', '0 0 16 16');
+    node.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', 'M3 8h10M9 4l4 4-4 4');
+    node.append(path);
+    return node;
+  }
+
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -133,7 +143,7 @@
 
   // ----------------------------------------------------------------- state
 
-  let state = { tabs: [], mruTabs: [], spaces: [], activeSpaceId: '', addressEdit: '', chromeMode: 'sidebar' };
+  let state = { tabs: [], mruTabs: [], spaces: [], activeSpaceId: '', addressEdit: '', chromeMode: 'sidebar', isPrivate: false };
   let items = [];
   let selected = 0;
   let mruInitialized = false;
@@ -141,14 +151,24 @@
   let prefilled = false;
   let done = false;
   let kbNav = false;
+  let userNavigatedList = false;
   let lastPt = null;
-  // Bookmarks and history from ass.cmdk.query. Only the answer to the latest
-  // request (querySeq) is kept; an older one arriving late is dropped.
-  let remote = { query: null, bookmarks: [], history: [] };
+  // Bookmarks, history, and ranked results from ass.cmdk.query. Only the
+  // answer to the latest request (querySeq) is kept; late responses drop.
+  let remote = { query: null, results: [], bookmarks: [], history: [] };
   let querySeq = 0;
   let queryTimer = 0;
   const QUERY_DEBOUNCE_MS = 65;
   const REMOTE_MAX = 5;
+
+  // Inline URL autocomplete state: while active, input.value is
+  // autoComplete.completed with [typed.length, completed.length] highlighted.
+  let autoComplete = null;
+  let isComposing = false;
+  let suppressAutocomplete = false;
+  let lastInputForward = false;
+  let lastKeyWasDelete = false;
+  let prevTypedValue = '';
 
   const input = document.querySelector('[data-input]');
   const list = document.querySelector('[data-list]');
@@ -283,13 +303,120 @@
     return !s || /^(ass:\/\/start|chrome:\/\/newtab)\/?$/i.test(s.trim());
   }
 
+  function activeTypedRaw() {
+    if (autoComplete && input.value === autoComplete.completed) {
+      return autoComplete.typed;
+    }
+    return input.value;
+  }
+
+  function buildUrlCompletion(rawTyped, entry) {
+    if (!entry || entry.isBlankStart || typeof entry.url !== 'string') return null;
+    if (!/^https?:\/\//i.test(entry.url)) return null;
+    let parsed;
+    try {
+      parsed = new URL(entry.url);
+    } catch {
+      return null;
+    }
+    const qLower = rawTyped.toLowerCase();
+    const hostPort = parsed.host.toLowerCase();
+    if (!hostPort) return null;
+
+    if (/^https?:\/\//i.test(rawTyped)) {
+      const schemePrefix = parsed.protocol.toLowerCase() + '//';
+      if (!qLower.startsWith(schemePrefix)) return null;
+      const afterScheme = qLower.slice(schemePrefix.length);
+      if (!afterScheme) return null;
+      const displayHost = afterScheme.startsWith('www.') ? hostPort : hostPort.replace(/^www\./, '');
+      const target = afterScheme.includes('/')
+        ? displayHost + (parsed.pathname || '/') + (parsed.search || '')
+        : displayHost + '/';
+      if (!target.toLowerCase().startsWith(afterScheme) || target.length <= afterScheme.length) {
+        return null;
+      }
+      return { typed: rawTyped, completed: rawTyped + target.slice(afterScheme.length), entry };
+    }
+
+    const displayHost = qLower.startsWith('www.') ? hostPort : hostPort.replace(/^www\./, '');
+    if (!qLower.includes('/')) {
+      if (!displayHost.startsWith(qLower)) return null;
+      const hostAndSlash = displayHost + '/';
+      if (hostAndSlash.length <= rawTyped.length) return null;
+      return { typed: rawTyped, completed: rawTyped + hostAndSlash.slice(rawTyped.length), entry };
+    }
+
+    const fullDisplay = displayHost + (parsed.pathname || '/') + (parsed.search || '');
+    if (!fullDisplay.toLowerCase().startsWith(qLower) || fullDisplay.length <= rawTyped.length) {
+      return null;
+    }
+    return { typed: rawTyped, completed: rawTyped + fullDisplay.slice(rawTyped.length), entry };
+  }
+
+  function matchUrlAutocomplete(rawTyped) {
+    if (!rawTyped || /\s/.test(rawTyped) || isFileInput(rawTyped)) return null;
+    const qLower = rawTyped.toLowerCase();
+    const pinnedTabs = state.tabs.filter((t) => t && t.pinned && !t.isBlankStart);
+    const openTabs = state.tabs.filter((t) => t && !t.isBlankStart);
+    const pool =
+      remote.query === qLower
+        ? [...remote.results, ...openTabs, ...remote.bookmarks, ...remote.history]
+        : [...pinnedTabs, ...remote.results, ...openTabs, ...remote.bookmarks, ...remote.history];
+    for (const entry of pool) {
+      const m = buildUrlCompletion(rawTyped, entry);
+      if (m) return m;
+    }
+    return null;
+  }
+
+  function applyUrlAutocomplete(rawTyped) {
+    const next = matchUrlAutocomplete(rawTyped);
+    if (!next) return false;
+    if (autoComplete && autoComplete.typed === next.typed && autoComplete.completed === next.completed) {
+      autoComplete = next;
+      return true;
+    }
+    autoComplete = next;
+    input.value = next.completed;
+    try {
+      input.setSelectionRange(next.typed.length, next.completed.length);
+    } catch {
+      // Ignore if input is non-selectable or detached.
+    }
+    return true;
+  }
+
   // ------------------------------------------------------------ build items
 
-  function primaryItem(raw) {
+  function primaryItem(raw, acMatch) {
     const s = raw.trim();
     if (!s) return null;
     const kind = classify(s);
     const newTabMode = mode === 'new_tab';
+    if (acMatch && acMatch.entry && kind === 'url') {
+      const entry = acMatch.entry;
+      const entryTitle = entry.title && entry.title.trim() ? entry.title.trim() : '';
+      const host = cleanHost(entry);
+      const distinctTitle =
+        entryTitle && entryTitle.toLowerCase() !== host.toLowerCase() ? entryTitle : '';
+      return {
+        key: 'primary',
+        group: '',
+        kind: 'url',
+        verb: distinctTitle ? '' : newTabMode ? 'Open in new tab' : 'Go to',
+        title: distinctTitle || s,
+        sub: distinctTitle ? s : '',
+        hits: [],
+        icon: () => favicon(entry, ICON.url),
+        hint: newTabMode ? 'New tab' : 'Open',
+        run: (force) =>
+          send('ass.cmdk.navigate', {
+            input: s,
+            newTab: Boolean(force) || newTabMode,
+            forceNewTab: Boolean(force),
+          }),
+      };
+    }
     let verb;
     let value = s;
     if (kind === 'file') verb = 'Open local file';
@@ -307,7 +434,12 @@
       hits: [],
       icon: () => svg(ICON[kind]),
       hint: newTabMode ? 'New tab' : 'Open',
-      run: (force) => send('ass.cmdk.navigate', { input: s, newTab: force || newTabMode }),
+      run: (force) =>
+        send('ass.cmdk.navigate', {
+          input: s,
+          newTab: Boolean(force) || newTabMode,
+          forceNewTab: Boolean(force),
+        }),
     };
   }
 
@@ -338,7 +470,8 @@
         tab,
         space: other,
         icon: () => favicon(tab),
-        hint: tab.active ? 'Current' : 'Switch',
+        switchTab: !tab.active,
+        hint: tab.active ? 'Current' : '',
         run: () => {
           if (tab.spaceId && tab.spaceId !== state.activeSpaceId) {
             send('ass.chrome.selectSpace', { id: tab.spaceId });
@@ -430,9 +563,14 @@
         title,
         hits: mt ? mt.hits : [],
         sub: cleanHost(entry),
-        icon: () => svg(ICON[kind]),
-        hint: 'Open',
-        run: (force) => send('ass.cmdk.navigate', { input: entry.url, newTab: force || mode === 'new_tab' }),
+        icon: () => favicon(entry, ICON[kind]),
+        hint: mode === 'new_tab' ? 'New tab' : 'Open',
+        run: (force) =>
+          send('ass.cmdk.navigate', {
+            input: entry.url,
+            newTab: Boolean(force) || mode === 'new_tab',
+            forceNewTab: Boolean(force),
+          }),
       });
     }
     return out;
@@ -443,9 +581,13 @@
     return entries
       .filter((e) => e && typeof e.url === 'string' && e.url)
       .map((e) => ({
+        kind: typeof e.kind === 'string' ? e.kind : '',
         title: typeof e.title === 'string' ? e.title : '',
         url: e.url,
         host: typeof e.host === 'string' ? e.host : '',
+        spaceId: typeof e.spaceId === 'string' ? e.spaceId : '',
+        index: Number.isInteger(e.index) ? e.index : -1,
+        favicon: typeof e.favicon === 'string' ? e.favicon : '',
       }));
   }
 
@@ -453,9 +595,24 @@
     if (typed) kbNav = true;
     remote = {
       query: sent.toLowerCase(),
+      results: cleanEntries(res && res.results),
       bookmarks: cleanEntries(res && res.bookmarks),
       history: cleanEntries(res && res.history),
     };
+    if (
+      typed &&
+      !isMruMode &&
+      !isComposing &&
+      !suppressAutocomplete &&
+      lastInputForward &&
+      !userNavigatedList &&
+      document.activeElement === input
+    ) {
+      const currentTyped = activeTypedRaw();
+      if (currentTyped.trim().toLowerCase() === remote.query) {
+        applyUrlAutocomplete(currentTyped);
+      }
+    }
     render();
   }
 
@@ -465,7 +622,7 @@
     const run = () => {
       if (done) return;
       const seq = ++querySeq;
-      const sent = input.value.trim();
+      const sent = activeTypedRaw().trim();
       api.sendWithPromise('ass.cmdk.query', { query: sent }).then((res) => {
         if (seq !== querySeq || done) return;
         receiveRemote(sent, res);
@@ -475,17 +632,42 @@
     else queryTimer = setTimeout(run, QUERY_DEBOUNCE_MS);
   }
 
-  function favicon(tab) {
-    const fav = typeof tab.favicon === 'string' ? tab.favicon : '';
-    if (fav.startsWith('data:image/')) {
-      const img = el('img');
-      img.alt = '';
-      img.decoding = 'async';
-      img.src = fav;
-      img.addEventListener('error', () => img.replaceWith(el('span', 'fav-dot')), { once: true });
-      return img;
+  function faviconFallback(fallbackIconName) {
+    return fallbackIconName ? svg(fallbackIconName) : el('span', 'fav-dot');
+  }
+
+  function favicon(entry, fallbackIconName) {
+    if (!entry) return faviconFallback(fallbackIconName);
+    const urls = [];
+    const fav = typeof entry.favicon === 'string' ? entry.favicon : '';
+    if (fav.startsWith('data:image/')) urls.push(fav);
+    if (
+      hasBridge &&
+      !state.isPrivate &&
+      typeof entry.url === 'string' &&
+      /^https?:\/\//i.test(entry.url)
+    ) {
+      urls.push(
+        'chrome://favicon2/?size=32&scaleFactor=2x&allowGoogleServerFallback=0&forceEmptyDefaultFavicon=1&pageUrl=' +
+          encodeURIComponent(entry.url),
+      );
     }
-    return el('span', 'fav-dot');
+    if (!urls.length) return faviconFallback(fallbackIconName);
+    const img = el('img');
+    img.alt = '';
+    img.decoding = 'async';
+    let idx = 0;
+    const fail = () => {
+      idx += 1;
+      if (idx < urls.length) img.src = urls[idx];
+      else img.replaceWith(faviconFallback(fallbackIconName));
+    };
+    img.addEventListener('error', fail);
+    img.addEventListener('load', () => {
+      if (img.naturalWidth === 0) fail();
+    });
+    img.src = urls[0];
+    return img;
   }
 
   // ----------------------------------------------------------------- render
@@ -531,8 +713,18 @@
       );
       end.append(b);
     }
-    if (item.keys) for (const k of item.keys) end.append(el('kbd', 'key', k));
-    else if (item.hint) end.append(el('span', 'row-hint', item.hint));
+    if (item.switchTab) {
+      const sw = el('span', 'tab-switch-badge');
+      const arrow = el('span', 'key tab-switch-arrow');
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.append(arrowRightSvg());
+      sw.append(el('span', 'tab-switch-label', 'Switch to Tab'), arrow);
+      end.append(sw);
+    } else if (item.keys) {
+      for (const k of item.keys) end.append(el('kbd', 'key', k));
+    } else if (item.hint) {
+      end.append(el('span', 'row-hint', item.hint));
+    }
 
     row.append(ico, text, end);
     return row;
@@ -578,16 +770,24 @@
   }
 
   function render() {
-    const raw = input.value;
-    const q = raw.trim().toLowerCase();
+    const rawDisplay = input.value;
+    const rawTyped = activeTypedRaw();
+    const q = rawTyped.trim().toLowerCase();
     const prevKey = items[selected] && items[selected].key;
 
     if (isMruMode) {
       items = buildMruItems();
     } else {
-      const primary = primaryItem(raw);
+      const acMatch = autoComplete && autoComplete.completed === rawDisplay ? autoComplete : null;
+      const primary = primaryItem(rawDisplay, acMatch);
       const tabs = tabItems(q);
       const seen = new Set(tabs.map((it) => urlKey(it.tab.url || '')));
+      if (acMatch && acMatch.entry && classify(rawDisplay.trim()) === 'url') {
+        const acKey = urlKey(acMatch.entry.url);
+        const rawUrl = rawDisplay.trim();
+        const normUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+        if (acKey === urlKey(normUrl)) seen.add(acKey);
+      }
       const pages = [
         ...remoteItems(q, remote.bookmarks, 'bookmark', 'Bookmarks', seen),
         ...remoteItems(q, remote.history, 'history', 'History', seen),
@@ -676,7 +876,7 @@
     if (!item) {
       if (mode === 'new_tab') {
         done = true;
-        send('ass.cmdk.navigate', { input: '', newTab: true });
+        send('ass.cmdk.navigate', { input: '', newTab: true, forceNewTab: true });
       } else {
         close();
       }
@@ -688,10 +888,62 @@
 
   // ----------------------------------------------------------------- events
 
-  input.addEventListener('input', () => {
+  input.addEventListener('compositionstart', () => {
+    isComposing = true;
+    autoComplete = null;
+    lastInputForward = false;
+  });
+
+  input.addEventListener('compositionend', () => {
+    isComposing = false;
+    const raw = input.value;
+    const atEnd =
+      input.selectionStart === raw.length && input.selectionEnd === raw.length;
+    autoComplete = null;
+    suppressAutocomplete = false;
+    lastInputForward = atEnd && raw.length > 0;
+    if (lastInputForward) applyUrlAutocomplete(raw);
+    prevTypedValue = activeTypedRaw();
+    items = [];
+    render();
+    list.scrollTop = 0;
+    query(false);
+  });
+
+  input.addEventListener('input', (e) => {
     typed = true;
     kbNav = true;
+    userNavigatedList = false;
     delete fieldIco.dataset.nav;
+    const raw = input.value;
+    const inputType = typeof e.inputType === 'string' ? e.inputType : '';
+    const isDelete =
+      inputType.startsWith('delete') ||
+      inputType === 'historyUndo' ||
+      (!inputType && (lastKeyWasDelete || raw.length <= prevTypedValue.length));
+    lastKeyWasDelete = false;
+    autoComplete = null;
+
+    if (isComposing || e.isComposing) {
+      lastInputForward = false;
+      prevTypedValue = raw;
+    } else if (isDelete || !raw) {
+      suppressAutocomplete = Boolean(raw);
+      lastInputForward = false;
+      prevTypedValue = raw;
+    } else {
+      const forwardType =
+        inputType === 'insertText' ||
+        inputType === 'insertCompositionText' ||
+        (!inputType && raw.length > prevTypedValue.length);
+      const atEnd =
+        input.selectionStart === raw.length && input.selectionEnd === raw.length;
+      suppressAutocomplete = false;
+      lastInputForward = forwardType && atEnd;
+      if (lastInputForward) applyUrlAutocomplete(raw);
+      prevTypedValue = activeTypedRaw();
+    }
+
     items = [];
     render();
     list.scrollTop = 0;
@@ -700,20 +952,24 @@
 
   input.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
+    lastKeyWasDelete = e.key === 'Backspace' || e.key === 'Delete';
     const ctrlOnly = e.ctrlKey && !e.metaKey && !e.altKey;
     if (e.key === 'ArrowDown' || (ctrlOnly && (e.key === 'n' || e.key === 'N'))) {
       e.preventDefault();
       kbNav = true;
+      userNavigatedList = true;
       fieldIco.dataset.nav = 'true';
       select(selected + 1, true);
     } else if (e.key === 'ArrowUp' || (ctrlOnly && (e.key === 'p' || e.key === 'P'))) {
       e.preventDefault();
       kbNav = true;
+      userNavigatedList = true;
       fieldIco.dataset.nav = 'true';
       select(selected - 1, true);
     } else if (e.key === 'Tab') {
       e.preventDefault();
       kbNav = true;
+      userNavigatedList = true;
       fieldIco.dataset.nav = 'true';
       if (isMruMode) stepMru(e.shiftKey ? -1 : 1);
       else select(selected + (e.shiftKey ? -1 : 1), true);
@@ -725,6 +981,31 @@
       close();
     }
   });
+
+  const syncCollapsedCompletion = () => {
+    if (!autoComplete || input.value !== autoComplete.completed) return;
+    if (
+      input.selectionStart !== autoComplete.typed.length ||
+      input.selectionEnd !== autoComplete.completed.length
+    ) {
+      autoComplete = null;
+      lastInputForward = false;
+      prevTypedValue = input.value;
+      render();
+      query(false);
+    }
+  };
+  input.addEventListener('keyup', (e) => {
+    if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'Home' ||
+      e.key === 'End'
+    ) {
+      syncCollapsedCompletion();
+    }
+  });
+  input.addEventListener('mouseup', syncCollapsedCompletion);
 
   // Escape when focus has somehow left the field (the native widget also
   // handles Escape as an accelerator).
@@ -780,7 +1061,9 @@
     if (e.target === scrim) close();
   });
 
-  window.addEventListener('focus', () => input.focus());
+  window.addEventListener('focus', () => {
+    if (document.activeElement !== input) input.focus();
+  });
 
   // ------------------------------------------------------------------ state
 
@@ -793,11 +1076,13 @@
       activeSpaceId: typeof s.activeSpaceId === 'string' ? s.activeSpaceId : '',
       addressEdit: typeof s.addressEdit === 'string' ? s.addressEdit : '',
       chromeMode: s.chromeMode === 'top' || s.chromeMode === 'collapsed' ? s.chromeMode : 'sidebar',
+      isPrivate: Boolean(s.isPrivate),
     };
     if (!prefilled) {
       prefilled = true;
       if (wantPrefill && !typed && !isBlankAddress(state.addressEdit)) {
         input.value = state.addressEdit;
+        prevTypedValue = state.addressEdit;
         render();
         input.select();
         query(true);
@@ -843,6 +1128,7 @@
         page('Trusted Types — web.dev', 'web.dev', '/articles/trusted-types'),
         page('10-day forecast — Weather', 'weather.com', '/weather/tenday/'),
         page('The Rust Programming Language', 'doc.rust-lang.org', '/book/'),
+        page('Google Meet', 'meet.google.com', '/'),
       ],
     };
     receive({
@@ -868,7 +1154,10 @@
     const q = params.get('q');
     if (q) {
       input.value = q;
+      prevTypedValue = q;
       typed = true;
+      lastInputForward = true;
+      applyUrlAutocomplete(q);
       render();
     }
   }

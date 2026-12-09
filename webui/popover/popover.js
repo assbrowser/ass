@@ -288,15 +288,10 @@ import { renderArt } from '../dot-art.js';
   }
 
   // ------------------------------------------------------------------ keys
-  // Esc closes the popover unless an inline row inside took it first. An
-  // open site menu closes on its own first.
+  // Esc closes the popover unless an inline row inside took it first.
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
     e.preventDefault();
-    if (site && site.menuOpen) {
-      setSiteMenu(false, true);
-      return;
-    }
     close();
   });
 
@@ -1151,78 +1146,25 @@ import { renderArt } from '../dot-art.js';
     more.setAttribute('aria-expanded', 'false');
     more.setAttribute('aria-controls', 'site-menu');
     more.append(svg(ICON.more));
-    // A click from the keyboard (detail 0) puts the keyboard on the first item.
-    more.addEventListener('click', (e) => setSiteMenu(!site.menuOpen, false, e.detail === 0));
+    more.addEventListener('click', (e) => {
+      const r = more.getBoundingClientRect();
+      const synthetic = e.detail === 0 || (e.clientX === 0 && e.clientY === 0);
+      const x = Math.round(synthetic ? (r.left + r.width / 2) : e.clientX);
+      const y = Math.round(synthetic ? (r.top + r.height / 2) : e.clientY);
+      send('ass.popover.openSiteMenu', { x, y, focusFirst: e.detail === 0 });
+    });
 
+    // Legacy inline menu placeholder kept hidden/inert so it never overlaps
+    // Site Permissions, Connection, or Theme inside the site popover card.
     const menu = el('div', 'site-menu');
     menu.id = 'site-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', 'More site actions');
     menu.tabIndex = -1;
+    menu.hidden = true;
     menu.dataset.open = 'false';
     menu.inert = true;
     menu.setAttribute('aria-hidden', 'true');
-    const menuItem = (label, onPick) => {
-      const b = el('button', 'site-menu-item', label);
-      b.type = 'button';
-      b.tabIndex = -1;
-      b.setAttribute('role', 'menuitem');
-      b.addEventListener('click', onPick);
-      menu.append(b);
-      return b;
-    };
-    const menuSep = () => {
-      const s = el('div', 'site-menu-sep');
-      s.setAttribute('role', 'separator');
-      menu.append(s);
-    };
-    const clearData = menuItem('Clear cookies and site data…', () => act('ass.chrome.clearSiteData'));
-    menuSep();
-    menuItem('Manage Extensions', () => act('ass.chrome.openExtensions'));
-    menuItem('Add Extensions', () => act('ass.chrome.openWebStore'));
-    menuSep();
-    menuItem('All Site Settings', () => act('ass.chrome.openPage', { page: 'settings', query: '#privacy' }));
-
-    let menuKbNav = false;
-    let menuLastPt = null;
-    menu.addEventListener('keydown', (e) => {
-      const list = [...menu.querySelectorAll('.site-menu-item:not(:disabled)')];
-      if (e.key === 'Tab') {
-        setSiteMenu(false, false);
-        return;
-      }
-      const at = list.indexOf(document.activeElement);
-      let next = -1;
-      if (e.key === 'ArrowDown') next = (at + 1) % list.length;
-      else if (e.key === 'ArrowUp') next = at <= 0 ? list.length - 1 : at - 1;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = list.length - 1;
-      if (next >= 0 && list[next]) {
-        e.preventDefault();
-        menuKbNav = true;
-        list[next].focus();
-      }
-    });
-    menu.addEventListener('pointermove', (e) => {
-      if (menuKbNav) {
-        if (!menuLastPt) {
-          menuLastPt = { x: e.clientX, y: e.clientY };
-          return;
-        }
-        if (Math.hypot(e.clientX - menuLastPt.x, e.clientY - menuLastPt.y) < 3) return;
-        menuKbNav = false;
-      }
-      menuLastPt = { x: e.clientX, y: e.clientY };
-      const item = e.target.closest && e.target.closest('.site-menu-item');
-      if (item && !item.disabled && document.activeElement !== item) item.focus({ preventScroll: true });
-    });
-    menu.addEventListener('pointerleave', () => {
-      if (site.menuOpen) menu.focus({ preventScroll: true });
-    });
-    // A press anywhere else closes the menu, not the popover.
-    document.addEventListener('pointerdown', (e) => {
-      if (site.menuOpen && !menu.contains(e.target) && !more.contains(e.target)) setSiteMenu(false, false);
-    });
 
     const footEnd = el('div', 'site-foot-end');
     footEnd.append(find, more);
@@ -1236,11 +1178,7 @@ import { renderArt } from '../dot-art.js';
       permToggle, pSub, permList, permBody, permRows, permOpen: false, permCollapseTimer: 0,
       connToggle, connHeadBadge, connSub, connDrawer, connBody, connKex, connId, connFoot,
       connCapText, connProto, connOpen: !hasBridge && query.get('conn') === '1', connCollapseTimer: 0,
-      status, statusIco, statusLabel, statusHost, find, more, menu, clearData, menuOpen: false,
-      setMenuInput: (focusFirst) => {
-        menuKbNav = Boolean(focusFirst);
-        menuLastPt = null;
-      },
+      status, statusIco, statusLabel, statusHost, find, more, menu,
       height: 0,
       resizeRaf: 0,
     };
@@ -1304,23 +1242,6 @@ import { renderArt } from '../dot-art.js';
     add.addEventListener('click', () => act('ass.chrome.openWebStore'));
     grid.append(add);
     site.extBody.replaceChildren(grid);
-  }
-
-  function setSiteMenu(open, refocus, focusFirst) {
-    if (!site || site.menuOpen === open) return;
-    site.menuOpen = open;
-    site.menu.dataset.open = String(open);
-    site.menu.inert = !open;
-    site.menu.setAttribute('aria-hidden', String(!open));
-    site.more.setAttribute('aria-expanded', String(open));
-    if (open) {
-      site.setMenuInput(focusFirst);
-      const first = site.menu.querySelector('.site-menu-item:not(:disabled)');
-      (focusFirst && first ? first : site.menu).focus({ preventScroll: true });
-    } else if (refocus || site.menu.contains(document.activeElement)) {
-      site.more.focus({ preventScroll: true });
-    }
-    resizeSite();
   }
 
   // Cubic-bezier(0.32, 0.72, 0, 1) — matches CSS `--ease-drawer` 1:1 so the
@@ -1410,7 +1331,6 @@ import { renderArt } from '../dot-art.js';
         b.classList.toggle('is-set', on && sp[key] !== usual);
       }
     }
-    site.clearData.disabled = !live;
 
     // Connection: folded inside Settings card.
     const connTls = state.tls || {};
@@ -1559,11 +1479,23 @@ import { renderArt } from '../dot-art.js';
     'ass.chrome.openExtension',
     'ass.chrome.setExtensionPinned',
     'ass.chrome.openExtensions',
+    'ass.chrome.openDownload',
+    'ass.chrome.dismissDownload',
+    'ass.chrome.openDownloadSource',
+    'ass.chrome.copyDownloadLink',
+    'ass.chrome.deleteDownloadFile',
+    'ass.chrome.removeDownloadFromHistory',
+    'ass.chrome.clearSiteData',
+    'ass.chrome.openWebStore',
+    'ass.chrome.openPage',
   ]);
   const MENU_COMMANDS = new Set([
     'new_tab', 'reopen_closed_tab', 'layout_sidebar', 'layout_top', 'flip_sidebar_side',
     'toggle_compact', 'toggle_collapse', 'open_theme', 'open_space_edit', 'open_settings', 'open_library',
     'new_private_window', 'toggle_fullscreen',
+  ]);
+  const MENU_PAGES = new Set([
+    'settings', 'theme', 'agents', 'extensions', 'history', 'downloads', 'library', 'welcome', 'about',
   ]);
   const MENU_WIDTH = 228;
   // The widget's 1 px border insets this page on every side.
@@ -1595,6 +1527,7 @@ import { renderArt } from '../dot-art.js';
     const payload = cleanPayload(raw.payload);
     if (payload === null) return null;
     if (raw.method === 'ass.chrome.runCommand' && !(payload && MENU_COMMANDS.has(payload.command))) return null;
+    if (raw.method === 'ass.chrome.openPage' && !(payload && MENU_PAGES.has(payload.page))) return null;
     return {
       type: 'item',
       label,
@@ -1619,7 +1552,12 @@ import { renderArt } from '../dot-art.js';
       close();
       return;
     }
-    menuSpec = { shape: typeof spec.shape === 'string' ? spec.shape : null, items };
+    menuSpec = {
+      shape: typeof spec.shape === 'string' ? spec.shape : null,
+      childMenu: spec.childMenu === true,
+      focusFirst: spec.focusFirst === true,
+      items,
+    };
     document.documentElement.classList.add('is-menu');
 
     const wrap = el('div', 'pop menu');
@@ -1691,7 +1629,17 @@ import { renderArt } from '../dot-art.js';
     // the first paint.
     const height = Math.ceil(wrap.scrollHeight) + MENU_BORDER;
     if (hasBridge) chrome.send('ass.popover.resize', [{ width: MENU_WIDTH, height }]);
-    requestAnimationFrame(() => wrap.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      if (menuSpec.focusFirst) {
+        kbNav = true;
+        const first = items$()[0];
+        if (first) {
+          first.focus({ preventScroll: true });
+          return;
+        }
+      }
+      wrap.focus({ preventScroll: true });
+    });
   }
 
   function pickMenu(x) {
@@ -1699,6 +1647,12 @@ import { renderArt } from '../dot-art.js';
     // A tab menu acts only while the strip has the shape it was opened on.
     if (menuSpec.shape !== null && state && stripShape(state) !== menuSpec.shape) {
       close();
+      return;
+    }
+    if (menuSpec.childMenu) {
+      send(x.method, x.payload);
+      cancelDraftIfPending();
+      send('ass.popover.close', { dismissParent: true });
       return;
     }
     act(x.method, x.payload);

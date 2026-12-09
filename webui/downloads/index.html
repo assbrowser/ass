@@ -29,8 +29,12 @@
             <span class="sh-save-pill" id="status" role="status" aria-live="polite" hidden></span>
             <label class="dl-filter">
               <kubai-icon name="search"></kubai-icon>
-              <input class="sh-input" id="filter" type="search" placeholder="Filter downloads…" aria-label="Filter downloads" spellcheck="false" autocomplete="off">
+              <input class="sh-input" id="filter" type="search" placeholder="Search downloads" aria-label="Search downloads" spellcheck="false" autocomplete="off">
             </label>
+            <button class="dl-tool-btn" type="button" id="toolbar-open" aria-expanded="false" aria-controls="toolbar" hidden>
+              <kubai-icon name="filter" trigger="parent"></kubai-icon>
+              Filter
+            </button>
             <button class="sh-btn dl-clear" type="button" id="clear">Clear completed</button>
             <button class="icon-btn" type="button" id="close" aria-label="Close Downloads (Esc)" title="Close (Esc)">
               <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
@@ -38,17 +42,34 @@
           </div>
         </header>
 
-        <div class="dl-toolbar" id="toolbar" hidden>
-          <div class="sh-seg" role="group" aria-label="Show" id="views">
-            <button type="button" data-view="all" aria-pressed="true">All <span class="dl-seg-n num" data-n="all"></span></button>
-            <button type="button" data-view="active" aria-pressed="false">Active <span class="dl-seg-n num" data-n="active"></span></button>
-            <button type="button" data-view="completed" aria-pressed="false">Completed <span class="dl-seg-n num" data-n="completed"></span></button>
-            <button type="button" data-view="stopped" aria-pressed="false">Stopped <span class="dl-seg-n num" data-n="stopped"></span></button>
+        <div class="dl-toolbar" id="toolbar" data-open="false" hidden>
+          <div class="dl-toolbar-inner">
+            <div class="dl-toolbar-head">
+              <span class="dl-toolbar-title">Filter downloads…</span>
+              <button class="dl-tools-done" type="button" id="toolbar-done">Done</button>
+            </div>
+            <div class="dl-tools-group">
+              <span class="dl-tool-label">Status</span>
+              <div class="sh-seg flat-chips dl-tools-grid" role="group" aria-label="Show" id="views">
+                <button type="button" data-view="all" aria-pressed="true">All <span class="dl-seg-n num" data-n="all"></span></button>
+                <button type="button" data-view="active" aria-pressed="false">Active <span class="dl-seg-n num" data-n="active"></span></button>
+                <button type="button" data-view="completed" aria-pressed="false">Completed <span class="dl-seg-n num" data-n="completed"></span></button>
+                <button type="button" data-view="stopped" aria-pressed="false">Stopped <span class="dl-seg-n num" data-n="stopped"></span></button>
+              </div>
+            </div>
+            <div class="dl-tools-group">
+              <span class="dl-tool-label">File type</span>
+              <div class="sh-seg flat-chips dl-tools-wrap" role="group" aria-label="File type" id="type-views">
+                <button type="button" data-type="all" aria-pressed="true">All types</button>
+                <button type="button" data-type="images" aria-pressed="false">Images</button>
+                <button type="button" data-type="documents" aria-pressed="false">Documents</button>
+                <button type="button" data-type="media" aria-pressed="false">Media</button>
+                <button type="button" data-type="archives" aria-pressed="false">Archives</button>
+                <button type="button" data-type="other" aria-pressed="false">Other</button>
+              </div>
+            </div>
+            <button class="dl-remove-missing" type="button" id="remove-missing" hidden>Remove missing files</button>
           </div>
-          <span class="sh-dim dl-hint">
-            <kubai-icon name="folder"></kubai-icon>
-            Saved files open directly or reveal in Finder.
-          </span>
         </div>
 
         <main class="dl-scroll" id="scroll">
@@ -65,7 +86,7 @@
               </span>
             </div>
             <h2 id="empty-title">No downloads yet</h2>
-            <p class="sh-dim">Files you download from the web appear here with progress and one-click Reveal in Finder.</p>
+            <p class="sh-dim">Files you download from the web appear here with progress and one-click Show in Finder.</p>
           </section>
         </main>
       </div>

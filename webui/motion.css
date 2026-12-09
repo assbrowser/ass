@@ -8,6 +8,17 @@
 .seg.ass-has-rubber {
   position: relative;
   isolation: isolate;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 1px);
+  box-shadow: none;
+  gap: 2px;
+}
+
+html[data-glass="1"] .sh-seg.ass-has-rubber,
+html[data-glass="1"] .seg.ass-has-rubber {
+  border-color: var(--glass-rim);
+  box-shadow: none;
 }
 
 .ass-rubber-thumb {
@@ -16,15 +27,11 @@
   left: 0;
   z-index: 0;
   pointer-events: none;
-  border-radius: max(calc(var(--radius) - 5px), 4px);
+  border-radius: max(calc(var(--radius) - 2px), 0px);
   background: var(--page);
   box-shadow: var(--elev);
+  transform-origin: 0 0;
   will-change: transform;
-}
-
-.lib-tools .sh-seg.ass-has-rubber > .ass-rubber-thumb {
-  background: var(--chrome);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .seg.ass-has-rubber > .ass-rubber-thumb {
@@ -36,25 +43,31 @@
 .seg.ass-has-rubber > button {
   position: relative;
   z-index: 1;
+  border-radius: max(calc(var(--radius) - 2px), 0px);
+}
+
+.sh-seg.ass-has-rubber > button:focus-visible,
+.seg.ass-has-rubber > button:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--ink) 42%, transparent);
+  outline-offset: -1.5px;
 }
 
 .sh-seg.ass-has-rubber > button[aria-pressed="true"],
-.lib-tools #history-views.sh-seg.ass-has-rubber > button[aria-pressed="true"],
-.seg.ass-has-rubber > button[aria-pressed="true"] {
+.sh-seg.ass-has-rubber > button[aria-selected="true"],
+.sh-seg.ass-has-rubber > button[aria-pressed="true"]:hover,
+.sh-seg.ass-has-rubber > button[aria-selected="true"]:hover,
+.seg.ass-has-rubber > button[aria-pressed="true"],
+.seg.ass-has-rubber > button[aria-selected="true"],
+.seg.ass-has-rubber > button[aria-pressed="true"]:hover,
+.seg.ass-has-rubber > button[aria-selected="true"]:hover {
   background: transparent;
   box-shadow: none;
+  border-color: transparent;
 }
 
 html[data-glass="1"] .sh-seg.ass-has-rubber > .ass-rubber-thumb {
   background: var(--glass-control-active, color-mix(in srgb, var(--raised) 76%, transparent));
-  box-shadow:
-    inset 0 0 0 1px var(--glass-specular, var(--glass-rim)),
-    var(--elev);
-}
-
-html[data-glass="1"] .lib-tools .sh-seg.ass-has-rubber > .ass-rubber-thumb {
-  background: var(--chrome);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: var(--glass-shadow, var(--elev));
 }
 
 html[data-glass="1"] .seg.ass-has-rubber > .ass-rubber-thumb {
@@ -63,9 +76,16 @@ html[data-glass="1"] .seg.ass-has-rubber > .ass-rubber-thumb {
 }
 
 html[data-glass="1"] .sh-seg.ass-has-rubber > button[aria-pressed="true"],
-html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"] {
+html[data-glass="1"] .sh-seg.ass-has-rubber > button[aria-selected="true"],
+html[data-glass="1"] .sh-seg.ass-has-rubber > button[aria-pressed="true"]:hover,
+html[data-glass="1"] .sh-seg.ass-has-rubber > button[aria-selected="true"]:hover,
+html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"],
+html[data-glass="1"] .seg.ass-has-rubber > button[aria-selected="true"],
+html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"]:hover,
+html[data-glass="1"] .seg.ass-has-rubber > button[aria-selected="true"]:hover {
   background: transparent;
   box-shadow: none;
+  border-color: transparent;
 }
 
 /* ---------- 2. SquishSwitch (interactive pointer drag & thumb spring) ------- */
@@ -87,13 +107,16 @@ html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"] {
 /* ---------- 3. GlideSelect (corner-origin GPU listbox overlay) ------------ */
 .ass-gselect-menu {
   position: fixed;
-  z-index: 90;
+  z-index: 120;
+  isolation: isolate;
   min-width: 140px;
   max-height: min(260px, 60vh);
   padding: 4px;
   border-radius: max(var(--radius), 8px);
-  background: var(--raised);
-  box-shadow: var(--pop), inset 0 0 0 1px var(--line);
+  background: color-mix(in srgb, var(--raised) 96%, var(--ground));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent),
+    var(--pop);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
@@ -104,8 +127,8 @@ html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"] {
   transform: translate3d(0, 0, 0) scale(1);
   transform-origin: top left;
   transition:
-    opacity 140ms var(--ease-out),
-    transform 180ms var(--ease-out);
+    opacity 150ms var(--ease-spring),
+    transform 190ms var(--ease-spring);
 }
 
 .ass-gselect-menu::-webkit-scrollbar {
@@ -123,11 +146,12 @@ html[data-glass="1"] .seg.ass-has-rubber > button[aria-pressed="true"] {
 }
 
 html[data-glass="1"] .ass-gselect-menu {
-  background: color-mix(in srgb, var(--raised) 88%, transparent);
-  backdrop-filter: blur(22px) saturate(1.4);
+  background: color-mix(in srgb, var(--raised) 95%, var(--ground));
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
-    var(--glass-shadow, var(--pop)),
-    inset 0 0 0 1px var(--glass-specular, var(--line));
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent),
+    var(--glass-shadow, var(--pop));
 }
 
 .ass-gselect-pill {
@@ -521,10 +545,129 @@ html[data-glass="1"] .ass-gselect-pill {
   }
 }
 
+/* ---------- 13. Usage-Based Routing Autocomplete Popover ------------------ */
+.ass-suggest-menu {
+  position: fixed;
+  z-index: 125;
+  isolation: isolate;
+  max-height: 276px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 4px;
+  border-radius: max(var(--radius), 10px);
+  background: color-mix(in srgb, var(--raised) 96%, var(--ground));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent),
+    0 12px 32px color-mix(in srgb, var(--ink) 22%, transparent),
+    var(--pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: top left;
+  transition:
+    opacity 140ms var(--ease-spring),
+    transform 180ms var(--ease-spring);
+}
+.ass-suggest-menu::-webkit-scrollbar { display: none; }
+.ass-suggest-menu[data-open="false"] {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.97);
+  pointer-events: none;
+}
+html[data-glass="1"] .ass-suggest-menu {
+  background: color-mix(in srgb, var(--raised) 96%, var(--ground));
+  backdrop-filter: blur(26px) saturate(1.4);
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+}
+.ass-suggest-row {
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: max(calc(var(--radius) - 4px), 6px);
+  background: transparent;
+  color: var(--ink);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease-out;
+}
+.ass-suggest-row:hover,
+.ass-suggest-row[aria-selected="true"] {
+  background: var(--active);
+}
+.ass-suggest-ico {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--hover);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.ass-suggest-ico img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  display: block;
+}
+.ass-suggest-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ass-suggest-pat {
+  font-size: 12.5px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ass-suggest-pat mark {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.ass-suggest-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ass-suggest-badge {
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--chrome);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 10px;
+  font-weight: 550;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
 /* ---------- Reduced Motion Fallback --------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   .ass-rubber-thumb,
   .ass-gselect-menu,
+  .ass-suggest-menu,
   .ass-gselect-pill,
   .ass-warm-tip,
   .sh-range,

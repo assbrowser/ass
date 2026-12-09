@@ -185,13 +185,8 @@
       root.style.removeProperty('--ink');
       root.style.removeProperty('--ground');
       root.style.removeProperty('--art-ink');
-      if (theme.colors && theme.colors.button) {
-        root.style.setProperty('--btn-bg', theme.colors.button);
-        root.style.setProperty('--btn-ink', autoBtnInk(theme.colors.button));
-      } else {
-        root.style.removeProperty('--btn-bg');
-        root.style.removeProperty('--btn-ink');
-      }
+      root.style.removeProperty('--btn-bg');
+      root.style.removeProperty('--btn-ink');
       root.style.removeProperty('--muted-share');
       delete root.dataset.tone;
       root.style.setProperty('--radius', theme.radius + 'px');

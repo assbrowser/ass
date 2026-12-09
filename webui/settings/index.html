@@ -330,6 +330,19 @@
                   <span class="sh-dim num" id="pair-note">Follows the system</span>
                 </div>
               </div>
+              <div class="sh-row" data-search="space surface color bare solid liquid glass material tint">
+                <div class="sh-lab-col">
+                  <span class="sh-lab" id="lab-space-glass">Space surface</span>
+                  <span class="sh-dim">Keep Space colors solid, or tint them through native macOS Liquid Glass.</span>
+                </div>
+                <div class="sh-ctl">
+                  <span></span>
+                  <div class="sh-seg" id="space-glass-seg" role="group" aria-labelledby="lab-space-glass" data-key="spaceGlass" data-type="bool">
+                    <button type="button" data-value="false" aria-pressed="true">Bare color</button>
+                    <button type="button" data-value="true" aria-pressed="false">Liquid Glass</button>
+                  </div>
+                </div>
+              </div>
               <div class="sh-row" data-search="corner radius roundness borders">
                 <label class="sh-lab" for="radius">Corner radius</label>
                 <div class="sh-ctl">
@@ -543,15 +556,18 @@
               <div class="sh-row top" data-search="air traffic control domain route space link rule">
                 <div class="sh-lab-col">
                   <span class="sh-lab" id="lab-atc">Air Traffic Control</span>
-                  <span class="sh-dim">Automatically route matching domains or paths into a chosen Space.</span>
+                  <span class="sh-dim">Automatically open matching sites in a chosen Space.</span>
                 </div>
                 <div class="stack full-w">
-                  <div class="engine-list" id="atc-rules-list" role="list"></div>
-                  <div class="sh-card full-w" id="atc-editor" hidden>
+                  <div class="atc-list" id="atc-rules-list" role="list"></div>
+                  <div class="atc-editor" id="atc-editor" hidden>
                     <div class="engine-form-grid">
                       <input class="sh-input" id="atc-pattern" type="text" maxlength="160"
-                        placeholder="Pattern (e.g. *.github.com or docs.example/eng)" aria-label="URL or domain pattern">
-                      <select class="sh-select" id="atc-space" aria-label="Target Space"></select>
+                        placeholder="Type a site (e.g. github.com or *.github.com)" aria-label="Site or domain pattern" spellcheck="false" autocomplete="off">
+                      <div class="select-wrap">
+                        <select class="sh-select" id="atc-space" aria-label="Target Space"></select>
+                        <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
+                      </div>
                     </div>
                     <div class="clear-actions">
                       <button class="sh-btn solid" id="atc-save-btn" type="button">Save rule</button>
@@ -559,13 +575,28 @@
                       <span class="sh-dim" id="atc-err" role="status" aria-live="polite"></span>
                     </div>
                   </div>
-                  <div class="engine-form-grid">
-                    <button class="sh-btn" id="atc-add-btn" type="button">+ Add routing rule</button>
-                    <div class="sh-ctl">
+                  <div class="atc-toolbar">
+                    <button class="sh-btn" id="atc-add-btn" type="button">+ Add rule</button>
+                    <div class="atc-tester">
                       <input class="sh-input" id="atc-test-url" type="text" spellcheck="false" autocomplete="off"
                         placeholder="Test URL…" aria-label="Test routing URL">
                       <span class="sh-dim" id="atc-test-out">No match</span>
                     </div>
+                  </div>
+                </div>
+              </div>
+              <div class="sh-row" data-search="default external link route little ass space">
+                <div class="sh-lab-col">
+                  <span class="sh-lab" id="lab-atc-default">Default route for external links</span>
+                  <span class="sh-dim">Where unmatched links from other apps open.</span>
+                </div>
+                <div class="sh-ctl">
+                  <div class="select-wrap">
+                    <select class="sh-select" id="atc-default-target" aria-labelledby="lab-atc-default">
+                      <option value="little_ass">Little Ass (floating peek)</option>
+                      <option value="active">Current Space</option>
+                    </select>
+                    <kubai-icon class="select-chev" name="chevron-down" size="13"></kubai-icon>
                   </div>
                 </div>
               </div>
@@ -1425,57 +1456,141 @@
 
           <!-- 12. Import & Handover -->
           <section class="sh-pane" id="pane-import" role="tabpanel" aria-labelledby="tab-import"
-            data-title="Import &amp; Handover" data-sub="Bring your data from another browser, or take it with you."
+            data-title="Import &amp; Handover" data-sub="Bring bookmarks, history, and Spaces from another browser in one click."
             hidden>
-            <div class="sh-rows">
-              <div class="sh-row" data-search="import chrome safari dia arc zen browser">
-                <span class="sh-lab" id="lab-source">Source browser</span>
-                <div class="sh-import-browsers" role="group" aria-labelledby="lab-source">
-                  <button class="sh-import-btn" type="button" data-source="chrome" aria-pressed="false"
-                    title="Checking…" disabled><img class="sh-import-ico" src="../icons/chrome.svg" alt="" width="18"
-                      height="18"><span class="pill-name">Chrome</span></button>
-                  <button class="sh-import-btn" type="button" data-source="safari" aria-pressed="false"
-                    title="Checking…" disabled><img class="sh-import-ico" src="../icons/safari.svg" alt="" width="18"
-                      height="18"><span class="pill-name">Safari</span></button>
-                  <button class="sh-import-btn" type="button" data-source="dia" aria-pressed="false" title="Checking…"
-                    disabled><img class="sh-import-ico" src="../icons/dia.svg" alt="" width="18" height="18"><span
-                      class="pill-name">Dia</span></button>
-                  <button class="sh-import-btn" type="button" data-source="arc" aria-pressed="false" title="Checking…"
-                    disabled><img class="sh-import-ico" src="../icons/arc.svg" alt="" width="18" height="18"><span
-                      class="pill-name">Arc</span></button>
-                  <button class="sh-import-btn" type="button" data-source="zen" aria-pressed="false" title="Checking…"
-                    disabled><img class="sh-import-ico" src="../icons/zen.svg" alt="" width="18" height="18"><span
-                      class="pill-name">Zen</span></button>
+            <div class="import-shell">
+              <div class="import-source-section">
+                <div class="import-section-head" data-search="import chrome safari dia arc zen brave firefox edge browser profiles bookmarks history extensions passwords">
+                  <div class="import-section-title-wrap">
+                    <span class="sh-lab" id="lab-source">Source browser</span>
+                    <span class="sh-dim" id="import-scan-note">Checking installed browsers</span>
+                  </div>
+                  <button class="sh-btn import-rescan-btn" id="import-rescan" type="button">
+                    <kubai-icon name="rotate-cw" size="12.5"></kubai-icon>
+                    <span>Refresh</span>
+                  </button>
                 </div>
+
+                <div class="import-gallery" id="import-browser-grid" role="radiogroup" aria-labelledby="lab-source"></div>
               </div>
-              <div class="sh-row top" id="import-profiles-row" data-search="chrome profiles multi profile import spaces" hidden>
-                <div class="sh-lab-col">
-                  <span class="sh-lab" id="lab-import-profiles">Source profiles</span>
-                  <span class="sh-dim">Each selected profile maps into its own isolated Ass Profile &amp; Space.</span>
+
+              <div class="import-stage" id="import-stage" hidden>
+                <div class="import-stage-head">
+                  <div class="import-stage-brand">
+                    <span class="import-stage-ico" id="import-stage-ico" aria-hidden="true"></span>
+                    <div class="import-stage-title-col">
+                      <span class="import-stage-name" id="import-stage-name">Chrome</span>
+                      <span class="sh-dim num" id="import-stage-summary">Checking items</span>
+                    </div>
+                  </div>
+                  <div class="import-target-wrap">
+                    <kubai-icon class="import-target-ico" name="layers" size="13"></kubai-icon>
+                    <span class="import-target-badge" id="import-target-badge">Into Active Space</span>
+                  </div>
                 </div>
-                <div class="import-profiles-list" id="import-profiles-list" role="group" aria-labelledby="lab-import-profiles"></div>
-              </div>
-              <div class="sh-row" data-search="migration wizard import">
-                <span class="sh-lab">Migration wizard</span>
-                <div class="sh-ctl">
-                  <span class="sh-dim" id="import-hint">Checking which browsers are on this Mac…</span>
-                  <button class="sh-btn solid" id="import-go" type="button" disabled>Import</button>
-                </div>
-              </div>
-              <div class="sh-row" data-search="portable bundle export import ass_bundle">
-                <span class="sh-lab">Portable bundle</span>
-                <div class="sh-ctl">
-                  <span class="sh-dim">An <code>ass_bundle</code>, to move to another Mac or browser.</span>
+
+                <div class="import-safari-fda" id="import-safari-fda" role="note" hidden>
+                  <div class="import-fda-lead">
+                    <kubai-icon class="import-fda-ico" name="shield" size="16"></kubai-icon>
+                    <div class="import-fda-copy">
+                      <strong class="import-fda-title">Safari needs Full Disk Access</strong>
+                      <span class="sh-dim">Allow Ass in macOS Privacy settings and click Refresh, or import a Safari HTML bookmarks file.</span>
+                    </div>
+                  </div>
                   <div class="btn-pair">
-                    <button class="sh-btn" id="bundle-import" type="button">Import bundle</button>
-                    <button class="sh-btn" id="bundle-export" type="button">Export</button>
+                    <button class="sh-btn solid" id="import-safari-privacy" type="button">Open Privacy Settings</button>
+                    <button class="sh-btn" id="import-safari-html" type="button">Import HTML…</button>
+                  </div>
+                </div>
+
+                <div class="import-block" id="import-profiles-row" hidden>
+                  <div class="import-block-head">
+                    <span class="sh-lab" id="lab-import-profiles">Profiles</span>
+                    <span class="sh-dim" id="import-profiles-hint">Select one or more profiles</span>
+                  </div>
+                  <div class="import-profiles-list" id="import-profiles-list" role="group" aria-labelledby="lab-import-profiles"></div>
+                </div>
+
+                <div class="import-checklist-wrap" id="import-categories-wrap">
+                  <div class="import-block-head import-checklist-head">
+                    <span class="sh-lab" id="lab-import-cats">What to bring over</span>
+                    <span class="sh-dim" id="import-cats-note">Duplicates skipped automatically</span>
+                  </div>
+                  <div class="import-categories" id="import-categories" role="group" aria-labelledby="lab-import-cats"></div>
+                  <span class="sh-dim import-honest-note" id="import-honest-note" hidden></span>
+                  <div class="import-passwords-box" id="import-passwords-note" hidden>
+                    <div class="import-passwords-lead">
+                      <kubai-icon class="import-row-ico" name="lock" size="14"></kubai-icon>
+                      <div class="import-passwords-copy">
+                        <span class="import-row-title">Passwords</span>
+                        <span class="sh-dim" id="import-passwords-text">Protected in macOS Keychain. Export a CSV to import logins.</span>
+                      </div>
+                    </div>
+                    <button class="sh-btn" id="import-passwords-csv-btn" type="button">Import CSV…</button>
+                  </div>
+                </div>
+
+                <div class="import-stage-foot">
+                  <div class="import-progress-wrap" id="import-progress-wrap" hidden>
+                    <div class="import-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="import-progress-bar">
+                      <span class="import-progress-fill" id="import-progress-fill"></span>
+                    </div>
+                    <span class="sh-dim" id="import-progress-label">Preparing your data</span>
+                  </div>
+
+                  <div class="import-actions">
+                    <span class="sh-dim" id="import-hint">Ready to import into Ass.</span>
+                    <button class="sh-btn solid import-go-btn" id="import-go" type="button" disabled>Import</button>
                   </div>
                 </div>
               </div>
-              <div class="sh-row">
-                <span class="sh-lab">Result</span>
-                <span class="sh-dim" id="import-result" role="status" aria-live="polite">Nothing imported or exported
-                  yet.</span>
+
+              <div class="import-result-card" id="import-result-card" role="status" aria-live="polite" hidden>
+                <div class="import-result-head">
+                  <span class="import-result-badge" id="import-result-badge" aria-hidden="true"></span>
+                  <div class="import-result-copy">
+                    <strong class="import-result-title" id="import-result-title">Import complete</strong>
+                    <span class="sh-dim" id="import-result">Nothing imported or exported yet.</span>
+                  </div>
+                </div>
+                <div class="import-result-metrics" id="import-result-metrics"></div>
+                <div class="import-result-extensions" id="import-result-extensions" hidden></div>
+              </div>
+
+              <div class="import-handover-section">
+                <span class="import-subhead">Other import options</span>
+                <div class="sh-rows import-handover-rows">
+                  <div class="sh-row" data-search="bookmarks html safari chrome firefox export file">
+                    <div class="sh-lab-col">
+                      <span class="sh-lab">Bookmarks HTML file</span>
+                      <span class="sh-dim">Import any standard <code>bookmarks.html</code> export from Safari, Firefox, or another Mac.</span>
+                    </div>
+                    <div class="sh-ctl">
+                      <button class="sh-btn" id="import-html-btn" type="button">Import HTML…</button>
+                    </div>
+                  </div>
+                  <div class="sh-row" data-search="passwords csv chrome safari arc firefox 1password bitwarden import">
+                    <div class="sh-lab-col">
+                      <span class="sh-lab">Passwords CSV file</span>
+                      <span class="sh-dim">macOS Keychain keeps saved logins locked to their original browser. Export a CSV to bring them into Ass.</span>
+                    </div>
+                    <div class="sh-ctl">
+                      <button class="sh-btn" id="import-csv-btn" type="button">Import passwords CSV…</button>
+                    </div>
+                  </div>
+                  <div class="sh-row" data-search="portable bundle export import ass_bundle">
+                    <div class="sh-lab-col">
+                      <span class="sh-lab">Portable bundle</span>
+                      <span class="sh-dim">Move your Spaces, themes, and bookmarks between Macs using an <code>ass_bundle</code> archive.</span>
+                    </div>
+                    <div class="sh-ctl">
+                      <div class="btn-pair">
+                        <button class="sh-btn" id="bundle-import" type="button">Import bundle</button>
+                        <button class="sh-btn" id="bundle-export" type="button">Export</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -1528,24 +1643,25 @@
                     data-key="mtc_enabled"><span class="switch-thumb"></span></button>
                 </div>
               </div>
-              <div class="sh-row top" data-search="updates pq dual signed ml-dsa slh-dsa check stage install rollback feed">
-                <span class="sh-lab-wrap"><span class="sh-lab">Updates</span><button class="info-btn" type="button" data-info="updates" aria-label="About double-locked updates" aria-expanded="false">?</button></span>
-                <div class="stack">
-                  <div class="sh-ctl updater-actions">
-                    <span class="sh-dim num" id="updater-version">v0.1.0</span>
-                    <span class="sh-dim num" id="updater-feed">updates.assbrowser.com</span>
-                    <button class="sh-btn" id="updater-check" type="button">Check for updates</button>
-                    <button class="sh-btn" id="updater-stage" type="button" hidden>Download update</button>
-                    <button class="sh-btn solid" id="updater-apply" type="button" hidden>Install and relaunch…</button>
-                  </div>
-                  <div class="sh-ctl updater-feed-row">
-                    <input class="sh-input num" id="updater-feed-input" type="url" inputmode="url" spellcheck="false" autocomplete="off"
-                      placeholder="https://updates.assbrowser.com/manifest.json" aria-label="Custom HTTPS update feed URL">
-                    <button class="sh-btn" id="updater-feed-save" type="button">Use feed</button>
-                    <button class="sh-btn pq-clear-btn" id="updater-feed-reset" type="button" hidden>Default</button>
-                  </div>
-                  <span class="sh-dim">Only checks when you click — zero background requests on startup.</span>
-                  <span class="sh-dim num" id="updater-status" role="status" aria-live="polite">Not checked yet.</span>
+              <div class="sh-row" data-search="automatic updates check install background">
+                <div class="sh-lab-col">
+                  <span class="sh-lab" id="lab-auto-update">Automatic updates</span>
+                  <span class="sh-dim">Keep Ass up to date automatically.</span>
+                </div>
+                <div class="sh-ctl">
+                  <span></span>
+                  <button class="switch" id="updater-auto" type="button" role="switch" aria-checked="true" aria-labelledby="lab-auto-update">
+                    <span class="switch-thumb"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="sh-row" data-search="updates pq dual signed ml-dsa slh-dsa check stage install rollback version">
+                <span class="sh-lab-wrap"><span class="sh-lab">Updates</span><button class="info-btn" type="button" data-info="updates" aria-label="About updates" aria-expanded="false">?</button></span>
+                <div class="sh-ctl updater-actions">
+                  <span class="updater-summary">Ass <span class="num" id="updater-version">v0.1.0</span> · <span class="sh-dim" id="updater-status" role="status" aria-live="polite">Up to date</span></span>
+                  <button class="sh-btn" id="updater-check" type="button">Check for updates</button>
+                  <button class="sh-btn" id="updater-stage" type="button" hidden>Download update</button>
+                  <button class="sh-btn solid" id="updater-apply" type="button" hidden>Update ready — Restart to update</button>
                 </div>
               </div>
               <div class="sh-row" data-search="about build version engine">

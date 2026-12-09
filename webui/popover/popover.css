@@ -78,12 +78,6 @@ html[data-glass="1"] .perm-seg button[aria-pressed="true"]:not(.is-set) {
   background: var(--glass-control-active);
   box-shadow: var(--glass-shadow);
 }
-html[data-glass="1"] .site-menu {
-  background: var(--glass-well);
-  backdrop-filter: blur(28px) saturate(1.4);
-  -webkit-backdrop-filter: blur(28px) saturate(1.4);
-  box-shadow: var(--glass-shadow), var(--pop);
-}
 html[data-glass="1"] .pop-head,
 html[data-glass="1"] .ram-head { background: transparent; border-bottom-color: var(--glass-rim); }
 html[data-glass="1"] .pop-foot,
@@ -91,8 +85,7 @@ html[data-glass="1"] .site-foot { background: transparent; border-top-color: var
 html[data-glass="1"] .conn-row + .conn-row,
 html[data-glass="1"] .conn-cap,
 html[data-glass="1"] .perm-toggle { border-top-color: var(--glass-rim); }
-html[data-glass="1"] .menu-sep,
-html[data-glass="1"] .site-menu-sep { background: var(--glass-rim); }
+html[data-glass="1"] .menu-sep { background: var(--glass-rim); }
 button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; margin: 0; cursor: default; }
 :focus-visible { outline: 1px solid color-mix(in srgb, var(--ink) 36%, transparent); outline-offset: 1px; }
@@ -960,55 +953,8 @@ html.is-site body { height: auto; }
 .more-btn svg { width: 15px; height: 15px; stroke-width: 1.6; }
 .more-btn[aria-expanded="true"] { background: var(--active); color: var(--ink); }
 
-/* The … menu opens upward from its button, inside the popover. */
-.site-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  z-index: 2;
-  width: 228px;
-  padding: 4px;
-  border-radius: max(var(--radius), 10px);
-  background: var(--raised);
-  box-shadow: var(--pop);
-  outline: none;
-  transform-origin: bottom right;
-  opacity: 0;
-  transform: translateY(4px) scale(0.95);
-  pointer-events: none;
-  transition:
-    opacity var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
-}
-.site-menu[data-open="true"] {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  transition:
-    opacity var(--dur-med) var(--ease-out),
-    transform var(--dur-med) var(--ease-out);
-}
-.site-menu-item {
-  width: 100%;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  padding: 0 10px;
-  border-radius: max(calc(var(--radius) - 4px), 6px);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 450;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color var(--dur-fast) ease-out;
-}
-.site-menu-item:hover,
-.site-menu-item:focus,
-.site-menu-item:focus-visible { background: var(--active); box-shadow: none; outline: none; }
-.site-menu-item:disabled { color: var(--muted); opacity: 0.55; background: none; }
-.site-menu-sep { height: 1px; margin: 4px 8px; background: var(--line); }
+/* The … menu opens as a floating child menu widget at the click position. */
+.site-menu { display: none; }
 
 /* ==========================================================================
  * Tab memory
@@ -1239,15 +1185,9 @@ html.is-menu body { height: auto; }
       color 120ms ease-out;
   }
   .shortcut,
-  .site-menu-item,
   .ram-row,
   .menu-item {
     transition: background-color 120ms ease-out;
-  }
-  .site-menu,
-  .site-menu[data-open="true"] {
-    transform: none;
-    transition: opacity 120ms ease-out;
   }
   .ram-mb { transition: opacity 120ms ease-out; }
   .ram-bar i { transition: transform 0ms; }

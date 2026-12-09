@@ -47,8 +47,11 @@ kbd {
     animation: none !important;
     scroll-behavior: auto !important;
   }
-  .field {
+  .field, .start {
     transition-duration: 0ms;
+  }
+  body:not([data-ready]) .start {
+    transform: none;
   }
   .key, .link {
     transition-property: background-color, color, box-shadow;
@@ -71,7 +74,15 @@ body {
 }
 
 /* Nothing shows until the start page preferences are read, so nothing moves in late. */
-body:not([data-ready]) .start { visibility: hidden; }
+body:not([data-ready]) .start {
+  visibility: hidden;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+body[data-ready] .start {
+  opacity: 1;
+  transform: none;
+}
 
 .field {
   position: fixed;
@@ -127,6 +138,9 @@ body[data-photo] .clock-date { color: var(--ink); }
   gap: 28px;
   padding: 48px 24px 72px;
   min-height: 0;
+  transition:
+    opacity 240ms var(--ease-out),
+    transform 280ms var(--ease-spring);
 }
 
 .clock {

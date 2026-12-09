@@ -122,14 +122,17 @@
         </div>
 
         <div class="download-chip" hidden>
+          <span class="dl-progress" aria-hidden="true"></span>
           <button class="dl-open" data-dl-open type="button">
-            <kubai-icon class="grip-dots" name="grip-vertical" trigger="parent"></kubai-icon>
+            <span class="dl-ico" aria-hidden="true"></span>
             <span class="dl-meta">
-              <span class="dl-name" data-dl-name></span>
-              <span class="dl-size num" data-dl-size></span>
+              <span class="dl-meta-inner">
+                <span class="dl-name" data-dl-name></span>
+                <span class="dl-size num" data-dl-size></span>
+              </span>
             </span>
           </button>
-          <button class="mini-icon" data-dl-dismiss type="button" aria-label="Dismiss download" title="Dismiss">
+          <button class="mini-icon dl-dismiss" data-dl-dismiss type="button" aria-label="Dismiss download" title="Dismiss">
             <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
           </button>
         </div>

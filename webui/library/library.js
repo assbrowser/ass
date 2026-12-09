@@ -45,7 +45,7 @@ let swipeSensitivityPref = 0.72;
 const $ = (id) => document.getElementById(id);
 const send = (method, ...args) => assTheme.sendWithPromise(method, ...args);
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const TABS = ['spaces', 'history', 'bookmarks', 'downloads', 'extensions'];
+const TABS = ['spaces', 'history', 'bookmarks', 'downloads', 'routing', 'extensions'];
 const CONFIRM_MS = 4000;
 const DEBOUNCE_MS = 120;
 const MAX_SPACES = 12;
@@ -228,6 +228,15 @@ function clearScopedTheme(node) {
     bookmark: 'bookmark',
     download: 'download',
     plus: 'plus',
+    folderOpen: 'folder-open',
+    more: 'more-horizontal',
+    play: 'play',
+    check: 'check',
+    doc: 'file-text',
+    audio: 'music',
+    image: 'camera',
+    code: 'code',
+    archive: 'layers',
   };
 
   const SPACE_THEMES = [
@@ -423,10 +432,10 @@ function clearScopedTheme(node) {
         if (panel.dataset.open !== 'true') panel.hidden = true;
       };
       const onEnd = (ev) => {
-        if (ev.target === panel && (ev.propertyName === 'grid-template-rows' || ev.propertyName === 'opacity')) finish();
+        if (ev.target === panel && ev.propertyName === 'grid-template-rows') finish();
       };
       panel.addEventListener('transitionend', onEnd);
-      closeTimer = setTimeout(finish, prefersReducedMotion() ? 160 : 240);
+      closeTimer = setTimeout(finish, prefersReducedMotion() ? 160 : 260);
       return true;
     };
     opener.addEventListener('click', () => {
@@ -478,6 +487,11 @@ function clearScopedTheme(node) {
     isPrivate: false,
     activeSpaceId: 'work',
     profiles: ['Personal', 'Work'],
+    routingRules: [
+      { id: 'atc_1', pattern: '*://github.com/*', spaceId: 'work', enabled: true },
+      { id: 'atc_2', pattern: '*://linear.app/*', spaceId: 'work', enabled: true },
+    ],
+    routingDefaultTarget: 'little_ass',
     spaces: [
       { id: 'personal', name: 'Personal', icon: 'circle', profileLabel: 'Personal', themeId: 'inherit', startArt: { style: 'constellation', motion: 'gentle' }, tabs: [
         sampleTab('Inbox', 'https://mail.example.com/inbox', { pinned: true }),
@@ -523,13 +537,16 @@ function clearScopedTheme(node) {
   ];
   const MB = 1e6;
   const SAMPLE_DOWNLOADS = [
-    { id: 1, filename: 'Docker.dmg', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg', state: 'in_progress', receivedBytes: 31.2 * MB, totalBytes: 84.2 * MB, speedBytesPerSec: 1.4 * MB, timeLabel: '5:21 AM', dateLabel: 'Today', startTimeMs: NOW - 120000 },
-    { id: 2, filename: 'design-assets-v4.zip', url: 'https://www.figma.com/exports/design-assets-v4.zip', state: 'paused', receivedBytes: 38.5 * MB, totalBytes: 121 * MB, canResume: true, timeLabel: '5:12 AM', dateLabel: 'Today', startTimeMs: NOW - 900000 },
-    { id: 3, filename: 'Rust Programming Language (2nd ed).pdf', url: 'https://doc.rust-lang.org/book/book.pdf', state: 'complete', receivedBytes: 6.3 * MB, totalBytes: 6.3 * MB, canOpen: true, canShowInFolder: true, timeLabel: '5:18 AM', dateLabel: 'Today', startTimeMs: NOW - 1800000 },
-    { id: 4, filename: 'installer-helper.pkg', url: 'http://files.example-mirror.net/installer-helper.pkg', state: 'complete', receivedBytes: 2.1 * MB, totalBytes: 2.1 * MB, canOpen: true, canShowInFolder: true, isDangerous: true, dangerLabel: 'This file may harm your Mac', timeLabel: '3:47 AM', dateLabel: 'Today', startTimeMs: NOW - 7200000 },
-    { id: 5, filename: 'node-v24.1.0.pkg', url: 'https://nodejs.org/dist/v24.1.0/node-v24.1.0.pkg', state: 'interrupted', receivedBytes: 41 * MB, totalBytes: 76 * MB, canResume: true, interruptReason: 'Network error', timeLabel: '7:30 PM', dateLabel: 'Yesterday', startTimeMs: NOW - DAY_MS },
-    { id: 6, filename: 'ubuntu-26.04-desktop-arm64.iso', url: 'https://releases.ubuntu.com/26.04/ubuntu-26.04-desktop-arm64.iso', state: 'cancelled', receivedBytes: 120 * MB, totalBytes: 5800 * MB, timeLabel: '10 days ago', dateLabel: '10 days ago', startTimeMs: NOW - 10 * DAY_MS },
-  ].map((d) => ({ host: hostOf(d.url), percent: d.totalBytes > 0 ? Math.round((d.receivedBytes / d.totalBytes) * 100) : -1, ...d }));
+    { id: 1, filename: 'Docker.dmg', url: 'https://desktop.docker.com/mac/main/arm64/Docker.dmg', sourceUrl: 'https://www.docker.com/products/docker-desktop/', mimeType: 'application/x-apple-diskimage', ext: 'dmg', state: 'in_progress', receivedBytes: 31.2 * MB, totalBytes: 84.2 * MB, speedBytesPerSec: 1.4 * MB, timeLabel: '5:21 AM', dateLabel: 'Today', startTimeMs: NOW - 120000 },
+    { id: 2, filename: 'design-assets-v4.zip', url: 'https://www.figma.com/exports/design-assets-v4.zip', sourceUrl: 'https://www.figma.com/', mimeType: 'application/zip', ext: 'zip', state: 'paused', receivedBytes: 38.5 * MB, totalBytes: 121 * MB, canResume: true, timeLabel: '5:12 AM', dateLabel: 'Today', startTimeMs: NOW - 900000 },
+    { id: 3, filename: 'Rust Programming Language (2nd ed).pdf', url: 'https://doc.rust-lang.org/book/book.pdf', sourceUrl: 'https://doc.rust-lang.org/book/', mimeType: 'application/pdf', ext: 'pdf', state: 'complete', receivedBytes: 6.3 * MB, totalBytes: 6.3 * MB, canOpen: true, canShowInFolder: true, timeLabel: '5:18 AM', dateLabel: 'Today', startTimeMs: NOW - 1800000 },
+    { id: 4, filename: 'ambient-session-mix.mp3', url: 'https://media.example.com/tracks/ambient-session-mix.mp3', sourceUrl: 'https://media.example.com/', mimeType: 'audio/mpeg', ext: 'mp3', state: 'complete', receivedBytes: 9.4 * MB, totalBytes: 9.4 * MB, canOpen: true, canShowInFolder: true, timeLabel: '4:40 AM', dateLabel: 'Today', startTimeMs: NOW - 3600000 },
+    { id: 5, filename: 'screenshot-dark-2x.png', url: 'https://github.com/ass-browser/ass/raw/main/design/screenshot-dark-2x.png', sourceUrl: 'https://github.com/ass-browser/ass', mimeType: 'image/png', ext: 'png', state: 'complete', receivedBytes: 842000, totalBytes: 842000, canOpen: true, canShowInFolder: true, timeLabel: '4:02 AM', dateLabel: 'Today', startTimeMs: NOW - 5400000 },
+    { id: 6, filename: 'quarterly-report.xlsx', url: 'https://drive.example.com/files/quarterly-report.xlsx', sourceUrl: 'https://drive.example.com/', mimeType: 'application/vnd.ms-excel', ext: 'xlsx', state: 'complete', receivedBytes: 214000, totalBytes: 214000, fileExternallyRemoved: true, exists: false, timeLabel: '3:55 AM', dateLabel: 'Today', startTimeMs: NOW - 6400000 },
+    { id: 7, filename: 'installer-helper.pkg', url: 'http://files.example-mirror.net/installer-helper.pkg', sourceUrl: 'http://files.example-mirror.net/', mimeType: 'application/octet-stream', ext: 'pkg', state: 'complete', receivedBytes: 2.1 * MB, totalBytes: 2.1 * MB, canOpen: true, canShowInFolder: true, isDangerous: true, dangerLabel: 'This file may harm your Mac', timeLabel: '3:47 AM', dateLabel: 'Today', startTimeMs: NOW - 7200000 },
+    { id: 8, filename: 'node-v24.1.0.pkg', url: 'https://nodejs.org/dist/v24.1.0/node-v24.1.0.pkg', sourceUrl: 'https://nodejs.org/en/download', mimeType: 'application/octet-stream', ext: 'pkg', state: 'interrupted', receivedBytes: 41 * MB, totalBytes: 76 * MB, canResume: true, interruptReason: 'Network error', timeLabel: '7:30 PM', dateLabel: 'Yesterday', startTimeMs: NOW - DAY_MS },
+    { id: 9, filename: 'readme-notes.bin', url: 'https://example.org/files/readme-notes.bin', sourceUrl: 'https://example.org/', mimeType: 'application/octet-stream', ext: 'bin', state: 'cancelled', receivedBytes: 120 * MB, totalBytes: 580 * MB, timeLabel: '10 days ago', dateLabel: '10 days ago', startTimeMs: NOW - 10 * DAY_MS },
+  ].map((d) => ({ host: hostOf(d.url), exists: d.fileExternallyRemoved !== true, percent: d.totalBytes > 0 ? Math.round((d.receivedBytes / d.totalBytes) * 100) : -1, ...d }));
   const SAMPLE_EXTENSIONS = [
     { id: 'aeblfdkhhhdcdjpifhhbdiojplfjncoa', name: '1Password – Password Manager', shortName: '1Password', version: '8.11.16.27', description: 'Sign in to sites, generate passwords and store secure information.', enabled: true, pinned: true, mayDisable: true },
     { id: 'ddkjiahejlhfcafbddmgiahcphecmpfh', name: 'uBlock Origin Lite', shortName: 'uBlock Origin Lite', version: '2025.1124.1530', description: 'A permission-less content blocker. Blocks ads, trackers, miners and more.', enabled: true, pinned: false, mayDisable: true },
@@ -740,7 +757,10 @@ function clearScopedTheme(node) {
       const o = e.target.closest && e.target.closest('[role="option"]');
       return o && list.contains(o) ? o : null;
     };
+    const isInnerAct = (e) => Boolean(e.target.closest && e.target.closest('.lib-dl-act'));
     list.addEventListener('click', (e) => {
+      if (isInnerAct(e)) return;
+      if (list._suppressClickUntil && performance.now() < list._suppressClickUntil) return;
       const o = at(e);
       if (!o) return;
       select(o.dataset.item, false);
@@ -751,23 +771,39 @@ function clearScopedTheme(node) {
       }
     });
     list.addEventListener('dblclick', (e) => {
-      if (document.documentElement.dataset.layout === 'drawer') return;
+      if (isInnerAct(e) || document.documentElement.dataset.layout === 'drawer') return;
       const o = at(e);
       if (o && !e.metaKey && !e.ctrlKey) open(o.dataset.item, false);
     });
     list.addEventListener('mousedown', (e) => {
-      if (e.button === 1) e.preventDefault();
+      if (e.button === 1 && !isInnerAct(e)) e.preventDefault();
     });
     list.addEventListener('auxclick', (e) => {
+      if (isInnerAct(e)) return;
       const o = at(e);
       if (!o || e.button !== 1) return;
       e.preventDefault();
       open(o.dataset.item, true);
     });
     list.addEventListener('keydown', (e) => {
+      const opt = e.target.closest && e.target.closest('[role="option"]');
       const all = [...list.querySelectorAll('[role="option"]')];
-      const i = all.indexOf(e.target);
+      const i = opt ? all.indexOf(opt) : -1;
       if (i < 0) return;
+      const inAct = e.target !== opt && isInnerAct(e);
+      if (inAct) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          const acts = [...opt.querySelectorAll('.lib-dl-act:not([hidden]):not(:disabled)')];
+          const ai = acts.indexOf(e.target);
+          if (ai >= 0 && acts.length > 1) {
+            e.preventDefault();
+            const dir = (getComputedStyle(opt).direction === 'rtl' ? -1 : 1) * (e.key === 'ArrowRight' ? 1 : -1);
+            acts[(ai + dir + acts.length) % acts.length].focus();
+          }
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') return;
+      }
       if (e.key === 'Enter') {
         e.preventDefault();
         open(all[i].dataset.item, e.metaKey || e.ctrlKey);
@@ -876,6 +912,8 @@ function clearScopedTheme(node) {
         activeSpaceId: str(res.activeSpaceId),
         pinTree: Array.isArray(res.pinTree) ? res.pinTree : [],
         archivedTabs: Array.isArray(res.archivedTabs) ? res.archivedTabs : [],
+        routingRules: Array.isArray(res.routingRules) ? res.routingRules : [],
+        routingDefaultTarget: str(res.routingDefaultTarget, 'little_ass'),
         profiles: Array.isArray(res.profiles) ? res.profiles.filter((p) => typeof p === 'string' && p) : [],
         spaces: res.spaces
           .filter((s) => s && typeof s.id === 'string' && s.id)
@@ -1014,6 +1052,7 @@ function clearScopedTheme(node) {
       currentSpaces = next;
       render();
       refreshSpaceSelects();
+      if (sections.routing && sections.routing.sync) sections.routing.sync();
     }
 
     function adopt(res, at) {
@@ -3269,21 +3308,34 @@ function clearScopedTheme(node) {
   // ============================================================================
   sections.history = (() => {
     const GROUPS = ['today', 'yesterday', 'earlier'];
+    const WHEN_FILTERS = ['all', 'today', 'week', 'month'];
+    const SORTS = ['date', 'site', 'most', 'last'];
+    const SCOPES = ['history', 'closed'];
     const GROUP_LABEL = { today: 'Today', yesterday: 'Yesterday', earlier: 'Earlier' };
+    const WHEN_EMPTY = { today: 'today', week: 'this week', month: 'this month' };
+    const SAMPLE_CLOSED = [
+      { sessionId: 101, title: 'WebContents — Chromium Docs', url: 'https://chromium.googlesource.com/chromium/src/+/main/content/public/browser/', host: 'chromium.googlesource.com', timestampMs: NOW - 180000, group: 'today', groupLabel: 'Today', timeLabel: '5:15 AM' },
+      { sessionId: 102, title: 'Zen Browser Motion Specs', url: 'https://docs.zen-browser.app/', host: 'docs.zen-browser.app', timestampMs: NOW - 1400000, group: 'today', groupLabel: 'Today', timeLabel: '4:52 AM' },
+    ];
     const filter = $('history-filter');
     const scroller = $('history-scroll');
     const list = $('history-list');
     const detail = $('history-detail');
     const toolsOpen = $('history-tools-open');
+    const toolsDone = $('history-tools-done');
     const bar = $('history-clear-bar');
     const opener = $('history-clear-open');
     const closeTools = wireTools(toolsOpen, $('history-tools'));
+    if (toolsDone) toolsDone.addEventListener('click', () => { closeTools(); toolsOpen.focus(); });
     bindScrollFades(scroller, scroller, { vertical: true, horizontal: false });
     let entries = [];
+    let closedEntries = [];
     let isPrivate = false;
     let hasMore = false;
     let loaded = false;
     let view = 'all';
+    let sortBy = 'date';
+    let scope = 'history';
     let range = 'hour';
     let shownQuery = '';
     let seq = 0;
@@ -3293,8 +3345,9 @@ function clearScopedTheme(node) {
     let selected = '';
     let detailKey = null;
     let previewData = SAMPLE_HISTORY.map((e) => ({ ...e }));
+    let previewClosed = SAMPLE_CLOSED.map((e) => ({ ...e }));
     const pending = new Set();
-    const keyOf = (e) => e.url + '|' + e.visitTimeMs;
+    const keyOf = (e) => (e._closed ? ('closed:' + e.sessionId) : (e.url + '|' + e.visitTimeMs));
 
     function normalize(res) {
       const raw = res && Array.isArray(res.entries) ? res.entries : null;
@@ -3309,9 +3362,34 @@ function clearScopedTheme(node) {
             title: str(e.title),
             host: str(e.host),
             visitTimeMs: e.visitTimeMs,
+            visitCount: Math.max(1, num(e.visitCount) || 1),
             group: GROUPS.includes(e.group) ? e.group : 'earlier',
             groupLabel: str(e.groupLabel),
             dateLabel: str(e.dateLabel),
+            timeLabel: str(e.timeLabel),
+            favicon2Url: str(e.favicon2Url),
+          })),
+      };
+    }
+
+    function normalizeClosed(res) {
+      const raw = res && Array.isArray(res.entries) ? res.entries : null;
+      if (!raw) return null;
+      return {
+        isPrivate: res.isPrivate === true,
+        entries: raw
+          .filter((e) => e && Number.isInteger(e.sessionId) && typeof e.url === 'string' && e.url)
+          .map((e) => ({
+            _closed: true,
+            sessionId: e.sessionId,
+            url: e.url,
+            title: str(e.title),
+            host: str(e.host),
+            visitTimeMs: num(e.timestampMs),
+            visitCount: 1,
+            group: GROUPS.includes(e.group) ? e.group : 'today',
+            groupLabel: str(e.groupLabel, 'Recently closed'),
+            dateLabel: str(e.groupLabel, 'Today'),
             timeLabel: str(e.timeLabel),
             favicon2Url: str(e.favicon2Url),
           })),
@@ -3322,6 +3400,28 @@ function clearScopedTheme(node) {
       clearTimeout(timer);
       const q = filter.value.trim();
       const at = ++seq;
+      if (scope === 'closed') {
+        const takeClosed = (res) => {
+          const r = normalizeClosed(res);
+          if (!r) return failed('Could not load', 'no answer from the browser');
+          const needle = q.toLowerCase();
+          closedEntries = r.entries.filter((e) => !needle || [e.title, e.url, e.host].some((s) => s.toLowerCase().includes(needle)));
+          isPrivate = r.isPrivate;
+          hasMore = false;
+          shownQuery = q;
+          loaded = true;
+          render();
+        };
+        if (!live) {
+          takeClosed({ entries: previewClosed });
+          return;
+        }
+        send('ass.history.closedTabs').then(
+          (res) => { if (at === seq) takeClosed(res); },
+          (reason) => { if (at === seq) failed('Could not load', reason); },
+        );
+        return;
+      }
       const take = (res) => {
         const r = normalize(res);
         if (!r) return failed('Could not load', 'no answer from the browser');
@@ -3352,6 +3452,21 @@ function clearScopedTheme(node) {
     });
 
     function open(e, newTab) {
+      if (e._closed) {
+        if (live) {
+          send('ass.history.reopenClosedTab', { sessionId: e.sessionId }).then(() => {
+            closedEntries = closedEntries.filter((x) => x.sessionId !== e.sessionId);
+            render();
+            setStatus('saved', 'Reopened closed tab');
+          }, () => open({ ...e, _closed: false }, true));
+        } else {
+          previewClosed = previewClosed.filter((x) => x.sessionId !== e.sessionId);
+          closedEntries = closedEntries.filter((x) => x.sessionId !== e.sessionId);
+          render();
+          preview('reopens closed tab');
+        }
+        return;
+      }
       if (live) chrome.send('ass.history.open', [{ url: e.url, newTab }]);
       else preview(newTab ? 'opens in a new tab' : 'opens here');
     }
@@ -3365,13 +3480,25 @@ function clearScopedTheme(node) {
     const timeLabelOf = (e) => ((!Number.isFinite(e.visitTimeMs) || e.visitTimeMs <= 0) ? '' : e.timeLabel);
     const whenOf = (e) => [dateLabelOf(e), timeLabelOf(e)].filter(Boolean).join(', ');
 
+    function matchesWhen(e, targetView, nowMs, todayStartMs) {
+      if (targetView === 'all') return true;
+      const t = num(e.visitTimeMs);
+      if (targetView === 'today') return t ? t >= todayStartMs : e.group === 'today';
+      if (targetView === 'week') return t ? t >= nowMs - 7 * DAY_MS : (e.group === 'today' || e.group === 'yesterday');
+      if (targetView === 'month') return t ? t >= nowMs - 30 * DAY_MS : true;
+      return true;
+    }
+
     function row(e) {
       const title = titleOf(e);
       const place = e.host || e.url;
       const dl = dateLabelOf(e);
       const tl = timeLabelOf(e);
+      const subText = sortBy === 'most' && e.visitCount > 1
+        ? `${fmtNum(e.visitCount)} visits · ${place}`
+        : (e.group === 'earlier' && dl ? dl + ' · ' + place : place);
       const o = option(keyOf(e), chip([e.favicon2Url], letterOf(e.host || e.url), 'small'), title,
-        e.group === 'earlier' && dl ? dl + ' · ' + place : place, tl ? el('span', 'lib-time num', tl) : null);
+        subText, tl ? el('span', 'lib-time num', tl) : null);
       o.title = title + '\n' + e.url;
       o.setAttribute('aria-label', title + ', ' + place + (tl ? ', ' + tl : ''));
       return o;
@@ -3379,35 +3506,79 @@ function clearScopedTheme(node) {
 
     function render() {
       if (!loaded) return;
-      const all = isPrivate ? [] : entries.filter((e) => !pending.has(keyOf(e)));
+      const baseList = scope === 'closed' ? closedEntries : entries;
+      const all = isPrivate ? [] : baseList.filter((e) => !pending.has(keyOf(e)));
       toolsOpen.disabled = isPrivate;
       if (isPrivate) closeTools();
-      opener.disabled = clearing || isPrivate || (!shownQuery && all.length === 0);
+      opener.disabled = clearing || isPrivate || scope === 'closed' || (!shownQuery && all.length === 0);
       if (opener.disabled && !clearing) closeConfirm(false);
 
-      const counts = { all: all.length, today: 0, yesterday: 0, earlier: 0 };
-      for (const e of all) counts[e.group] += 1;
+      const nowMs = Date.now();
+      const dMidnight = new Date(nowMs);
+      dMidnight.setHours(0, 0, 0, 0);
+      const todayStartMs = dMidnight.getTime();
+      const counts = {
+        all: all.length,
+        today: all.filter((e) => matchesWhen(e, 'today', nowMs, todayStartMs)).length,
+        week: all.filter((e) => matchesWhen(e, 'week', nowMs, todayStartMs)).length,
+        month: all.filter((e) => matchesWhen(e, 'month', nowMs, todayStartMs)).length,
+      };
       for (const n of $('history-views').querySelectorAll('[data-n]')) n.textContent = fmtNum(counts[n.dataset.n]);
       for (const b of $('history-views').querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+      for (const b of $('history-sort').querySelectorAll('[data-sort]')) b.setAttribute('aria-pressed', String(b.dataset.sort === sortBy));
+      for (const b of $('history-scope').querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === scope));
+      filter.placeholder = scope === 'closed' ? 'Search closed tabs…' : 'Search history…';
 
-      shown = all.filter((e) => view === 'all' || e.group === view);
+      let filtered = all.filter((e) => matchesWhen(e, view, nowMs, todayStartMs));
       const groups = [];
-      for (const g of GROUPS) {
-        const inGroup = shown.filter((e) => e.group === g);
-        if (inGroup.length) groups.push(optionGroup('history-group-' + g, inGroup[0].groupLabel || GROUP_LABEL[g], inGroup.map(row)));
+      let ordered = [];
+
+      if (sortBy === 'site') {
+        const byHost = new Map();
+        for (const e of filtered) {
+          const h = e.host || 'Other';
+          if (!byHost.has(h)) byHost.set(h, []);
+          byHost.get(h).push(e);
+        }
+        const hostKeys = [...byHost.keys()].sort((a, b) => a.localeCompare(b));
+        for (const hk of hostKeys) {
+          const arr = byHost.get(hk).slice().sort((a, b) => b.visitTimeMs - a.visitTimeMs);
+          groups.push(optionGroup('history-site-' + hk.replace(/[^a-z0-9]/gi, '_'), hk, arr.map(row)));
+          ordered.push(...arr);
+        }
+      } else if (sortBy === 'most') {
+        ordered = filtered.slice().sort((a, b) => (b.visitCount - a.visitCount) || (b.visitTimeMs - a.visitTimeMs));
+        if (ordered.length) {
+          groups.push(optionGroup('history-group-most', scope === 'closed' ? 'Closed tabs' : 'Most visited', ordered.map(row)));
+        }
+      } else {
+        const sorted = filtered.slice().sort((a, b) => b.visitTimeMs - a.visitTimeMs);
+        if (sortBy === 'last') {
+          ordered = sorted;
+          if (ordered.length) {
+            groups.push(optionGroup('history-group-last', scope === 'closed' ? 'Recently closed' : 'Last visited', ordered.map(row)));
+          }
+        } else {
+          for (const g of GROUPS) {
+            const inGroup = sorted.filter((e) => e.group === g);
+            if (inGroup.length) {
+              groups.push(optionGroup('history-group-' + g, inGroup[0].groupLabel || GROUP_LABEL[g], inGroup.map(row)));
+              ordered.push(...inGroup);
+            }
+          }
+        }
       }
+      shown = ordered;
       replaceKeepingFocus(list, groups, scroller);
       updateScrollFades(scroller);
-      $('history-more').hidden = !hasMore || shown.length === 0;
+      $('history-more').hidden = !hasMore || scope === 'closed' || shown.length === 0;
 
       if (isPrivate) showEmpty('history', 'Private window', 'Pages you visit in Private windows aren’t recorded to History.');
-      else if (all.length === 0 && shownQuery) showEmpty('history', 'No history matches “' + shownQuery + '”', '');
-      else if (all.length === 0) showEmpty('history', 'No browsing history yet', '');
-      else if (shown.length === 0) showEmpty('history', view === 'earlier' ? 'No earlier visits' : 'No visits ' + GROUP_LABEL[view].toLowerCase(), '');
+      else if (all.length === 0 && shownQuery) showEmpty('history', (scope === 'closed' ? 'No closed tab matches “' : 'No history matches “') + shownQuery + '”', '');
+      else if (all.length === 0) showEmpty('history', scope === 'closed' ? 'No recently closed tabs' : 'No browsing history yet', '');
+      else if (shown.length === 0) showEmpty('history', 'No visits ' + (WHEN_EMPTY[view] || 'in this range'), '');
       else showEmpty('history', '', '');
 
-      // In view order: group by group, as drawn.
-      shown = GROUPS.flatMap((g) => shown.filter((e) => e.group === g));
       if (!shown.some((e) => keyOf(e) === selected)) selected = shown.length ? keyOf(shown[0]) : '';
       markSelected(list, selected);
       renderDetail(false);
@@ -3432,19 +3603,27 @@ function clearScopedTheme(node) {
       const title = titleOf(e);
       const c = detailCard(chip([e.favicon2Url], letterOf(e.host || e.url), 'large'), title, e.host);
       const when = whenOf(e);
-      const f = factList([['when', 'Visited', when || 'Unknown'], ['site', 'Site', e.host]]);
-      setFact(f, 'when', when);
+      const f = factList([[e._closed ? 'closed' : 'when', e._closed ? 'Closed' : 'Visited', when || 'Unknown'], ['site', 'Site', e.host]]);
+      setFact(f, e._closed ? 'closed' : 'when', when);
       setFact(f, 'site', e.host);
       const acts = el('div', 'lib-card-actions');
       const pk = actionButton('Peek', ICON.peek, () => peek(e.url));
       pk.disabled = !isWeb(e.url);
-      acts.append(
-        actionButton('Open', null, () => open(e, false), true),
-        actionButton('New tab', ICON.open, () => open(e, true)),
-        pk,
-        actionButton('Copy address', ICON.copy, () => copyUrl(e.url)),
-        actionButton('Delete visit', ICON.trash, () => remove(e)),
-      );
+      if (e._closed) {
+        acts.append(
+          actionButton('Reopen tab', null, () => open(e, false), true),
+          pk,
+          actionButton('Copy address', ICON.copy, () => copyUrl(e.url)),
+        );
+      } else {
+        acts.append(
+          actionButton('Open', null, () => open(e, false), true),
+          actionButton('New tab', ICON.open, () => open(e, true)),
+          pk,
+          actionButton('Copy address', ICON.copy, () => copyUrl(e.url)),
+          actionButton('Delete visit', ICON.trash, () => remove(e)),
+        );
+      }
       c.root.append(urlBox(e.url), f.dl, acts, spaceRow(() => e.url));
       detail.replaceChildren(c.root);
     }
@@ -3455,8 +3634,23 @@ function clearScopedTheme(node) {
     });
     for (const b of $('history-views').querySelectorAll('[data-view]')) {
       b.addEventListener('click', () => {
-        view = GROUPS.includes(b.dataset.view) ? b.dataset.view : 'all';
+        view = WHEN_FILTERS.includes(b.dataset.view) ? b.dataset.view : 'all';
         render();
+      });
+    }
+    for (const b of $('history-sort').querySelectorAll('[data-sort]')) {
+      b.addEventListener('click', () => {
+        sortBy = SORTS.includes(b.dataset.sort) ? b.dataset.sort : 'date';
+        render();
+      });
+    }
+    for (const b of $('history-scope').querySelectorAll('[data-scope]')) {
+      b.addEventListener('click', () => {
+        const nextScope = SCOPES.includes(b.dataset.scope) ? b.dataset.scope : 'history';
+        if (nextScope === scope) return;
+        scope = nextScope;
+        if (scope === 'closed') closeConfirm(false);
+        run();
       });
     }
 
@@ -3548,10 +3742,10 @@ function clearScopedTheme(node) {
         return true;
       }
       confirmCloseEnd = (ev) => {
-        if (ev.target === bar && (ev.propertyName === 'grid-template-rows' || ev.propertyName === 'opacity')) finish();
+        if (ev.target === bar && ev.propertyName === 'grid-template-rows') finish();
       };
       bar.addEventListener('transitionend', confirmCloseEnd);
-      confirmCloseTimer = setTimeout(finish, 240);
+      confirmCloseTimer = setTimeout(finish, 260);
       return true;
     }
     opener.addEventListener('click', () => (bar.dataset.open === 'true' ? closeConfirm(true) : openConfirm()));
@@ -3838,14 +4032,36 @@ function clearScopedTheme(node) {
   // ============================================================================
   sections.downloads = (() => {
     const STATES = ['in_progress', 'paused', 'complete', 'cancelled', 'interrupted'];
+    const RING_R = 15.5;
+    const RING_C = +(2 * Math.PI * RING_R).toFixed(2);
+    const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'aiff']);
+    const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v']);
+    const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'avif', 'ico', 'tiff', 'bmp']);
+    const ARCHIVE_EXTS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'dmg', 'pkg', 'iso', 'deb', 'rpm']);
+    const CODE_EXTS = new Set(['js', 'ts', 'jsx', 'tsx', 'mjs', 'cjs', 'py', 'rs', 'go', 'c', 'cpp', 'h', 'cc', 'css', 'scss', 'html', 'json', 'yaml', 'yml', 'toml', 'xml', 'sh', 'sql', 'swift', 'rb', 'php']);
+    const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'rtf', 'pages', 'numbers', 'key', 'epub']);
+
     const filter = $('downloads-filter');
     const clear = $('downloads-clear');
+    const toolsOpen = $('downloads-tools-open');
+    const toolsDone = $('downloads-tools-done');
+    const removeMissingBtn = $('downloads-remove-missing');
+    const closeTools = wireTools(toolsOpen, $('downloads-tools'));
+    if (toolsDone) toolsDone.addEventListener('click', () => { closeTools(); toolsOpen.focus(); });
     const scroller = $('downloads-scroll');
     const list = $('downloads-list');
     const detail = $('downloads-detail');
+    const exitLayer = el('div', 'dl-exit-layer');
+    exitLayer.setAttribute('aria-hidden', 'true');
+    if (scroller && !scroller.querySelector('.dl-exit-layer')) scroller.prepend(exitLayer);
     bindScrollFades(scroller, scroller, { vertical: true, horizontal: false });
+
     let items = [];
+    let statusFilter = 'all';
+    let typeFilter = 'all';
     let loaded = false;
+    let hasRenderedOnce = false;
+    let lastFilterKey = '';
     let seq = 0;
     let applied = 0;
     let clearTimer = 0;
@@ -3854,34 +4070,135 @@ function clearScopedTheme(node) {
     let detailId;
     let dref = null;
     const busy = new Set();
+    const prevStates = new Map();
+    const justCompletedTimers = new Map();
+    let contextCleanup = null;
+    let previewMenuCleanup = null;
+
+    function pauseIcon() {
+      const s = document.createElementNS(SVG_NS, 'svg');
+      s.setAttribute('viewBox', '0 0 24 24');
+      s.setAttribute('aria-hidden', 'true');
+      const p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', 'M9 6.5V17.5M15 6.5V17.5');
+      p.setAttribute('stroke-width', '2');
+      s.append(p);
+      return s;
+    }
+
+    function extOf(d) {
+      const explicit = str(d.ext).replace(/^\./, '').trim();
+      if (/^[a-z0-9]{1,4}$/i.test(explicit)) return explicit.toUpperCase();
+      const fn = str(d.filename);
+      const dot = fn.lastIndexOf('.');
+      if (dot <= 0 || dot >= fn.length - 1) return '';
+      const raw = fn.slice(dot + 1);
+      return /^[a-z0-9]{1,4}$/i.test(raw) ? raw.toUpperCase() : '';
+    }
+
+    function categoryIconFor(d, danger) {
+      if (danger) return ICON.warn;
+      const ext = extOf(d).toLowerCase();
+      const m = str(d.mimeType).toLowerCase();
+      if (m.startsWith('audio/') || AUDIO_EXTS.has(ext)) return ICON.audio;
+      if (m.startsWith('video/') || VIDEO_EXTS.has(ext)) return 'play';
+      if (m.startsWith('image/') || IMAGE_EXTS.has(ext)) return ICON.image;
+      if (ARCHIVE_EXTS.has(ext) || m.includes('zip') || m.includes('gzip') || m.includes('tar') || m.includes('diskimage')) return ICON.archive;
+      if (CODE_EXTS.has(ext)) return ICON.code;
+      if (m.startsWith('text/') || m === 'application/pdf' || DOC_EXTS.has(ext)) return ICON.doc;
+      return ICON.file;
+    }
+
+    function createDownloadBadge(size) {
+      const wrap = el('span', 'lib-dl-badge' + (size ? ' ' + size : ''));
+      wrap.setAttribute('aria-hidden', 'true');
+      const ico = el('span', 'lib-dl-ico');
+      const extPill = el('span', 'lib-dl-ext');
+      const ringSvg = document.createElementNS(SVG_NS, 'svg');
+      ringSvg.setAttribute('class', 'lib-dl-ring');
+      ringSvg.setAttribute('viewBox', '0 0 36 36');
+      const track = document.createElementNS(SVG_NS, 'circle');
+      track.setAttribute('class', 'lib-dl-ring-track');
+      track.setAttribute('cx', '18');
+      track.setAttribute('cy', '18');
+      track.setAttribute('r', String(RING_R));
+      const arc = document.createElementNS(SVG_NS, 'circle');
+      arc.setAttribute('class', 'lib-dl-ring-arc');
+      arc.setAttribute('cx', '18');
+      arc.setAttribute('cy', '18');
+      arc.setAttribute('r', String(RING_R));
+      ringSvg.append(track, arc);
+      ringSvg.setAttribute('hidden', '');
+      const chk = el('span', 'lib-dl-check');
+      chk.append(svg(ICON.check, { stroke: 2 }));
+      wrap.append(ico, extPill, ringSvg, chk);
+      return { wrap, ico, extPill, ringSvg, arc };
+    }
+
+    function syncDownloadBadge(b, d, pct, active, danger, dim) {
+      const iconName = categoryIconFor(d, danger);
+      const ext = extOf(d);
+      if (b.iconName !== iconName) {
+        b.iconName = iconName;
+        b.ico.replaceChildren(svg(iconName));
+      }
+      if (b.ext !== ext) {
+        b.ext = ext;
+        b.extPill.textContent = ext;
+        b.extPill.hidden = !ext;
+      }
+      b.wrap.dataset.danger = String(danger);
+      b.wrap.dataset.dim = String(dim);
+      b.wrap.dataset.ring = String(active);
+      const indet = active && pct < 0 && d.state === 'in_progress';
+      b.wrap.dataset.indeterminate = String(indet);
+      b.ringSvg.toggleAttribute('hidden', !active);
+      if (active) {
+        if (indet) {
+          b.arc.style.strokeDasharray = `${(RING_C * 0.28).toFixed(1)} ${(RING_C * 0.72).toFixed(1)}`;
+          b.arc.style.strokeDashoffset = '0';
+        } else {
+          const frac = Math.max(0.03, Math.min(1, (pct >= 0 ? pct : 0) / 100));
+          b.arc.style.strokeDasharray = String(RING_C);
+          b.arc.style.strokeDashoffset = (RING_C * (1 - frac)).toFixed(2);
+        }
+      }
+    }
 
     function normalize(snapshot) {
       const raw = snapshot && Array.isArray(snapshot.items) ? snapshot.items : null;
       if (!raw) return null;
       return raw
         .filter((d) => d && Number.isInteger(d.id) && STATES.includes(d.state))
-        .map((d) => ({
-          id: d.id,
-          filename: str(d.filename) || 'Untitled download',
-          url: str(d.url),
-          host: str(d.host),
-          state: d.state,
-          receivedBytes: num(d.receivedBytes),
-          totalBytes: num(d.totalBytes),
-          percent: Number.isFinite(d.percent) ? d.percent : -1,
-          speedBytesPerSec: num(d.speedBytesPerSec),
-          startTimeMs: num(d.startTimeMs),
-          timeLabel: str(d.timeLabel),
-          dateLabel: str(d.dateLabel),
-          fileExternallyRemoved: d.fileExternallyRemoved === true,
-          canOpen: d.canOpen === true,
-          canShowInFolder: d.canShowInFolder === true,
-          canResume: d.canResume === true,
-          isDangerous: d.isDangerous === true,
-          isInsecure: d.isInsecure === true,
-          dangerLabel: str(d.dangerLabel),
-          interruptReason: str(d.interruptReason),
-        }))
+        .map((d) => {
+          const externallyRemoved = d.fileExternallyRemoved === true || d.exists === false;
+          return {
+            id: d.id,
+            filename: str(d.filename) || 'Untitled download',
+            url: str(d.url),
+            sourceUrl: str(d.sourceUrl) || str(d.referrer),
+            host: str(d.host),
+            mimeType: str(d.mimeType),
+            ext: str(d.ext),
+            state: d.state,
+            receivedBytes: num(d.receivedBytes),
+            totalBytes: num(d.totalBytes),
+            percent: Number.isFinite(d.percent) ? d.percent : -1,
+            speedBytesPerSec: num(d.speedBytesPerSec),
+            startTimeMs: num(d.startTimeMs) || num(d.startedAt),
+            timeLabel: str(d.timeLabel),
+            dateLabel: str(d.dateLabel),
+            fileExternallyRemoved: externallyRemoved,
+            exists: !externallyRemoved,
+            canOpen: d.canOpen === true,
+            canShowInFolder: d.canShowInFolder === true,
+            canResume: d.canResume === true,
+            isDangerous: d.isDangerous === true,
+            isInsecure: d.isInsecure === true,
+            dangerLabel: str(d.dangerLabel),
+            interruptReason: str(d.interruptReason),
+          };
+        })
         .sort((a, b) => b.startTimeMs - a.startTimeMs);
     }
 
@@ -3890,14 +4207,16 @@ function clearScopedTheme(node) {
     const isDanger = (d) => d.isDangerous || d.isInsecure;
     const canOpenFile = (d) => d.state === 'complete' && d.canOpen && !d.fileExternallyRemoved && !d.isDangerous && !d.isInsecure;
     const canReveal = (d) => d.state === 'complete' && d.canShowInFolder && !d.fileExternallyRemoved && !d.isDangerous;
+    const canDragFile = (d) => d.state === 'complete' && !d.fileExternallyRemoved && !d.isDangerous;
     const ACTIONS = [
       { key: 'open', label: 'Open', primary: true, show: (d) => d.state === 'complete' && !d.fileExternallyRemoved, enabled: canOpenFile },
       { key: 'reveal', label: 'Show in Finder', show: (d) => d.state === 'complete' && !d.fileExternallyRemoved, enabled: canReveal },
       { key: 'pause', label: 'Pause', show: (d) => d.state === 'in_progress', enabled: () => true },
       { key: 'resume', label: 'Resume', primary: true, show: (d) => (d.state === 'paused' || d.state === 'interrupted') && d.canResume, enabled: () => true },
       { key: 'cancel', label: 'Cancel', show: isActive, enabled: () => true },
+      { key: 'deleteFile', label: 'Delete file', show: (d) => d.state === 'complete' && !d.fileExternallyRemoved, enabled: () => true },
     ];
-    const VERB = { open: 'Not opened', reveal: 'Not shown in Finder', pause: 'Not paused', resume: 'Not resumed', cancel: 'Not cancelled', remove: 'Not removed' };
+    const VERB = { open: 'Not opened', reveal: 'Not shown in Finder', pause: 'Not paused', resume: 'Not resumed', cancel: 'Not cancelled', remove: 'Not removed', deleteFile: 'Not deleted' };
 
     function bytes(raw) {
       const n = Math.max(0, Number.isFinite(raw) ? raw : 0);
@@ -3930,7 +4249,7 @@ function clearScopedTheme(node) {
         case 'paused':
           return ['Paused', sizeOf(d), pct >= 0 ? pct + '%' : ''].filter(Boolean).join(' · ');
         case 'complete':
-          if (d.fileExternallyRemoved) return 'Removed from disk';
+          if (d.fileExternallyRemoved) return 'Moved or deleted';
           return [bytes(d.totalBytes || d.receivedBytes), d.host, when(d)].filter(Boolean).join(' · ');
         case 'cancelled':
           return ['Cancelled', d.host].filter(Boolean).join(' · ');
@@ -3942,18 +4261,18 @@ function clearScopedTheme(node) {
       switch (d.state) {
         case 'in_progress': return 'Downloading';
         case 'paused': return 'Paused';
-        case 'complete': return d.fileExternallyRemoved ? 'Removed from disk' : 'Complete';
+        case 'complete': return d.fileExternallyRemoved ? 'Moved or deleted' : 'Complete';
         case 'cancelled': return 'Cancelled';
         default: return 'Failed' + (d.interruptReason ? ': ' + d.interruptReason : '');
       }
     }
 
-    function createProgressBar() {
-      const track = el('div', 'lib-progress');
+    function createProgressBar(cls = 'lib-progress', fillCls = 'lib-progress-fill') {
+      const track = el('div', cls);
       track.setAttribute('role', 'progressbar');
       track.setAttribute('aria-valuemin', '0');
       track.setAttribute('aria-valuemax', '100');
-      const fill = el('span', 'lib-progress-fill');
+      const fill = el('span', fillCls);
       track.append(fill);
       return { track, fill };
     }
@@ -3973,26 +4292,289 @@ function clearScopedTheme(node) {
       }
     }
 
+    function clearContextHighlight() {
+      if (contextCleanup) {
+        contextCleanup();
+        contextCleanup = null;
+      }
+      for (const n of document.querySelectorAll('.lib-dl.is-context-open')) {
+        n.classList.remove('is-context-open');
+      }
+    }
+
+    function closePreviewContextMenu() {
+      if (previewMenuCleanup) {
+        previewMenuCleanup();
+        previewMenuCleanup = null;
+      }
+    }
+
+    function openPreviewContextMenu(d, x, y, onClose) {
+      closePreviewContextMenu();
+      const menu = el('div', 'ass-dl-ctx-menu');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', 'Download actions');
+      menu.dataset.open = 'false';
+
+      const source = d.sourceUrl || d.url;
+      const entries = [
+        { label: 'Open', icon: ICON.open, disabled: !canOpenFile(d), run: () => act(d.id, 'open') },
+        { label: 'Show in Finder', icon: ICON.folderOpen, disabled: !canReveal(d), run: () => act(d.id, 'reveal') },
+        { label: 'Go to Download Page', icon: 'arrow-up-right', disabled: !isWeb(source), run: () => peek(source) },
+        { label: 'Copy Download Link', icon: ICON.copy, disabled: !d.url, run: () => copyUrl(d.url) },
+        { sep: true },
+        { label: 'Delete', icon: ICON.trash, disabled: isActive(d) || d.fileExternallyRemoved, run: () => act(d.id, 'deleteFile') },
+        { label: 'Remove from History', icon: ICON.close, disabled: false, run: () => act(d.id, 'remove') },
+      ];
+      const btns = [];
+      for (const item of entries) {
+        if (item.sep) {
+          const sep = el('div', 'ass-dl-ctx-sep');
+          sep.setAttribute('role', 'separator');
+          menu.append(sep);
+          continue;
+        }
+        const b = button('ass-dl-ctx-item');
+        b.setAttribute('role', 'menuitem');
+        b.disabled = Boolean(item.disabled);
+        b.append(svg(item.icon), el('span', '', item.label));
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closePreviewContextMenu();
+          item.run();
+        });
+        menu.append(b);
+        btns.push(b);
+      }
+
+      document.body.append(menu);
+      const mr = menu.getBoundingClientRect();
+      const left = Math.max(8, Math.min(x, window.innerWidth - mr.width - 8));
+      const top = Math.max(8, Math.min(y, window.innerHeight - mr.height - 8));
+      menu.style.left = Math.round(left) + 'px';
+      menu.style.top = Math.round(top) + 'px';
+      menu.style.transformOrigin = (y + mr.height > window.innerHeight - 8 ? 'bottom ' : 'top ') + (x + mr.width > window.innerWidth - 8 ? 'right' : 'left');
+      void menu.offsetHeight;
+      menu.dataset.open = 'true';
+
+      const firstEnabled = btns.find((b) => !b.disabled);
+      if (firstEnabled) firstEnabled.focus({ preventScroll: true });
+
+      const onDocDown = (ev) => {
+        if (!menu.contains(ev.target)) closePreviewContextMenu();
+      };
+      const onDocKey = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePreviewContextMenu();
+        } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          const enabled = btns.filter((b) => !b.disabled);
+          if (!enabled.length) return;
+          ev.preventDefault();
+          const idx = enabled.indexOf(document.activeElement);
+          const next = ev.key === 'ArrowDown'
+            ? (idx + 1) % enabled.length
+            : (idx - 1 + enabled.length) % enabled.length;
+          enabled[next].focus();
+        }
+      };
+      document.addEventListener('pointerdown', onDocDown, true);
+      document.addEventListener('keydown', onDocKey, true);
+      window.addEventListener('blur', closePreviewContextMenu);
+      previewMenuCleanup = () => {
+        document.removeEventListener('pointerdown', onDocDown, true);
+        document.removeEventListener('keydown', onDocKey, true);
+        window.removeEventListener('blur', closePreviewContextMenu);
+        menu.dataset.open = 'false';
+        const m = menu;
+        setTimeout(() => { if (m.parentNode) m.remove(); }, 160);
+        if (onClose) onClose();
+      };
+    }
+
+    function openContextMenu(d, rowNode, ev, anchorEl) {
+      if (!d) return;
+      clearContextHighlight();
+      if (rowNode) rowNode.classList.add('is-context-open');
+
+      let x = 0;
+      let y = 0;
+      let isKeyboard = false;
+      if (anchorEl) {
+        const rect = anchorEl.getBoundingClientRect();
+        x = Math.round(rect.left + rect.width / 2);
+        y = Math.round(rect.bottom + 4);
+        isKeyboard = ev && ev.type === 'click' ? ev.detail === 0 : true;
+      } else if (ev && ev.type === 'keydown') {
+        const rect = (rowNode || detail).getBoundingClientRect();
+        x = Math.round(rect.left + Math.min(rect.width * 0.55, 180));
+        y = Math.round(rect.top + rect.height / 2);
+        isKeyboard = true;
+      } else if (ev) {
+        isKeyboard = ev.button !== 2;
+        if (ev.clientX === 0 && ev.clientY === 0 && rowNode) {
+          const rect = rowNode.getBoundingClientRect();
+          x = Math.round(rect.left + Math.min(rect.width * 0.55, 180));
+          y = Math.round(rect.top + rect.height / 2);
+          isKeyboard = true;
+        } else {
+          x = Math.round(ev.clientX);
+          y = Math.round(ev.clientY);
+        }
+      }
+
+      if (!live) {
+        openPreviewContextMenu(d, x, y, () => {
+          if (rowNode) rowNode.classList.remove('is-context-open');
+        });
+        return;
+      }
+
+      chrome.send('ass.downloads.contextMenu', [{
+        id: d.id,
+        x,
+        y,
+        keyboard: Boolean(isKeyboard),
+      }]);
+
+      const openedAt = performance.now();
+      const onDismiss = () => clearContextHighlight();
+      const onFocus = () => {
+        if (performance.now() - openedAt > 200) onDismiss();
+      };
+      const onKey = (ke) => {
+        if (ke.key === 'Escape') onDismiss();
+      };
+      const timer = setTimeout(onDismiss, 5000);
+      document.addEventListener('pointerdown', onDismiss, { capture: true, once: true });
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('focus', onFocus);
+      if (scroller) scroller.addEventListener('scroll', onDismiss, { passive: true, once: true });
+      contextCleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener('pointerdown', onDismiss, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('focus', onFocus);
+        if (scroller) scroller.removeEventListener('scroll', onDismiss);
+      };
+    }
+
+    function triggerCompletionPulse(id, rowNode, badgeWrap) {
+      clearTimeout(justCompletedTimers.get(id));
+      if (rowNode) rowNode.classList.add('is-just-completed');
+      if (badgeWrap) badgeWrap.classList.add('is-just-completed');
+      const t = setTimeout(() => {
+        justCompletedTimers.delete(id);
+        if (rowNode) rowNode.classList.remove('is-just-completed');
+        if (badgeWrap) badgeWrap.classList.remove('is-just-completed');
+      }, 920);
+      justCompletedTimers.set(id, t);
+    }
+
     // Rows are keyed by id and updated in place: a snapshot comes with every
     // progress tick, and a rebuilt row would drop a click in flight and
     // restart its progress bar.
     const rows = new Map();
 
     function createRow(id) {
-      const chipBox = el('span', 'lib-chip-slot');
-      const root = option(String(id), chipBox, '', '');
-      root.classList.add('lib-dl');
-      const text = root.querySelector('.lib-text');
-      const name = text.querySelector('.lib-name');
+      const root = el('div', 'lib-item lib-dl');
+      root.setAttribute('role', 'option');
+      root.setAttribute('aria-selected', 'false');
+      root.tabIndex = -1;
+      root.dataset.item = String(id);
+      root.dataset.key = 'opt:' + String(id);
+
+      const badge = createDownloadBadge('');
+      const text = el('span', 'lib-text');
+      const name = el('span', 'lib-name');
       const nameStart = el('span', 'dl-name-start');
       const nameEnd = el('span', 'dl-name-end');
-      name.replaceChildren(nameStart, nameEnd);
-      const meta = text.querySelector('.lib-sub');
+      name.append(nameStart, nameEnd);
+      const sub = el('span', 'lib-sub');
       const metaText = el('span', 'num');
-      meta.append(metaText);
-      const { track: bar, fill } = createProgressBar();
-      text.append(bar);
-      const r = { root, chipBox, ext: null, lastName: null, sig: '', nameStart, nameEnd, metaText, bar, fill };
+      metaText.setAttribute('dir', 'auto');
+      sub.append(metaText);
+      text.append(name, sub);
+
+      const actions = el('div', 'lib-dl-actions');
+      const actBtn = (cls, iconNode, titleText, labelText) => {
+        const b = button('lib-dl-act' + (cls ? ' ' + cls : ''), labelText);
+        if (iconNode) b.append(iconNode);
+        if (titleText) b.title = titleText;
+        b.addEventListener('click', (ev) => ev.stopPropagation());
+        return b;
+      };
+      const btnPause = actBtn('', pauseIcon(), 'Pause', undefined);
+      const btnResume = actBtn('', svg(ICON.play, { stroke: 2, trigger: 'parent' }), 'Resume', undefined);
+      const btnCancel = actBtn('', svg(ICON.close, { stroke: 2, trigger: 'parent' }), 'Cancel', undefined);
+      const btnReveal = actBtn('', svg(ICON.folderOpen, { stroke: 2, trigger: 'parent' }), 'Show in Finder', undefined);
+      const btnRemove = actBtn('', svg(ICON.close, { stroke: 2, trigger: 'parent' }), 'Remove from history', undefined);
+      const btnRemovePill = actBtn('pill', null, 'Remove from history', 'Remove');
+      const btnMore = actBtn('', svg(ICON.more, { stroke: 2, trigger: 'parent' }), 'More actions', undefined);
+
+      btnPause.addEventListener('click', () => act(id, 'pause'));
+      btnResume.addEventListener('click', () => act(id, 'resume'));
+      btnCancel.addEventListener('click', () => act(id, 'cancel'));
+      btnReveal.addEventListener('click', () => act(id, 'reveal'));
+      btnRemove.addEventListener('click', () => act(id, 'remove'));
+      btnRemovePill.addEventListener('click', () => act(id, 'remove'));
+      btnMore.addEventListener('click', (ev) => {
+        const cur = items.find((x) => x.id === id);
+        if (cur) openContextMenu(cur, root, ev, btnMore);
+      });
+      actions.append(btnPause, btnResume, btnCancel, btnReveal, btnRemovePill, btnMore, btnRemove);
+
+      const { track: bar, fill } = createProgressBar('lib-dl-hairline', 'lib-dl-hairline-fill');
+
+      let rowDrag = null;
+      root.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 || (ev.target.closest && ev.target.closest('.lib-dl-act'))) return;
+        const cur = items.find((x) => x.id === id);
+        if (!cur || !canDragFile(cur)) return;
+        rowDrag = { id: cur.id, x: ev.clientX, y: ev.clientY, sent: false };
+      });
+      root.addEventListener('pointermove', (ev) => {
+        if (!rowDrag || rowDrag.sent) return;
+        if (Math.hypot(ev.clientX - rowDrag.x, ev.clientY - rowDrag.y) > 6) {
+          rowDrag.sent = true;
+          list._suppressClickUntil = performance.now() + 450;
+          root.classList.add('is-dragging');
+          setTimeout(() => root.classList.remove('is-dragging'), 380);
+          if (live) send('ass.downloads.startDrag', { id: rowDrag.id }).catch(() => {});
+          else preview('drags ' + (items.find((x) => x.id === rowDrag.id)?.filename || 'file'));
+          rowDrag = null;
+        }
+      });
+      const stopDrag = () => {
+        rowDrag = null;
+        root.classList.remove('is-dragging');
+      };
+      root.addEventListener('pointerup', stopDrag);
+      root.addEventListener('pointercancel', stopDrag);
+
+      root.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const cur = items.find((x) => x.id === id);
+        if (!cur) return;
+        select(String(id), false);
+        openContextMenu(cur, root, ev, null);
+      });
+      root.addEventListener('keydown', (ev) => {
+        if (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10')) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const cur = items.find((x) => x.id === id);
+          if (cur) openContextMenu(cur, root, ev, null);
+        }
+      });
+
+      root.append(badge.wrap, text, actions, bar);
+      const r = {
+        root, badge, actions, lastName: null, sig: '', nameStart, nameEnd, metaText, bar, fill,
+        btnPause, btnResume, btnCancel, btnReveal, btnRemove, btnRemovePill, btnMore,
+      };
       rows.set(id, r);
       return r;
     }
@@ -4000,26 +4582,37 @@ function clearScopedTheme(node) {
     function updateRow(r, d) {
       const active = isActive(d);
       const danger = isDanger(d);
+      const gone = d.state === 'complete' && d.fileExternallyRemoved;
+      const dim = d.state === 'cancelled' || d.state === 'interrupted' || gone;
       const isBusy = busy.has(d.id);
       const pct = active ? pctOf(d) : -2;
+      const prevState = prevStates.get(d.id);
+      prevStates.set(d.id, d.state);
+      if (hasRenderedOnce && (prevState === 'in_progress' || prevState === 'paused') && d.state === 'complete') {
+        triggerCompletionPulse(d.id, r.root, r.badge.wrap);
+      }
+
       const sig = [
-        d.filename, d.url, d.host, d.state,
-        active ? d.receivedBytes : 0, active ? d.totalBytes : d.totalBytes,
+        d.filename, d.url, d.sourceUrl, d.host, d.mimeType, d.ext, d.state,
+        active ? d.receivedBytes : 0, d.totalBytes,
         active ? d.speedBytesPerSec : 0, pct, d.startTimeMs, d.dateLabel, d.timeLabel,
-        d.fileExternallyRemoved ? 1 : 0, danger ? 1 : 0, d.dangerLabel, d.interruptReason,
-        isBusy ? 1 : 0,
+        gone ? 1 : 0, danger ? 1 : 0, d.canOpen ? 1 : 0, d.canShowInFolder ? 1 : 0,
+        d.canResume ? 1 : 0, d.dangerLabel, d.interruptReason, isBusy ? 1 : 0,
       ].join('|');
       if (r.sig === sig) return;
       r.sig = sig;
 
       r.root.dataset.state = d.state;
       r.root.dataset.danger = String(danger);
-      r.root.dataset.dim = String(d.state === 'cancelled' || d.state === 'interrupted' || (d.state === 'complete' && d.fileExternallyRemoved));
+      r.root.dataset.gone = String(gone);
+      r.root.dataset.dim = String(dim);
+      r.root.dataset.draggable = String(canDragFile(d));
+      const hoverActions = !active && !gone && !(d.state === 'interrupted' && d.canResume);
+      r.root.dataset.hoverActions = String(hoverActions);
       r.root.toggleAttribute('aria-busy', isBusy);
-      if (r.ext !== d.filename) {
-        r.ext = d.filename;
-        r.chipBox.replaceChildren(badge(d.filename, 'small'));
-      }
+
+      syncDownloadBadge(r.badge, d, pct, active, danger, dim);
+
       if (r.lastName !== d.filename) {
         r.lastName = d.filename;
         const [start, end] = splitFileName(d.filename);
@@ -4031,18 +4624,53 @@ function clearScopedTheme(node) {
       r.root.title = d.filename + (d.url ? '\n' + d.url : '');
       r.root.setAttribute('aria-label', d.filename + ', ' + meta);
       r.metaText.textContent = meta;
+
       r.bar.hidden = !active;
       if (active) {
         syncProgressBar(r.bar, r.fill, d);
         r.bar.setAttribute('aria-label', d.filename);
       }
+
+      const showPause = d.state === 'in_progress';
+      const showResume = (d.state === 'paused' || d.state === 'interrupted') && d.canResume;
+      const showCancel = active;
+      const showReveal = d.state === 'complete' && !gone;
+      const showRemovePill = gone;
+      const showRemoveIcon = !active && !gone && (d.state === 'cancelled' || (d.state === 'interrupted' && !d.canResume));
+
+      r.btnPause.hidden = !showPause;
+      r.btnPause.disabled = isBusy;
+      r.btnPause.setAttribute('aria-label', 'Pause ' + d.filename);
+
+      r.btnResume.hidden = !showResume;
+      r.btnResume.disabled = isBusy;
+      r.btnResume.setAttribute('aria-label', 'Resume ' + d.filename);
+
+      r.btnCancel.hidden = !showCancel;
+      r.btnCancel.disabled = isBusy;
+      r.btnCancel.setAttribute('aria-label', 'Cancel ' + d.filename);
+
+      r.btnReveal.hidden = !showReveal;
+      r.btnReveal.disabled = isBusy || !canReveal(d);
+      r.btnReveal.setAttribute('aria-label', 'Show ' + d.filename + ' in Finder');
+
+      r.btnRemovePill.hidden = !showRemovePill;
+      r.btnRemovePill.disabled = isBusy;
+      r.btnRemovePill.setAttribute('aria-label', 'Remove ' + d.filename);
+
+      r.btnRemove.hidden = !showRemoveIcon;
+      r.btnRemove.disabled = isBusy;
+      r.btnRemove.setAttribute('aria-label', 'Remove ' + d.filename + ' from history');
+
+      r.btnMore.setAttribute('aria-label', 'More actions for ' + d.filename);
+      r.btnMore.disabled = isBusy;
     }
 
     // The detail card is built once per selected download and updated in
     // place on every tick, for the same reason as the rows.
     function buildDetail(id) {
-      const chipSlot = el('span', 'lib-chip-slot');
-      const c = detailCard(chipSlot, '', '');
+      const badge = createDownloadBadge('large');
+      const c = detailCard(badge.wrap, '', '');
       const banner = el('div', 'lib-banner');
       banner.setAttribute('role', 'alert');
       const bannerText = el('span');
@@ -4057,13 +4685,13 @@ function clearScopedTheme(node) {
       const url = urlBox('');
       const f = factList([['status', 'Status', ''], ['size', 'Size', ''], ['from', 'From', ''], ['when', 'Started', '']]);
       const acts = el('div', 'lib-card-actions');
-      const r = { id, d: null, root: c.root, title: c.title, host: c.host, chipSlot, ext: null, banner, bannerText, meter, bar, fill, ml, mr, url, f, buttons: {} };
+      const r = { id, d: null, root: c.root, title: c.title, host: c.host, badge, banner, bannerText, meter, bar, fill, ml, mr, url, f, buttons: {} };
       for (const a of ACTIONS) {
         const b = actionButton(a.label, null, () => act(id, a.key), a.primary);
         r.buttons[a.key] = b;
         acts.append(b);
       }
-      r.peek = actionButton('Peek source', ICON.peek, () => peek(r.d.url));
+      r.peek = actionButton('Peek source', ICON.peek, () => peek(r.d.sourceUrl || r.d.url));
       r.copy = actionButton('Copy link', ICON.copy, () => copyUrl(r.d.url));
       r.remove = actionButton('Remove from list', ICON.trash, () => act(id, 'remove'));
       acts.append(r.peek, r.copy, r.remove);
@@ -4071,7 +4699,7 @@ function clearScopedTheme(node) {
       const armLibDrag = (elDrag) => {
         if (!elDrag) return;
         elDrag.addEventListener('pointerdown', (e) => {
-          if (e.button !== 0 || !live || !r.d || r.d.state !== 'complete' || r.d.fileExternallyRemoved || r.d.isDangerous) return;
+          if (e.button !== 0 || !live || !r.d || !canDragFile(r.d)) return;
           libDlDrag = { id: r.d.id, x: e.clientX, y: e.clientY, sent: false };
         });
         elDrag.addEventListener('pointermove', (e) => {
@@ -4085,9 +4713,15 @@ function clearScopedTheme(node) {
         elDrag.addEventListener('pointerup', () => { libDlDrag = null; });
         elDrag.addEventListener('pointercancel', () => { libDlDrag = null; });
       };
-      armLibDrag(chipSlot);
+      armLibDrag(badge.wrap);
       armLibDrag(c.title);
-      r.space = spaceRow(() => (r.d ? r.d.url : ''));
+      c.root.addEventListener('contextmenu', (ev) => {
+        if (ev.target.closest && ev.target.closest('.lib-url, .lib-facts dd, button, select')) return;
+        if (!r.d) return;
+        ev.preventDefault();
+        openContextMenu(r.d, rows.get(r.d.id)?.root || null, ev, null);
+      });
+      r.space = spaceRow(() => (r.d ? (r.d.sourceUrl || r.d.url) : ''));
       c.root.append(banner, meter, url, f.dl, acts, r.space);
       return r;
     }
@@ -4095,19 +4729,19 @@ function clearScopedTheme(node) {
     function updateDetail(r, d) {
       r.d = d;
       const danger = isDanger(d);
+      const active = isActive(d);
+      const gone = d.state === 'complete' && d.fileExternallyRemoved;
+      const dim = d.state === 'cancelled' || d.state === 'interrupted' || gone;
       r.root.dataset.state = d.state;
-      if (r.ext !== d.filename) {
-        r.ext = d.filename;
-        r.chipSlot.replaceChildren(badge(d.filename, 'large'));
-      }
+      syncDownloadBadge(r.badge, d, active ? pctOf(d) : -2, active, danger, dim);
       r.title.textContent = d.filename;
       r.title.title = d.filename;
       r.host.textContent = d.host;
       r.host.hidden = !d.host;
       r.banner.hidden = !danger;
       r.bannerText.textContent = danger ? metaOf(d) : '';
-      r.meter.hidden = !isActive(d);
-      if (isActive(d)) {
+      r.meter.hidden = !active;
+      if (active) {
         const pct = pctOf(d);
         syncProgressBar(r.bar, r.fill, d);
         r.bar.setAttribute('aria-label', 'Progress of ' + d.filename);
@@ -4137,7 +4771,7 @@ function clearScopedTheme(node) {
       }
       r.remove.disabled = busy.has(d.id);
       r.remove.setAttribute('aria-label', 'Remove ' + d.filename + ' from the list');
-      r.peek.disabled = !isWeb(d.url);
+      r.peek.disabled = !isWeb(d.sourceUrl || d.url);
       r.copy.disabled = !d.url;
       const sel = r.space.querySelector('select');
       if (sel && sel._sync) sel._sync();
@@ -4163,46 +4797,164 @@ function clearScopedTheme(node) {
       updateDetail(dref, d);
     }
 
+    function clearExitLayer() {
+      if (exitLayer) exitLayer.replaceChildren();
+    }
+
     function render() {
       if (!loaded) return;
       const total = items.length;
       const clearable = items.some((d) => !isActive(d));
       clear.disabled = !clearable;
       if (!clearable) disarm();
+      const missingCount = items.filter((d) => d.fileExternallyRemoved && !isActive(d)).length;
+      if (removeMissingBtn) removeMissingBtn.hidden = missingCount === 0;
+      for (const b of $('downloads-views').querySelectorAll('[data-dl-view]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.dlView === statusFilter));
+      }
+      for (const b of $('downloads-types').querySelectorAll('[data-dl-type]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.dlType === typeFilter));
+      }
+      const classify = window.assMotion && window.assMotion.classifyDownloadType
+        ? window.assMotion.classifyDownloadType
+        : (() => 'other');
+      const matchesStatus = (d) => {
+        if (statusFilter === 'active') return isActive(d);
+        if (statusFilter === 'completed') return d.state === 'complete';
+        if (statusFilter === 'failed') return d.state === 'cancelled' || d.state === 'interrupted';
+        return true;
+      };
       const q = filter.value.trim().toLowerCase();
-      shown = items.filter((d) => !q || [d.filename, d.host, d.url].some((s) => s.toLowerCase().includes(q)));
+      const filterKey = `${statusFilter}|${typeFilter}|${q}`;
+      const filterChanged = hasRenderedOnce && filterKey !== lastFilterKey;
+      lastFilterKey = filterKey;
+
+      shown = items.filter((d) => (
+        matchesStatus(d)
+        && (typeFilter === 'all' || classify(d.filename, d.mimeType) === typeFilter)
+        && (!q || [d.filename, d.host, d.url].some((s) => s.toLowerCase().includes(q)))
+      ));
+
+      const reduce = prefersReducedMotion();
+      const canAnimateRows = hasRenderedOnce && !filterChanged && !document.hidden && !reduce;
+      const prevVisibleNodes = [...list.children];
+      const prevVisibleSet = new Set(prevVisibleNodes);
+      const oldRects = new Map();
+      if (canAnimateRows) {
+        for (const n of prevVisibleNodes) oldRects.set(n, n.getBoundingClientRect());
+      }
+      if (filterChanged) clearExitLayer();
 
       const ids = new Set(items.map((d) => d.id));
-      for (const [id, r] of rows) {
-        if (!ids.has(id)) {
-          r.root.remove();
-          rows.delete(id);
+      const shownIds = new Set(shown.map((d) => d.id));
+      const nextNodes = [];
+      const enteringNodes = [];
+      for (const d of shown) {
+        let r = rows.get(d.id);
+        const isNewRow = !r;
+        if (!r) r = createRow(d.id);
+        updateRow(r, d);
+        nextNodes.push(r.root);
+        if (canAnimateRows && isNewRow) enteringNodes.push(r.root);
+      }
+
+      const nextSet = new Set(nextNodes);
+      const scrollRect = canAnimateRows && scroller ? scroller.getBoundingClientRect() : null;
+      for (const oldNode of prevVisibleNodes) {
+        if (!nextSet.has(oldNode)) {
+          if (canAnimateRows && nextNodes.length > 0 && exitLayer && scrollRect && oldNode.animate) {
+            const rect = oldRects.get(oldNode);
+            oldNode.classList.add('is-exiting');
+            oldNode.style.position = 'absolute';
+            oldNode.style.top = (rect.top - scrollRect.top + scroller.scrollTop) + 'px';
+            oldNode.style.left = (rect.left - scrollRect.left) + 'px';
+            oldNode.style.width = rect.width + 'px';
+            oldNode.style.height = rect.height + 'px';
+            exitLayer.append(oldNode);
+            const anim = oldNode.animate(
+              [
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+                { opacity: 0, transform: 'translate3d(0, -2px, 0) scale(0.975)' },
+              ],
+              { duration: 150, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' },
+            );
+            anim.onfinish = () => oldNode.remove();
+          } else {
+            oldNode.remove();
+          }
         }
       }
+      for (const [id, r] of rows) {
+        if (!ids.has(id)) {
+          clearTimeout(justCompletedTimers.get(id));
+          justCompletedTimers.delete(id);
+          prevStates.delete(id);
+          if (r.root.parentNode === list) r.root.remove();
+          rows.delete(id);
+        } else if (!shownIds.has(id) && r.root.parentNode === list) {
+          r.root.remove();
+        }
+      }
+
       // In-place reorder, so focus and hover survive a snapshot.
-      const nodes = shown.map((d) => {
-        const r = rows.get(d.id) || createRow(d.id);
-        updateRow(r, d);
-        return r.root;
-      });
-      if (list.childElementCount === 0 && nodes.length > 0) {
+      if (list.childElementCount === 0 && nextNodes.length > 0) {
         const frag = document.createDocumentFragment();
-        for (const node of nodes) frag.append(node);
+        for (const node of nextNodes) frag.append(node);
         list.append(frag);
       } else {
-        nodes.forEach((node, i) => {
+        nextNodes.forEach((node, i) => {
           if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
         });
-        while (list.children.length > nodes.length) list.lastElementChild.remove();
+        while (list.children.length > nextNodes.length) list.lastElementChild.remove();
       }
+
+      if (canAnimateRows) {
+        for (const node of enteringNodes) {
+          if (node.animate) {
+            node.animate(
+              [
+                { opacity: 0, transform: 'translate3d(0, -8px, 0) scale(0.985)' },
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+              ],
+              { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+            );
+          }
+        }
+        for (const node of nextNodes) {
+          if (!prevVisibleSet.has(node) || !node.animate) continue;
+          const prevRect = oldRects.get(node);
+          if (!prevRect) continue;
+          const nextRect = node.getBoundingClientRect();
+          const dy = prevRect.top - nextRect.top;
+          if (Math.abs(dy) >= 1) {
+            node.animate(
+              [
+                { transform: `translate3d(0, ${dy.toFixed(1)}px, 0)` },
+                { transform: 'translate3d(0, 0, 0)' },
+              ],
+              { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+            );
+          }
+        }
+      } else if (filterChanged && !reduce && !document.hidden && list.animate && nextNodes.length > 0) {
+        list.animate(
+          [
+            { opacity: 0.72, transform: 'translate3d(0, 3px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+          ],
+          { duration: 150, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+        );
+      }
+
       updateScrollFades(scroller);
-      if (!total) showEmpty('downloads', 'No downloads', '');
-      else if (!shown.length) showEmpty('downloads', 'No download matches “' + filter.value.trim() + '”', '');
+      if (!total) showEmpty('downloads', 'No downloads yet', 'Files you download from the web appear here.');
+      else if (!shown.length) showEmpty('downloads', q ? ('No download matches “' + filter.value.trim() + '”') : 'No downloads match this filter', '');
       else showEmpty('downloads', '', '');
 
       if (!shown.some((d) => d.id === selected)) selected = shown.length ? shown[0].id : null;
       markSelected(list, selected === null ? '' : String(selected));
       renderDetail(false);
+      hasRenderedOnce = true;
     }
     filter.addEventListener('input', render);
 
@@ -4234,9 +4986,10 @@ function clearScopedTheme(node) {
       const d = items.find((x) => x.id === id);
       const rule = ACTIONS.find((a) => a.key === action);
       if (!d || (rule && (!rule.show(d) || !rule.enabled(d)))) return;
-      if (action === 'remove') {
+      if (action === 'remove' || action === 'deleteFile') {
         // The selection moves to the row that takes this one's place.
-        const hadFocus = detail.contains(document.activeElement);
+        const rowNode = rows.get(id)?.root;
+        const hadFocus = detail.contains(document.activeElement) || Boolean(rowNode && rowNode.contains(document.activeElement));
         if (selected === id) {
           const i = shown.findIndex((x) => x.id === id);
           const next = shown[i + 1] || shown[i - 1];
@@ -4247,10 +5000,16 @@ function clearScopedTheme(node) {
         if (hadFocus) focusSelected(list);
       }
       if (!live) {
-        if (action === 'remove') items = items.filter((x) => x.id !== d.id);
+        if (action === 'remove' || action === 'deleteFile') items = items.filter((x) => x.id !== d.id);
         else if (PREVIEW[action]) items = items.map((x) => (x.id === d.id ? PREVIEW[action](x) : x));
         render();
-        preview(action === 'open' ? 'opens the file' : action === 'reveal' ? 'shows it in Finder' : 'not saved');
+        preview(
+          action === 'open' ? 'opens the file'
+          : action === 'reveal' ? 'shows in Finder'
+          : action === 'deleteFile' ? 'moved to Trash'
+          : action === 'remove' ? 'removed from history'
+          : 'not saved',
+        );
         return;
       }
       const marks = action !== 'open' && action !== 'reveal';
@@ -4326,8 +5085,49 @@ function clearScopedTheme(node) {
       );
     }
 
+    for (const b of $('downloads-views').querySelectorAll('[data-dl-view]')) {
+      b.addEventListener('click', () => {
+        statusFilter = b.dataset.dlView || 'all';
+        render();
+      });
+    }
+    for (const b of $('downloads-types').querySelectorAll('[data-dl-type]')) {
+      b.addEventListener('click', () => {
+        typeFilter = b.dataset.dlType || 'all';
+        render();
+      });
+    }
+    if (removeMissingBtn) {
+      removeMissingBtn.addEventListener('click', () => {
+        if (!live) {
+          items = items.filter((d) => !d.fileExternallyRemoved || isActive(d));
+          render();
+          preview('removed missing');
+          return;
+        }
+        const at = ++seq;
+        send('ass.downloads.removeMissing').then(
+          (snapshot) => {
+            if (!adopt(snapshot, at)) failed('Not removed', 'no answer from the browser');
+            else setStatus('saved', 'Removed missing files');
+          },
+          (reason) => failed('Not removed', reason),
+        );
+      });
+    }
+
     function escape(e) {
+      if (previewMenuCleanup) {
+        closePreviewContextMenu();
+        clearContextHighlight();
+        return true;
+      }
+      clearContextHighlight();
       if (disarm()) return true;
+      if (closeTools()) {
+        toolsOpen.focus();
+        return true;
+      }
       if (e.target === filter && filter.value) {
         filter.value = '';
         render();
@@ -4338,6 +5138,235 @@ function clearScopedTheme(node) {
 
     assTheme.addWebUIListener('ass-downloads-changed', (snapshot) => adopt(snapshot, ++seq));
     return { load, escape, loaded: () => loaded, refreshScrollFades: () => updateScrollFades(scroller) };
+  })();
+
+  // ============================================================================
+  // Routing (Air Traffic Control + External Link Default Target)
+  // ============================================================================
+  sections.routing = (() => {
+    const filter = $('routing-filter');
+    const scroller = $('routing-scroll');
+    const newBtn = $('routing-new');
+    const editor = $('routing-editor');
+    const patInput = $('routing-pattern');
+    const spaceSel = $('routing-space');
+    const saveBtn = $('routing-save');
+    const cancelBtn = $('routing-cancel');
+    const errEl = $('routing-err');
+    const countPill = $('routing-count');
+    const rulesList = $('routing-rules-list');
+    const defaultSel = $('routing-default-target');
+    bindScrollFades(scroller, scroller, { vertical: true, horizontal: false });
+
+    const SAMPLE_TOP = [
+      { host: 'github.com', pattern: 'github.com', title: 'GitHub', source: 'open', visitCount: 24 },
+      { host: 'figma.com', pattern: 'figma.com', title: 'Figma', source: 'history', visitCount: 15 },
+      { host: 'docs.rs', pattern: 'docs.rs', title: 'docs.rs', source: 'bookmark', visitCount: 9 },
+      { host: 'developer.apple.com', pattern: 'developer.apple.com', title: 'Apple Docs', source: 'open', visitCount: 7 },
+    ];
+    let loaded = false;
+    let editingIndex = -1;
+    let previewRules = SAMPLE_SPACES.routingRules.slice();
+    let previewDefault = SAMPLE_SPACES.routingDefaultTarget;
+
+    const getSpaces = () => (currentSpaces && Array.isArray(currentSpaces.spaces) ? currentSpaces.spaces : SAMPLE_SPACES.spaces);
+    const getRules = () => (live ? (currentSpaces && Array.isArray(currentSpaces.routingRules) ? currentSpaces.routingRules : []) : previewRules);
+    const getDefaultTarget = () => (live ? str(currentSpaces && currentSpaces.routingDefaultTarget, 'little_ass') : previewDefault);
+    const findSpace = (id) => getSpaces().find((s) => s.id === id);
+
+    function formatRulePattern(raw) {
+      let s = String(raw || '').trim();
+      s = s.replace(/^[a-z*]+:\/\//i, '');
+      if (s.endsWith('/*') && s.indexOf('/') === s.length - 2) {
+        s = s.slice(0, -2);
+      } else if (s.endsWith('/') && s.indexOf('/') === s.length - 1) {
+        s = s.slice(0, -1);
+      }
+      return s;
+    }
+
+    function saveRouting(patch) {
+      if (!live) {
+        if (Array.isArray(patch.rules)) previewRules = patch.rules;
+        if (typeof patch.defaultTarget === 'string') previewDefault = patch.defaultTarget;
+        render();
+        preview('saved in preview');
+        return Promise.resolve();
+      }
+      setStatus('saving', 'Saving…');
+      return send('ass.routing.save', patch).then(
+        (res) => {
+          if (currentSpaces && res) {
+            if (Array.isArray(res.rules)) currentSpaces.routingRules = res.rules;
+            if (typeof res.defaultTarget === 'string') currentSpaces.routingDefaultTarget = res.defaultTarget;
+          }
+          render();
+          setStatus('saved', 'Routing saved');
+        },
+        (reason) => failed('Not saved', reason),
+      );
+    }
+
+    function openEditor(index = -1, prefillPattern = '', prefillSpace = '') {
+      editingIndex = index;
+      errEl.textContent = '';
+      const spaces = getSpaces().filter((s) => !s.isDraft);
+      spaceSel.replaceChildren(...spaces.map((s) => new Option(s.name, s.id)));
+      const rules = getRules();
+      if (index >= 0 && rules[index]) {
+        patInput.value = formatRulePattern(rules[index].pattern || '');
+        if (rules[index].spaceId && spaces.some((s) => s.id === rules[index].spaceId)) spaceSel.value = rules[index].spaceId;
+      } else {
+        patInput.value = formatRulePattern(prefillPattern || '');
+        const activeId = currentSpaces && currentSpaces.activeSpaceId;
+        if (prefillSpace && spaces.some((s) => s.id === prefillSpace)) spaceSel.value = prefillSpace;
+        else if (activeId && spaces.some((s) => s.id === activeId)) spaceSel.value = activeId;
+      }
+      if (spaceSel._assSync) spaceSel._assSync();
+      editor.hidden = false;
+      newBtn.setAttribute('aria-expanded', 'true');
+      patInput.focus();
+    }
+
+    function closeEditor() {
+      editor.hidden = true;
+      editingIndex = -1;
+      newBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function loadSuggestions(query) {
+      if (!live) {
+        const needle = (query || '').toLowerCase();
+        return Promise.resolve({
+          suggestions: SAMPLE_TOP.filter((d) => !needle || d.host.includes(needle) || d.title.toLowerCase().includes(needle)),
+          topDomains: SAMPLE_TOP,
+        });
+      }
+      return send('ass.routing.suggest', { query, limit: 12 }).then(
+        (res) => res || { suggestions: [], topDomains: [] },
+        () => ({ suggestions: [], topDomains: [] }),
+      );
+    }
+
+    function render() {
+      const rules = getRules();
+      const needle = filter.value.trim().toLowerCase();
+      const visible = rules
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r }) => {
+          if (!needle) return true;
+          const displayPat = formatRulePattern(r.pattern);
+          return [displayPat, r.pattern, spaceName(r.spaceId)].some((s) => String(s || '').toLowerCase().includes(needle));
+        });
+      countPill.hidden = rules.length === 0;
+      countPill.textContent = fmtNum(rules.length) + (rules.length === 1 ? ' rule' : ' rules');
+
+      const spaces = getSpaces().filter((s) => !s.isDraft);
+      const defTarget = getDefaultTarget();
+      defaultSel.replaceChildren(
+        new Option('Little Ass (floating peek)', 'little_ass'),
+        new Option('Current Space', 'active'),
+        ...spaces.map((s) => new Option(s.name + ' Space', s.id)),
+      );
+      defaultSel.value = [...defaultSel.options].some((o) => o.value === defTarget) ? defTarget : 'little_ass';
+      if (defaultSel._assSync) defaultSel._assSync();
+
+      if (!visible.length) {
+        const empty = el('div', 'lib-routing-empty');
+        if (needle) {
+          empty.append(el('p', '', 'No route matches “' + filter.value.trim() + '”.'));
+        } else {
+          empty.append(
+            el('p', '', 'Routes send links to the space you keep them in.'),
+            el('p', '', 'Add one for a site you always open in the same place.'),
+          );
+        }
+        rulesList.replaceChildren(empty);
+      } else {
+        rulesList.replaceChildren(...visible.map(({ r, idx }) => {
+          const displayPat = formatRulePattern(r.pattern);
+          const row = el('div', 'lib-routing-row');
+          row.setAttribute('role', 'listitem');
+          const lead = el('div', 'lib-routing-row-lead');
+          const pat = el('span', 'lib-routing-pat', displayPat);
+          const sp = findSpace(r.spaceId);
+          const spPill = el('span', 'lib-routing-space-pill');
+          if (sp && window.assIcons) {
+            spPill.append(svg(SPACE_ICONS.get(SPACE_ICON_ALIASES[sp.icon] || sp.icon) || 'circle'));
+          }
+          spPill.append(document.createTextNode(sp ? sp.name : spaceName(r.spaceId)));
+          lead.append(pat, el('span', 'sh-dim', '→'), spPill);
+
+          const acts = el('div', 'lib-routing-row-acts');
+          const editBtn = actionButton('Edit', null, () => openEditor(idx));
+          const rmBtn = actionButton('Delete', null, () => saveRouting({ rules: rules.filter((_, i) => i !== idx) }));
+          const sw = button('switch');
+          sw.setAttribute('role', 'switch');
+          sw.setAttribute('aria-checked', String(r.enabled !== false));
+          sw.setAttribute('aria-label', 'Enable route ' + displayPat);
+          sw.append(el('span', 'switch-thumb'));
+          sw.addEventListener('click', () => {
+            saveRouting({ rules: rules.map((x, i) => (i === idx ? { ...x, enabled: x.enabled === false } : x)) });
+          });
+          acts.append(editBtn, rmBtn, sw);
+          row.append(lead, acts);
+          return row;
+        }));
+      }
+    }
+
+    newBtn.addEventListener('click', () => (editor.hidden ? openEditor(-1) : closeEditor()));
+    cancelBtn.addEventListener('click', closeEditor);
+    filter.addEventListener('input', render);
+    defaultSel.addEventListener('change', () => saveRouting({ defaultTarget: defaultSel.value || 'little_ass' }));
+    saveBtn.addEventListener('click', () => {
+      const pattern = formatRulePattern(patInput.value);
+      const spaceId = spaceSel.value || 'personal';
+      if (!pattern || pattern.length > 160) {
+        errEl.textContent = 'Enter a site or domain (e.g. github.com or *.github.com).';
+        return;
+      }
+      const next = getRules().slice();
+      const entry = {
+        id: (editingIndex >= 0 && next[editingIndex] && next[editingIndex].id) ? next[editingIndex].id : ('atc_' + Date.now()),
+        pattern,
+        spaceId,
+        enabled: editingIndex >= 0 && next[editingIndex] ? (next[editingIndex].enabled !== false) : true,
+      };
+      if (editingIndex >= 0 && editingIndex < next.length) next[editingIndex] = entry;
+      else next.push(entry);
+      closeEditor();
+      saveRouting({ rules: next });
+    });
+
+    if (window.assMotion && window.assMotion.PatternSuggest) {
+      window.assMotion.PatternSuggest(patInput, {
+        spaceLabel: spaceName,
+        fetchSuggestions: (q) => loadSuggestions(q),
+      });
+    }
+
+    function load() {
+      loaded = true;
+      render();
+    }
+    function sync() {
+      if (loaded) render();
+    }
+    function escape(e) {
+      if (!editor.hidden) {
+        closeEditor();
+        newBtn.focus();
+        return true;
+      }
+      if (e.target === filter && filter.value) {
+        filter.value = '';
+        render();
+        return true;
+      }
+      return false;
+    }
+    return { load, sync, escape, loaded: () => loaded, refreshScrollFades: () => updateScrollFades(scroller) };
   })();
 
   // ============================================================================

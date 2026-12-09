@@ -1785,6 +1785,13 @@ kbd {
   flex: none;
 }
 
+.ag-replay-actions .ag-btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .ag-replay-progress-wrap {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-surface="neutral">
+<html lang="en" class="is-booting">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,155 +7,463 @@
     <title>Welcome to ass</title>
     <link rel="stylesheet" href="../tokens.css">
     <link rel="stylesheet" href="../kubai-icons.css">
+    <link rel="stylesheet" href="../color-picker.css">
     <link rel="stylesheet" href="welcome.css">
     <link rel="stylesheet" href="../motion.css">
     <script src="../apply.js"></script>
     <script src="../kubai-icons.js"></script>
     <script src="../motion.js" defer></script>
+    <script src="../color-picker.js"></script>
     <script type="module" src="welcome.js"></script>
   </head>
-  <body>
-    <div class="welcome">
-      <header class="top">
-        <div class="progress" id="progress" role="progressbar" aria-label="Setup" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" aria-valuetext="Step 1 of 4">
-          <span class="bar-seg" data-on="true"></span><span class="bar-seg"></span><span class="bar-seg"></span><span class="bar-seg"></span>
-        </div>
-        <div class="top-row">
-          <span class="count num" id="count">01 / 04</span>
-          <span class="top-end">
-            <button class="link-btn" id="skip" type="button">Skip</button>
-            <button class="modal-close" type="button" data-modal-close aria-label="Close Welcome (Esc)" title="Close (Esc)"><kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon></button>
+  <body data-chapter="1" data-finishing="false">
+    <!-- Persistent Full-Bleed Dot-Art Backdrop -->
+    <canvas class="field-bg" id="field-bg" aria-hidden="true"></canvas>
+
+    <!-- Bespoke Signature Transition Overlays -->
+    <div class="iris-wipe" id="iris-wipe" aria-hidden="true"></div>
+    <div class="sheen-veil" id="sheen-veil" aria-hidden="true"></div>
+
+    <!-- Borderless Floating Controls -->
+    <header class="topbar">
+      <div class="top-spacer" aria-hidden="true"></div>
+      <div class="top-controls" role="toolbar" aria-label="Experience controls">
+        <button class="ctl-link" id="audio-toggle" type="button" aria-pressed="false" aria-label="Toggle music and sound effects">
+          <kubai-icon id="audio-ico-off" name="volume-x" stroke="1.5" trigger="parent"></kubai-icon>
+          <kubai-icon id="audio-ico-on" name="volume-2" stroke="1.5" trigger="parent" hidden></kubai-icon>
+          <span class="eq-bars" aria-hidden="true">
+            <span id="eq-1"></span>
+            <span id="eq-2"></span>
+            <span id="eq-3"></span>
           </span>
+          <span id="audio-label">Sound off</span>
+        </button>
+        <span class="ctl-sep" aria-hidden="true"></span>
+        <button class="ctl-link" id="theme-toggle" type="button" aria-pressed="false" aria-label="Toggle Light and Dark tone">
+          <kubai-icon id="theme-ico-sun" name="sun" stroke="1.5" trigger="parent"></kubai-icon>
+          <kubai-icon id="theme-ico-moon" name="moon" stroke="1.5" trigger="parent" hidden></kubai-icon>
+          <span id="theme-label">Light</span>
+        </button>
+        <span class="ctl-sep" aria-hidden="true"></span>
+        <button class="ctl-link" id="skip" type="button">Skip</button>
+        <button class="modal-close" type="button" data-modal-close aria-label="Close Welcome (Esc)" title="Close (Esc)">
+          <kubai-icon name="x" stroke="2" trigger="parent"></kubai-icon>
+        </button>
+      </div>
+    </header>
+
+    <!-- 8-Chapter Full-Window Experience -->
+    <main class="chapters" id="chapters">
+      <!-- CHAPTER 1: Overture -->
+      <section class="chapter ch-1" id="ch-1" data-chapter="1" data-active="true" data-pos="active" aria-labelledby="h-ch-1">
+        <div class="overture-stage">
+          <canvas class="overture-canvas" id="overture-canvas" aria-hidden="true"></canvas>
         </div>
-      </header>
+        <div class="overture-copy">
+          <h1 class="hero-title" id="h-ch-1">Welcome to your browser</h1>
+          <p class="hero-sub">Finally a browser you truly own: Zero trackers, zero telemetry, fully customizable and open sourced.</p>
+        </div>
+        <p class="whisper-breathe" id="overture-whisper">Click anywhere to continue…</p>
+      </section>
 
-      <main class="body">
-        <div class="steps" data-dir="forward">
-          <!-- 1. Welcome -->
-          <section class="step" id="step-1" aria-labelledby="h-1" data-active="true" data-pos="active">
-            <h1 id="h-1">Welcome to ass</h1>
-            <p class="lede">A fast, quiet browser with your colors, your layout, and AI agents only when you ask for them. Pick a look to start. Everything here can be changed later in Settings.</p>
-            <div class="group">
-              <span class="group-lab" id="lab-theme">Theme</span>
-              <div class="pills" role="group" aria-labelledby="lab-theme" id="themes">
-                <button class="pill" type="button" data-theme="system" aria-pressed="false"><span class="sw auto" aria-hidden="true"></span>System</button>
-                <button class="pill" type="button" data-theme="dark" data-ink="#ffffff" data-ground="#000000" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Dark</button>
-                <button class="pill" type="button" data-theme="light" data-ink="#000000" data-ground="#ffffff" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Light</button>
-                <button class="pill" type="button" data-theme="blueprint" data-ink="#eef4ff" data-ground="#0a1628" aria-pressed="false"><span class="sw" aria-hidden="true"></span>Blueprint</button>
+      <!-- CHAPTER 2 (Step A): Color — Dieter Rams Direct-Manipulation Studio -->
+      <section class="chapter ch-2" id="ch-2" data-chapter="2" data-active="false" data-pos="after" inert aria-labelledby="h-ch-2">
+        <div class="color-layout">
+          <div class="color-copy">
+            <h1 class="step-title" id="h-ch-2">Shape your room in two colors.</h1>
+            <p class="step-sub">Choose a curated Space pair or spin the harmonic wheel for any custom ink and ground.</p>
+            <button class="whisper-breathe btn-whisper-advance" id="btn-ch2-next" type="button">Click anywhere to continue…</button>
+          </div>
+
+          <div class="color-studio" id="color-studio" role="region" aria-label="Color studio">
+            <div class="rams-head">
+              <div class="rams-tabs" role="group" aria-label="Active color target">
+                <button class="rams-tab" type="button" data-target="ground" aria-pressed="true">Space</button>
+                <span class="rams-slash" aria-hidden="true">/</span>
+                <button class="rams-tab" type="button" data-target="ink" aria-pressed="false">Ink</button>
               </div>
-            </div>
-            <div class="group">
-              <span class="group-lab" id="lab-layout">Tabs</span>
-              <div class="choices two" role="group" aria-labelledby="lab-layout" id="layouts">
-                <button class="choice" type="button" data-layout="sidebar" aria-pressed="false">
-                  <svg class="schematic" viewBox="0 0 64 40" aria-hidden="true"><rect x="1" y="1" width="62" height="38" rx="5"></rect><path d="M18 1v38"></path><path d="M6 9h8M6 15h8M6 21h8"></path></svg>
-                  <span class="choice-title">Vertical sidebar</span>
-                  <span class="sh-dim">Tabs in a list on the left.</span>
+              <div class="rams-tools">
+                <button class="rams-tool" id="rams-system" type="button" aria-pressed="false" title="Follow macOS Light or Dark appearance">System</button>
+                <button class="rams-tool" id="rams-auto-ink" type="button" aria-pressed="true" title="Automatically balance ink contrast">Auto ink</button>
+                <button class="rams-tool rams-inspire" id="rams-inspire" type="button" aria-label="Inspire harmonic palette" title="Inspire">
+                  <kubai-icon name="star" stroke="1.5" trigger="parent"></kubai-icon>
                 </button>
-                <button class="choice" type="button" data-layout="top" aria-pressed="false">
-                  <svg class="schematic" viewBox="0 0 64 40" aria-hidden="true"><rect x="1" y="1" width="62" height="38" rx="5"></rect><path d="M1 11h62"></path><path d="M7 6h10M21 6h10M35 6h10"></path></svg>
-                  <span class="choice-title">Tabs on top</span>
-                  <span class="sh-dim">A horizontal tab strip across the top.</span>
-                </button>
               </div>
             </div>
-          </section>
 
-          <!-- 2. Bring your data -->
-          <section class="step" id="step-2" aria-labelledby="h-2" data-pos="after" inert>
-            <h1 id="h-2">Bring your data</h1>
-            <p class="lede">Choose a browser installed on this Mac to import from. No browser's data is read until you press Import.</p>
-            <div class="tiles" role="group" aria-label="Import from">
-              <button class="tile" type="button" data-source="chrome" aria-pressed="false" disabled><img src="../icons/chrome.svg" alt="" width="24" height="24"><span class="tile-name">Chrome</span><span class="badge" data-badge>Checking…</span></button>
-              <button class="tile" type="button" data-source="safari" aria-pressed="false" disabled><img src="../icons/safari.svg" alt="" width="24" height="24"><span class="tile-name">Safari</span><span class="badge" data-badge>Checking…</span></button>
-              <button class="tile" type="button" data-source="dia" aria-pressed="false" disabled><img src="../icons/dia.svg" alt="" width="24" height="24"><span class="tile-name">Dia</span><span class="badge" data-badge>Checking…</span></button>
-              <button class="tile" type="button" data-source="arc" aria-pressed="false" disabled><img src="../icons/arc.svg" alt="" width="24" height="24"><span class="tile-name">Arc</span><span class="badge" data-badge>Checking…</span></button>
-              <button class="tile" type="button" data-source="zen" aria-pressed="false" disabled><img src="../icons/zen.svg" alt="" width="24" height="24"><span class="tile-name">Zen</span><span class="badge" data-badge>Checking…</span></button>
-              <button class="tile fresh" type="button" data-source="fresh" aria-pressed="true">
-                <kubai-icon name="plus" stroke="1.5" trigger="parent"></kubai-icon>
-                <span class="tile-name">Start fresh</span><span class="badge">Nothing imported</span>
-              </button>
+            <div class="rams-wheel-wrap" id="rams-wheel-wrap">
+              <canvas class="rams-wheel" id="rams-wheel" aria-label="Harmonic color wheel"></canvas>
+              <div class="rams-orb rams-orb-ground" id="rams-orb-ground" aria-hidden="true"></div>
+              <div class="rams-orb rams-orb-ink" id="rams-orb-ink" aria-hidden="true"></div>
             </div>
-            <div class="import-profiles-wrap" id="import-profiles-row" hidden>
-              <span class="sh-dim" id="lab-welcome-profiles">Profiles to import (each gets its own Ass Profile &amp; Space):</span>
-              <div class="import-profiles-list" id="import-profiles-list" role="group" aria-labelledby="lab-welcome-profiles"></div>
-            </div>
-            <div class="row-actions">
-              <button class="sh-btn solid" id="import-go" type="button" disabled>Import</button>
-              <span class="sh-dim" id="import-result" role="status" aria-live="polite">Starting fresh. You can import later from Settings.</span>
-            </div>
-          </section>
 
-          <!-- 3. Speed & Shield -->
-          <section class="step" id="step-3" aria-labelledby="h-3" data-pos="after" inert>
-            <h1 id="h-3">Speed &amp; Native Shield</h1>
-            <p class="lede">Shield level, sleeping tabs and copying. Each can be changed later in Settings.</p>
-            <div class="sh-rows">
-              <div class="sh-row">
-                <span class="sh-lab" id="lab-shield">Shield</span>
-                <div class="sh-seg" role="group" aria-labelledby="lab-shield" data-key="shield_level">
-                  <button type="button" data-value="standard" aria-pressed="false">Standard</button>
-                  <button type="button" data-value="strict" aria-pressed="false">Strict</button>
-                  <button type="button" data-value="off" aria-pressed="false">Off</button>
-                </div>
-              </div>
-              <div class="sh-row">
-                <span class="sh-lab" id="lab-sleep">Sleeping tabs</span>
-                <div class="sh-seg" role="group" aria-labelledby="lab-sleep" data-key="sleep_policy">
-                  <button type="button" data-value="aggressive" aria-pressed="false">Save most memory</button>
-                  <button type="button" data-value="balanced" aria-pressed="false">Balanced</button>
-                  <button type="button" data-value="conservative" aria-pressed="false">Keep awake</button>
-                </div>
-              </div>
-              <div class="sh-row">
-                <span class="sh-lab" id="lab-clean">Copy Clean URL</span>
-                <div class="sh-ctl">
-                  <kbd>⌘⇧C</kbd>
-                  <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-clean" data-key="copy_clean_url"><span class="switch-thumb"></span></button>
-                </div>
-              </div>
-              <div class="sh-row">
-                <span class="sh-lab" id="lab-md">Copy for AI</span>
-                <div class="sh-ctl">
-                  <kbd>⌘⇧A</kbd>
-                  <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="lab-md" data-key="copy_markdown"><span class="switch-thumb"></span></button>
-                </div>
-              </div>
+            <div class="rams-luma-track" id="rams-luma-track" role="slider" aria-label="Lightness" aria-valuemin="2" aria-valuemax="99" aria-valuenow="50" tabindex="0">
+              <div class="rams-luma-fill" id="rams-luma-fill"></div>
+              <div class="rams-luma-thumb" id="rams-luma-thumb"></div>
             </div>
-          </section>
 
-          <!-- 4. Agents -->
-          <section class="step" id="step-4" aria-labelledby="h-4" data-pos="after" inert>
-            <h1 id="h-4">Human + Local AI Agents</h1>
-            <p class="lede">An AI agent on this Mac can work in tabs of its own while you watch. It stays off unless you turn it on.</p>
-            <div class="choices two" role="radiogroup" aria-label="AI agents" id="agent-choice">
-              <button class="choice" type="button" role="radio" data-agents="off" aria-checked="true">
-                <span class="choice-title">Keep off <span class="tag">Default</span></span>
-                <span class="sh-dim">No socket is opened. No program can drive ass.</span>
-              </button>
-              <button class="choice" type="button" role="radio" data-agents="on" aria-checked="false">
-                <span class="choice-title">Enable local agents <span class="tag">Opt-in</span></span>
-                <span class="sh-dim">Finishing opens AI Agents, where you turn on the switch and connect a client.</span>
-              </button>
-            </div>
-            <ul class="facts">
-              <li><span class="fact-num num">01</span><span class="sh-dim">A local socket readable by your user only (0600). No network port.</span></li>
-              <li><span class="fact-num num">02</span><span class="sh-dim">Every new client waits for your approval.</span></li>
-              <li><span class="fact-num num">03</span><span class="sh-dim">Take any agent tab back with one click, or stop all agents at once.</span></li>
-            </ul>
-          </section>
+            <div class="rams-swatches" id="rams-swatches" role="group" aria-label="Curated Space palettes"></div>
+            <p class="rams-space-name" id="rams-space-name">System</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 3 (Step B): Vibe — Edge-to-Edge Art + Aligned Feathered Blur Bar -->
+      <section class="chapter ch-3" id="ch-3" data-chapter="3" data-active="false" data-pos="after" inert aria-labelledby="h-ch-3">
+        <div class="vibe-head">
+          <h1 class="step-title" id="h-ch-3">Pick the atmosphere of your new tab.</h1>
+          <p class="step-sub">Every artwork breathes in monochrome dots across your entire window.</p>
         </div>
 
-        <aside class="art" aria-hidden="true">
-          <canvas id="scene"></canvas>
+        <div class="vibe-bottom-scrim" aria-hidden="true"></div>
+
+        <div class="vibe-gallery-wrap">
+          <div class="vibe-gallery" id="vibe-gallery" role="group" aria-label="Start page artworks"></div>
+          <button class="btn-hairline" id="btn-ch3-next" type="button">
+            <span>Continue</span>
+            <svg class="hairline-arrow" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M10 5l4 4-4 4"></path></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- CHAPTER 4 (Step C): Layout — Full-Viewport Live Morph, Click Chooses & Advances -->
+      <section class="chapter ch-4" id="ch-4" data-chapter="4" data-active="false" data-pos="after" inert aria-labelledby="h-ch-4" data-layout="sidebar">
+        <aside class="layout-real-sidebar" id="layout-real-sidebar" aria-label="Vertical sidebar preview">
+          <div class="real-side-head">
+            <div class="real-tl">
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+            </div>
+            <div class="real-nav-icons">
+              <span class="real-icon-btn"><kubai-icon name="chevron-left" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="chevron-right" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="rotate-cw" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="sidebar" stroke="1.5"></kubai-icon></span>
+            </div>
+          </div>
+          <div class="real-addr">
+            <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+            <span>Search or enter address</span>
+          </div>
+          <div class="real-pins-row" aria-hidden="true">
+            <span class="real-pin"><kubai-icon name="bookmark" stroke="1.5"></kubai-icon></span>
+            <span class="real-pin"><kubai-icon name="book-open" stroke="1.5"></kubai-icon></span>
+            <span class="real-pin"><kubai-icon name="folder" stroke="1.5"></kubai-icon></span>
+          </div>
+          <div class="real-space-header">
+            <span class="space-label-sync">System</span>
+            <span class="num">3 tabs</span>
+          </div>
+          <div class="real-tab is-active">
+            <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+            <span>Start</span>
+          </div>
+          <div class="real-tab"><kubai-icon name="file-text" stroke="1.5"></kubai-icon><span>Architecture Notes</span></div>
+          <div class="real-tab"><kubai-icon name="bookmark" stroke="1.5"></kubai-icon><span>Reading List</span></div>
+
+          <div class="real-side-dock">
+            <kubai-icon name="library" stroke="1.5"></kubai-icon>
+            <div class="dock-dots">
+              <span class="dock-dot is-on"></span>
+              <span class="dock-dot"></span>
+              <span class="dock-dot"></span>
+            </div>
+            <kubai-icon name="plus" stroke="1.5"></kubai-icon>
+          </div>
         </aside>
-      </main>
 
-      <footer class="nav">
-        <button class="sh-btn" id="back" type="button" disabled>Back</button>
-        <span class="sh-dim hint" id="note" role="status" aria-live="polite"><kbd>←</kbd> <kbd>→</kbd> to move</span>
-        <button class="sh-btn solid next" id="next" type="button">Continue</button>
-      </footer>
-    </div>
+        <header class="layout-real-top" id="layout-real-top" aria-label="Tabs on top preview">
+          <div class="layout-top-strip">
+            <div class="real-tl">
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+            </div>
+            <div class="top-tabs-list">
+              <div class="top-tab is-active">
+                <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+                <span>Start</span>
+              </div>
+              <div class="top-tab"><span>Architecture Notes</span></div>
+              <div class="top-tab"><span>Reading List</span></div>
+            </div>
+          </div>
+          <div class="layout-top-bar">
+            <div class="real-nav-icons">
+              <span class="real-icon-btn"><kubai-icon name="chevron-left" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="chevron-right" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="rotate-cw" stroke="1.5"></kubai-icon></span>
+            </div>
+            <div class="top-addr-pill">
+              <kubai-icon name="search" stroke="1.5"></kubai-icon>
+              <span>Search or enter address</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="layout-center-stage" id="layout-center-stage" data-layout="sidebar">
+          <h1 class="step-title" id="h-ch-4">Choose where your tabs live.</h1>
+          <div class="type-choices" id="layout-choices" role="group" aria-label="Tab layout">
+            <button class="type-choice" type="button" data-layout="sidebar" aria-pressed="true">Vertical sidebar</button>
+            <span class="type-slash" aria-hidden="true">/</span>
+            <button class="type-choice" type="button" data-layout="top" aria-pressed="false">Tabs on top</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 5 (Step D): Material — Full-Viewport Live Ass Chrome (Bare vs Liquid Glass) -->
+      <section class="chapter ch-5" id="ch-5" data-chapter="5" data-active="false" data-pos="after" inert aria-labelledby="h-ch-5" data-layout="sidebar" data-glass="false">
+        <aside class="layout-real-sidebar mat-real-chrome" id="mat-real-sidebar" aria-label="Material sidebar preview">
+          <div class="real-side-head">
+            <div class="real-tl">
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+            </div>
+            <div class="real-nav-icons">
+              <span class="real-icon-btn"><kubai-icon name="chevron-left" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="chevron-right" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="rotate-cw" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="sidebar" stroke="1.5"></kubai-icon></span>
+            </div>
+          </div>
+          <div class="real-addr">
+            <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+            <span>Search or enter address</span>
+          </div>
+          <div class="real-pins-row" aria-hidden="true">
+            <span class="real-pin"><kubai-icon name="bookmark" stroke="1.5"></kubai-icon></span>
+            <span class="real-pin"><kubai-icon name="book-open" stroke="1.5"></kubai-icon></span>
+            <span class="real-pin"><kubai-icon name="folder" stroke="1.5"></kubai-icon></span>
+          </div>
+          <div class="real-space-header">
+            <span class="space-label-sync">System</span>
+            <span class="num">3 tabs</span>
+          </div>
+          <div class="real-tab is-active">
+            <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+            <span>Start</span>
+          </div>
+          <div class="real-tab"><kubai-icon name="file-text" stroke="1.5"></kubai-icon><span>Architecture Notes</span></div>
+          <div class="real-tab"><kubai-icon name="bookmark" stroke="1.5"></kubai-icon><span>Reading List</span></div>
+
+          <div class="real-side-dock">
+            <kubai-icon name="library" stroke="1.5"></kubai-icon>
+            <div class="dock-dots">
+              <span class="dock-dot is-on"></span>
+              <span class="dock-dot"></span>
+              <span class="dock-dot"></span>
+            </div>
+            <kubai-icon name="plus" stroke="1.5"></kubai-icon>
+          </div>
+        </aside>
+
+        <header class="layout-real-top mat-real-chrome" id="mat-real-top" aria-label="Material tabs on top preview">
+          <div class="layout-top-strip">
+            <div class="real-tl">
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+              <span class="tl-dot"></span>
+            </div>
+            <div class="top-tabs-list">
+              <div class="top-tab is-active">
+                <svg class="ico-sm" viewBox="0 0 22 20" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.00,11.69L20.96,10.11L20.85,8.94L20.65,7.91L20.39,6.98L20.04,6.12L19.63,5.34L19.14,4.63L18.58,3.99L17.95,3.42L17.25,2.92L16.48,2.50L15.64,2.15L14.72,1.88L13.71,1.68L12.56,1.56L11.00,1.53L9.44,1.56L8.29,1.68L7.28,1.88L6.36,2.15L5.52,2.50L4.75,2.92L4.05,3.42L3.42,3.99L2.86,4.63L2.37,5.34L1.96,6.12L1.61,6.98L1.35,7.91L1.15,8.94L1.04,10.11L1.00,11.69L1.02,12.55L1.06,13.21L1.14,13.81L1.24,14.36L1.38,14.88L1.54,15.36L1.73,15.81L1.95,16.23L2.20,16.62L2.47,16.97L2.77,17.28L3.10,17.56L3.45,17.80L3.83,18.01L4.23,18.18L4.66,18.31L5.13,18.41L5.65,18.46L6.36,18.47L6.97,18.45L7.48,18.39L7.94,18.29L8.36,18.14L8.76,17.97L9.13,17.75L9.48,17.50L9.80,17.21L10.09,16.89L10.36,16.53L10.60,16.14L10.81,15.71L11.00,15.25L11.19,15.71L11.40,16.14L11.64,16.53L11.91,16.89L12.20,17.21L12.52,17.50L12.87,17.75L13.24,17.97L13.64,18.14L14.06,18.29L14.52,18.39L15.03,18.45L15.64,18.47L16.35,18.46L16.87,18.41L17.34,18.31L17.77,18.18L18.17,18.01L18.55,17.80L18.90,17.56L19.23,17.28L19.53,16.97L19.80,16.62L20.05,16.23L20.27,15.81L20.46,15.36L20.62,14.88L20.76,14.36L20.86,13.81L20.94,13.21L20.98,12.55Z"></path></svg>
+                <span>Start</span>
+              </div>
+              <div class="top-tab"><span>Architecture Notes</span></div>
+              <div class="top-tab"><span>Reading List</span></div>
+            </div>
+          </div>
+          <div class="layout-top-bar">
+            <div class="real-nav-icons">
+              <span class="real-icon-btn"><kubai-icon name="chevron-left" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="chevron-right" stroke="1.5"></kubai-icon></span>
+              <span class="real-icon-btn"><kubai-icon name="rotate-cw" stroke="1.5"></kubai-icon></span>
+            </div>
+            <div class="top-addr-pill">
+              <kubai-icon name="search" stroke="1.5"></kubai-icon>
+              <span>Search or enter address</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="layout-center-stage mat-center-stage" id="mat-center-stage" data-layout="sidebar">
+          <h1 class="step-title" id="h-ch-5">How light meets your chrome.</h1>
+          <div class="type-choices mat-choices" id="mat-choices" role="group" aria-label="Chrome material">
+            <button class="type-choice" type="button" data-material="bare" aria-pressed="true">Bare color</button>
+            <span class="type-slash" aria-hidden="true">/</span>
+            <button class="type-choice" type="button" data-material="glass" aria-pressed="false">Liquid glass</button>
+          </div>
+          <p class="mat-caption" id="mat-caption">Solid paper matte with a crisp hairline edge.</p>
+        </div>
+      </section>
+
+      <!-- CHAPTER 6: Broad Zero-Jitter Browser Import Studio -->
+      <section class="chapter ch-6" id="ch-6" data-chapter="6" data-active="false" data-pos="after" inert aria-labelledby="h-ch-6">
+        <div class="import-studio" id="import-studio" data-phase="select">
+          <h1 class="step-title" id="h-ch-6">Bring your world with you.</h1>
+
+          <div class="import-deck">
+            <!-- Phase 6a: Browser Picker -->
+            <div class="import-phase import-phase-select" id="import-phase-select">
+              <div class="browser-grid" id="browser-grid" role="group" aria-label="Browsers on this Mac"></div>
+              <p class="import-whisper num" id="import-whisper" role="status" aria-live="polite">Nothing is read until you choose a browser.</p>
+              <div class="imp-foot-actions imp-foot-tight">
+                <button class="btn-whisper" id="btn-pick-html" type="button">Bookmarks HTML…</button>
+                <span class="ctl-sep" aria-hidden="true"></span>
+                <button class="btn-whisper" id="btn-pick-csv" type="button">Passwords CSV…</button>
+                <span class="ctl-sep" aria-hidden="true"></span>
+                <button class="btn-whisper" id="btn-import-skip" type="button">Start fresh</button>
+              </div>
+            </div>
+
+            <!-- Phase 6b: Discovered Profiles & Data Studio -->
+            <div class="import-phase import-phase-configure" id="import-phase-configure" hidden>
+              <div class="imp-source-bar">
+                <div class="imp-source-id">
+                  <span class="imp-chosen-icon-wrap" id="imp-chosen-icon-wrap" aria-hidden="true"></span>
+                  <span class="imp-chosen-title" id="imp-chosen-title">Chrome</span>
+                  <span class="imp-chosen-summary num" id="imp-chosen-summary"></span>
+                </div>
+                <button class="btn-whisper" id="btn-change-browser" type="button">Change browser</button>
+              </div>
+
+              <div class="imp-tcc-note" id="imp-tcc-banner" hidden>
+                <p class="imp-tcc-copy">macOS shields Safari’s library until Ass has Full Disk Access.</p>
+                <div class="imp-tcc-actions">
+                  <button class="btn-whisper" id="btn-safari-privacy" type="button">Open System Settings</button>
+                  <button class="btn-whisper" id="btn-safari-html" type="button">Bookmarks HTML…</button>
+                  <button class="btn-whisper" id="btn-safari-rescan" type="button">Refresh</button>
+                </div>
+              </div>
+
+              <div class="imp-columns" id="imp-columns">
+                <div class="imp-col">
+                  <h2 class="imp-col-title">Profiles discovered</h2>
+                  <div class="imp-profiles-list" id="imp-profiles-list"></div>
+                </div>
+
+                <div class="imp-col">
+                  <h2 class="imp-col-title">What to bring over</h2>
+                  <div class="imp-types-list" id="imp-types-list"></div>
+                </div>
+              </div>
+
+              <p class="imp-inline-note num" id="imp-inline-note" role="status" aria-live="polite" hidden></p>
+
+              <div class="imp-foot-actions">
+                <button class="btn-hairline" id="btn-import-run" type="button">
+                  <span id="btn-import-run-label">Import selected</span>
+                  <svg class="hairline-arrow" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M10 5l4 4-4 4"></path></svg>
+                </button>
+                <button class="btn-whisper" id="btn-import-skip-2" type="button">Start fresh</button>
+              </div>
+            </div>
+
+            <!-- Phase 6c: Silky Orbital Absorption -->
+            <div class="import-phase import-phase-transfer" id="import-phase-transfer" hidden>
+              <div class="import-orbit-box">
+                <canvas class="import-orbit-canvas" id="import-orbit-canvas" aria-hidden="true"></canvas>
+                <span class="imp-transfer-icon" id="imp-transfer-icon-wrap" aria-hidden="true"></span>
+              </div>
+              <p class="import-whisper num" id="import-transfer-status" role="status" aria-live="polite">Bringing your world into Ass…</p>
+              <div class="imp-ext-links" id="imp-transfer-extensions" hidden></div>
+              <button class="btn-hairline" id="btn-ch6-next" type="button" hidden>
+                <span>Continue</span>
+                <svg class="hairline-arrow" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M10 5l4 4-4 4"></path></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 7: Values Story — 6 Pixel-Aligned Chapters, Zero Jargon, Zero Orb -->
+      <section class="chapter ch-7" id="ch-7" data-chapter="7" data-active="false" data-pos="after" inert aria-labelledby="h-ch-7">
+        <canvas class="values-canvas" id="values-canvas" aria-hidden="true"></canvas>
+
+        <div class="values-stage" id="values-stage">
+          <div class="values-row-eyebrow" id="h-ch-7">
+            <span class="values-anchor">Built for</span>
+          </div>
+
+          <div class="values-row-word" id="values-slot">
+            <span class="value-word" data-val="1" data-active="true">silence.</span>
+            <span class="value-word" data-val="2" data-active="false">speed.</span>
+            <span class="value-word" data-val="3" data-active="false">focus.</span>
+            <span class="value-word" data-val="4" data-active="false">privacy.</span>
+            <span class="value-word" data-val="5" data-active="false">safety.</span>
+            <span class="value-word" data-val="6" data-active="false">efficiency.</span>
+          </div>
+
+          <div class="values-row-copy">
+            <p class="value-cap" data-val="1" data-active="true">Zero trackers, zero telemetry, and nothing phoning home behind your back.</p>
+            <p class="value-cap" data-val="2" data-active="false">Instant launch, fluid 120Hz motion, and half the memory on your Mac.</p>
+            <p class="value-cap" data-val="3" data-active="false">Spaces separate work and life while your chrome fades quietly away.</p>
+            <p class="value-cap" data-val="4" data-active="false">Everything stays on your Mac unless you encrypt and sync it yourself.</p>
+            <p class="value-cap" data-val="5" data-active="false">Post-quantum encryption and hardened isolation guard every tab you open.</p>
+            <p class="value-cap" data-val="6" data-active="false">Grind with Ass as a daily browser that you and your local AI agents work together seamlessly.<br>All AI features are off by default.</p>
+          </div>
+
+          <div class="values-row-ticks">
+            <div class="values-ticks" id="values-ticks" aria-label="Philosophy steps">
+              <button class="v-tick" type="button" data-val-step="1" aria-current="step" aria-label="Silence"></button>
+              <button class="v-tick" type="button" data-val-step="2" aria-label="Speed"></button>
+              <button class="v-tick" type="button" data-val-step="3" aria-label="Focus"></button>
+              <button class="v-tick" type="button" data-val-step="4" aria-label="Privacy"></button>
+              <button class="v-tick" type="button" data-val-step="5" aria-label="Safety"></button>
+              <button class="v-tick" type="button" data-val-step="6" aria-label="Efficiency"></button>
+            </div>
+          </div>
+
+          <div class="values-row-next">
+            <button class="btn-hairline" id="btn-ch7-next" type="button" data-visible="false" tabindex="-1">
+              <span>Continue</span>
+              <svg class="hairline-arrow" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M10 5l4 4-4 4"></path></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAPTER 8: Finale — 3,200+ Dot Generative Visual Feast (Pure Monochrome CTA) -->
+      <section class="chapter ch-8" id="ch-8" data-chapter="8" data-active="false" data-pos="after" inert aria-labelledby="h-ch-8">
+        <canvas class="feast-canvas" id="feast-canvas" aria-hidden="true"></canvas>
+        <div class="finale-wrap">
+          <h1 class="finale-title" id="h-ch-8">You are all set.</h1>
+          <button class="btn-finale" id="btn-enter-ass" type="button">
+            <span>Enter your Ass</span>
+          </button>
+          <p class="import-whisper num" id="finale-status" role="status" aria-live="polite" hidden></p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Floating Wave-2 Kubai Line Icon Rail -->
+    <nav class="kubai-rail" id="kubai-rail" aria-label="Story chapters">
+      <button class="k-nav" type="button" data-go="1" aria-current="step" aria-label="Welcome" data-tip="Welcome">
+        <kubai-icon name="asterisk" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="2" aria-label="Color" data-tip="Color">
+        <kubai-icon name="palette" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="3" aria-label="Vibe" data-tip="Vibe">
+        <kubai-icon name="star" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="4" aria-label="Layout" data-tip="Layout">
+        <kubai-icon name="sidebar" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="5" aria-label="Material" data-tip="Material">
+        <kubai-icon name="layers" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="6" aria-label="Import" data-tip="Import">
+        <kubai-icon name="import" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="7" aria-label="Values" data-tip="Values">
+        <kubai-icon name="feather" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+      <button class="k-nav" type="button" data-go="8" aria-label="Enter" data-tip="Enter">
+        <kubai-icon name="app-window" stroke="1.5" trigger="parent"></kubai-icon>
+      </button>
+    </nav>
   </body>
 </html>

@@ -2,7 +2,8 @@
 //
 // Registered messages on this page: ass.getTheme, ass.setTheme, ass.resetTheme,
 // ass.getSettings, ass.setSettings, ass.stopAllAgents, ass.getAgentAuditLog,
-// ass.importBrowser, ass.getInstalledBrowsers, ass.exportBundle,
+// ass.importBrowser, ass.import.scan, ass.import.openSafariPrivacy,
+// ass.import.pickHtml, ass.import.pickPasswordsCsv, ass.getInstalledBrowsers, ass.exportBundle,
 // ass.clearBrowsingData, ass.openCommandBar,
 // ass.getStartPrefs, ass.start.openPage, ass.openNativePage,
 // ass.setDefaultBrowser, ass.chooseDownloadDir, ass.getStorageUsage,
@@ -14,6 +15,7 @@ const live = typeof chrome !== 'undefined' && typeof chrome.send === 'function';
 const $ = (id) => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const send = (method, ...args) => assTheme.sendWithPromise(method, ...args);
+const initialSettingsPromise = live ? send('ass.getSettings') : null;
 
 if (!live) {
   const tone = new URLSearchParams(location.search).get('tone');
@@ -39,6 +41,7 @@ const PREVIEW = {
   reader_auto_clean: false,
   tab_layout: 'sidebar',
   compact_hover: false,
+  spaceGlass: false,
   sidebar_width: 260,
   sidebar_side: 'left',
   swipe_sensitivity: 0.72,
@@ -57,6 +60,7 @@ const PREVIEW = {
   pip_auto: true,
   smooth_scroll: true,
   air_traffic_rules: [],
+  air_traffic_default_target: 'little_ass',
   spaces: [
     { id: 'personal', name: 'Personal' },
     { id: 'work', name: 'Work' },
@@ -364,6 +368,8 @@ const SHORTCUT_DEFS = [
 ];
 
 let snap = null;
+let initialSettingsDone = !live;
+const preLoadDirtyKeys = new Set();
 let storageData = { ...PREVIEW_STORAGE };
 const openExceptions = new Set();
 const exceptionsCache = new Map();
@@ -484,8 +490,11 @@ function makeSvgIcon(def) {
 
 // ---- Saving settings --------------------------------------------------------
 function savePatch(patch) {
-  if (!snap) return Promise.resolve();
+  if (!snap) snap = { ...PREVIEW };
   const prev = { ...snap };
+  if (!initialSettingsDone) {
+    for (const k of Object.keys(patch)) preLoadDirtyKeys.add(k);
+  }
   snap = { ...snap, ...patch };
   render();
   if (!live) {
@@ -495,7 +504,15 @@ function savePatch(patch) {
   setStatus('saving', 'Saving…');
   return send('ass.setSettings', patch).then(
     (next) => {
-      snap = { ...snap, ...next };
+      if (initialSettingsDone) {
+        snap = { ...snap, ...next };
+      } else {
+        const merged = { ...PREVIEW, ...next };
+        for (const k of preLoadDirtyKeys) {
+          if (Object.prototype.hasOwnProperty.call(snap, k)) merged[k] = snap[k];
+        }
+        snap = merged;
+      }
       render();
       saved();
     },
@@ -1086,7 +1103,10 @@ function render() {
   }
   const normalizedArchive = snap.auto_archive === 'never' ? 'off' : snap.auto_archive;
   for (const seg of $$('.sh-seg[data-key]')) {
-    const val = seg.dataset.key === 'auto_archive' ? normalizedArchive : snap[seg.dataset.key];
+    const rawVal = seg.dataset.key === 'auto_archive' ? normalizedArchive : snap[seg.dataset.key];
+    const val = seg.dataset.type === 'bool'
+      ? String(rawVal === true)
+      : (typeof rawVal === 'boolean' ? String(rawVal) : rawVal);
     for (const b of seg.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.dataset.value === val));
     }
@@ -1213,30 +1233,15 @@ function render() {
     }
   }
 
-  // Dual PQ Update & Trust Feed + MTC status
+  // Updates (clean arc/zen status without manifest URL noise)
   const verEl = $('updater-version');
   const curVer = String(snap.updater_current_version || '0.1.0').trim();
   if (verEl) verEl.textContent = `v${curVer}`;
 
-  const feedEl = $('updater-feed');
-  if (feedEl && snap.updater_feed_url) {
-    try {
-      feedEl.textContent = new URL(snap.updater_feed_url).host;
-    } catch {
-      feedEl.textContent = String(snap.updater_feed_url);
-    }
-  }
-  const feedInput = $('updater-feed-input');
-  const feedResetBtn = $('updater-feed-reset');
-  const customFeed = String(snap.updater_custom_feed_url || '').trim();
-  if (feedInput && document.activeElement !== feedInput) {
-    feedInput.value = customFeed;
-  }
-  if (feedResetBtn) feedResetBtn.hidden = !customFeed;
-
   const availVer = String(snap.updater_available_version || '').trim();
   const stagedVer = String(snap.updater_staged_version || '').trim();
   const stagedStatus = String(snap.updater_staged_status || '').trim();
+  const checkBtn = $('updater-check');
   const stageBtn = $('updater-stage');
   const applyBtn = $('updater-apply');
   if (stageBtn) {
@@ -1248,8 +1253,11 @@ function render() {
     const showApply = stagedStatus === 'staged';
     applyBtn.hidden = !showApply;
     if (showApply) {
-      applyBtn.textContent = stagedVer ? `Install v${stagedVer} and relaunch…` : 'Install and relaunch…';
+      applyBtn.textContent = stagedVer ? `Update ready — Restart to update (v${stagedVer})` : 'Update ready — Restart to update';
     }
+  }
+  if (checkBtn) {
+    checkBtn.hidden = stagedStatus === 'staged';
   }
 
   const mtcEl = $('updater-mtc');
@@ -1264,26 +1272,17 @@ function render() {
   }
   const updStatus = $('updater-status');
   if (updStatus && !updStatus.dataset.liveMessage) {
-    const epoch = Number(snap.updater_last_epoch) || 0;
-    const ver = String(snap.updater_last_app_version || '').trim();
     const rbReason = String(snap.updater_rollback_reason || '').trim();
     if (stagedStatus === 'rolled_back') {
       updStatus.textContent = rbReason
         ? `Rolled back to v${curVer} · ${rbReason}`
         : `Rolled back cleanly to v${curVer}`;
     } else if (stagedStatus === 'staged' && stagedVer) {
-      updStatus.textContent = `Staged v${stagedVer} · SHA-256 & codesign verified · ready to install`;
-    } else if (stagedStatus === 'healthy') {
-      updStatus.textContent = `Running verified v${curVer} · Double-locked`;
+      updStatus.textContent = `v${stagedVer} ready to install`;
     } else if (availVer && availVer !== curVer) {
-      updStatus.textContent = `Update v${availVer} verified · click Download v${availVer}`;
-    } else if (epoch > 0) {
-      const parts = [`Up to date · check #${epoch}`];
-      if (ver) parts.push(`v${ver}`);
-      parts.push('Double-locked');
-      updStatus.textContent = parts.join(' · ');
+      updStatus.textContent = `v${availVer} available`;
     } else {
-      updStatus.textContent = 'Not checked yet.';
+      updStatus.textContent = 'Up to date';
     }
   }
 }
@@ -1296,7 +1295,10 @@ for (const sw of $$('.switch[data-key]')) {
 }
 for (const seg of $$('.sh-seg[data-key]')) {
   for (const b of seg.querySelectorAll('button')) {
-    b.addEventListener('click', () => save(seg.dataset.key, b.dataset.value));
+    b.addEventListener('click', () => {
+      const val = seg.dataset.type === 'bool' ? b.dataset.value === 'true' : b.dataset.value;
+      save(seg.dataset.key, val);
+    });
   }
 }
 for (const range of $$('input[type="range"][data-key]')) {
@@ -1399,15 +1401,57 @@ $('eng-save-btn').addEventListener('click', () => {
 
 // ---- Tabs: Air Traffic Control Routing -------------------------------------
 let editingAtcIndex = -1;
+let desiredAtcSpaceId = '';
 const atcEditor = $('atc-editor');
 const atcSpaceSel = $('atc-space');
+const atcDefaultSel = $('atc-default-target');
 const atcTestInput = $('atc-test-url');
 const atcTestOut = $('atc-test-out');
+if (atcSpaceSel && typeof HTMLSelectElement === 'function') {
+  const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  if (valueDesc && valueDesc.get && valueDesc.set) {
+    Object.defineProperty(atcSpaceSel, 'value', {
+      configurable: true,
+      get() {
+        const cur = valueDesc.get.call(this);
+        return cur || desiredAtcSpaceId || '';
+      },
+      set(v) {
+        const next = String(v ?? '');
+        desiredAtcSpaceId = next;
+        if (next && ![...this.options].some((o) => o.value === next)) {
+          this.appendChild(new Option(next, next));
+        }
+        valueDesc.set.call(this, next);
+      },
+    });
+    atcSpaceSel.addEventListener('change', () => {
+      desiredAtcSpaceId = valueDesc.get.call(atcSpaceSel) || '';
+    });
+  }
+}
+const SAMPLE_ROUTING_HOSTS = [
+  { host: 'github.com', pattern: 'github.com', title: 'GitHub', source: 'open', visitCount: 24 },
+  { host: 'linear.app', pattern: 'linear.app', title: 'Linear', source: 'pinned', visitCount: 16 },
+  { host: 'figma.com', pattern: 'figma.com', title: 'Figma', source: 'history', visitCount: 11 },
+  { host: 'docs.rs', pattern: 'docs.rs', title: 'Rust Docs', source: 'bookmark', visitCount: 8 },
+];
+
+function formatAtcPattern(raw) {
+  let s = String(raw || '').trim();
+  s = s.replace(/^[a-z*]+:\/\//i, '');
+  if (s.endsWith('/*') && s.indexOf('/') === s.length - 2) {
+    s = s.slice(0, -2);
+  } else if (s.endsWith('/') && s.indexOf('/') === s.length - 1) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
 
 function availableSpacesList() {
   const sp = Array.isArray(snap && snap.spaces) && snap.spaces.length
     ? snap.spaces
-    : DEFAULTS.spaces;
+    : PREVIEW.spaces;
   return sp.filter((x) => x && typeof x.id === 'string' && x.id);
 }
 
@@ -1417,9 +1461,8 @@ function spaceNameForId(id) {
 }
 
 function matchAtcGlob(patternRaw, urlRaw) {
-  let pat = String(patternRaw || '').trim().toLowerCase();
+  let pat = formatAtcPattern(patternRaw).toLowerCase();
   if (!pat) return false;
-  pat = pat.replace(/^https?:\/\//, '');
   let parsed;
   try {
     const candidate = /^https?:\/\//i.test(urlRaw) ? urlRaw : ('https://' + String(urlRaw || '').trim());
@@ -1465,54 +1508,72 @@ function updateAtcTestResult() {
 function renderAirTrafficRules() {
   const list = $('atc-rules-list');
   if (!list) return;
+  const spaces = availableSpacesList();
   if (atcSpaceSel) {
-    const spaces = availableSpacesList();
-    const curVal = atcSpaceSel.value;
-    atcSpaceSel.replaceChildren(...spaces.map((sp) => new Option(sp.name || sp.id, sp.id)));
-    if (curVal && spaces.some((sp) => sp.id === curVal)) atcSpaceSel.value = curVal;
+    const curVal = desiredAtcSpaceId || atcSpaceSel.value;
+    const spaceOpts = spaces.map((sp) => new Option(sp.name || sp.id, sp.id));
+    if (atcEditor && !atcEditor.hidden && curVal && !spaces.some((sp) => sp.id === curVal)) {
+      spaceOpts.push(new Option(curVal, curVal));
+    }
+    atcSpaceSel.replaceChildren(...spaceOpts);
+    if (curVal && (spaces.some((sp) => sp.id === curVal) || (atcEditor && !atcEditor.hidden))) {
+      atcSpaceSel.value = curVal;
+    }
+    if (atcSpaceSel._assSync) atcSpaceSel._assSync();
+  }
+  if (atcDefaultSel) {
+    const targetVal = (snap && typeof snap.air_traffic_default_target === 'string' && snap.air_traffic_default_target)
+      ? snap.air_traffic_default_target
+      : 'little_ass';
+    const opts = [
+      new Option('Little Ass (floating peek)', 'little_ass'),
+      new Option('Current Space', 'active'),
+      ...spaces.map((sp) => new Option((sp.name || sp.id) + ' Space', sp.id)),
+    ];
+    atcDefaultSel.replaceChildren(...opts);
+    atcDefaultSel.value = [...atcDefaultSel.options].some((o) => o.value === targetVal) ? targetVal : 'little_ass';
+    if (atcDefaultSel._assSync) atcDefaultSel._assSync();
   }
   const rules = Array.isArray(snap && snap.air_traffic_rules) ? snap.air_traffic_rules : [];
   if (!rules.length) {
     const empty = document.createElement('span');
     empty.className = 'sh-dim';
-    empty.textContent = 'No Air Traffic rules yet. Matching links route into their assigned Space.';
+    empty.textContent = 'No rules yet. Matching links open in their assigned Space.';
     list.replaceChildren(empty);
     updateAtcTestResult();
     return;
   }
   list.replaceChildren(...rules.map((rule, idx) => {
+    const displayPat = formatAtcPattern(rule.pattern);
     const row = document.createElement('div');
-    row.className = 'engine-row';
+    row.className = 'atc-row';
     row.setAttribute('role', 'listitem');
 
     const lead = document.createElement('div');
-    lead.className = 'engine-lead';
-    const meta = document.createElement('div');
-    meta.className = 'engine-meta';
-    const titleLine = document.createElement('div');
-    titleLine.className = 'engine-title-line';
-    const pat = document.createElement('kbd');
-    pat.className = 'key';
-    pat.textContent = rule.pattern;
+    lead.className = 'atc-lead';
+    const pat = document.createElement('span');
+    pat.className = 'atc-domain';
+    pat.textContent = displayPat;
     const arrow = document.createElement('span');
     arrow.className = 'sh-dim';
-    arrow.textContent = '→ ' + spaceNameForId(rule.spaceId);
-    titleLine.append(pat, arrow);
-    meta.append(titleLine);
-    lead.append(meta);
+    arrow.textContent = '→';
+    const spPill = document.createElement('span');
+    spPill.className = 'atc-space-pill';
+    spPill.textContent = spaceNameForId(rule.spaceId);
+    lead.append(pat, arrow, spPill);
 
     const acts = document.createElement('div');
-    acts.className = 'engine-acts';
+    acts.className = 'atc-acts';
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.className = 'sh-btn pq-clear-btn';
+    editBtn.className = 'sh-btn';
     editBtn.textContent = 'Edit';
     editBtn.addEventListener('click', () => openAtcEditor(idx));
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'sh-btn pq-clear-btn';
-    delBtn.textContent = 'Remove';
+    delBtn.className = 'sh-btn';
+    delBtn.textContent = 'Delete';
     delBtn.addEventListener('click', () => {
       save('air_traffic_rules', rules.filter((_, i) => i !== idx));
     });
@@ -1522,7 +1583,7 @@ function renderAirTrafficRules() {
     sw.className = 'switch';
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(rule.enabled !== false));
-    sw.setAttribute('aria-label', 'Enable routing rule ' + rule.pattern);
+    sw.setAttribute('aria-label', 'Enable routing rule ' + displayPat);
     const thumb = document.createElement('span');
     thumb.className = 'switch-thumb';
     sw.appendChild(thumb);
@@ -1539,15 +1600,24 @@ function renderAirTrafficRules() {
 
 function openAtcEditor(index = -1) {
   editingAtcIndex = index;
+  desiredAtcSpaceId = '';
   $('atc-err').textContent = '';
   const spaces = availableSpacesList();
-  if (atcSpaceSel) {
-    atcSpaceSel.replaceChildren(...spaces.map((sp) => new Option(sp.name || sp.id, sp.id)));
-  }
   const rules = Array.isArray(snap && snap.air_traffic_rules) ? snap.air_traffic_rules : [];
+  if (index >= 0 && rules[index] && rules[index].spaceId) {
+    desiredAtcSpaceId = rules[index].spaceId;
+  }
+  if (atcSpaceSel) {
+    const spaceOpts = spaces.map((sp) => new Option(sp.name || sp.id, sp.id));
+    if (desiredAtcSpaceId && !spaces.some((sp) => sp.id === desiredAtcSpaceId)) {
+      spaceOpts.push(new Option(desiredAtcSpaceId, desiredAtcSpaceId));
+    }
+    atcSpaceSel.replaceChildren(...spaceOpts);
+    if (desiredAtcSpaceId) atcSpaceSel.value = desiredAtcSpaceId;
+    if (atcSpaceSel._assSync) atcSpaceSel._assSync();
+  }
   if (index >= 0 && rules[index]) {
-    $('atc-pattern').value = rules[index].pattern || '';
-    if (atcSpaceSel && rules[index].spaceId) atcSpaceSel.value = rules[index].spaceId;
+    $('atc-pattern').value = formatAtcPattern(rules[index].pattern || '');
   } else {
     $('atc-pattern').value = '';
   }
@@ -1555,16 +1625,35 @@ function openAtcEditor(index = -1) {
   $('atc-pattern').focus();
 }
 
+if (atcDefaultSel) {
+  atcDefaultSel.addEventListener('change', () => {
+    save('air_traffic_default_target', atcDefaultSel.value || 'little_ass');
+  });
+}
+if ($('atc-pattern') && window.assMotion && window.assMotion.PatternSuggest) {
+  window.assMotion.PatternSuggest($('atc-pattern'), {
+    spaceLabel: spaceNameForId,
+    fetchSuggestions: (query) => {
+      if (!live) {
+        const needle = (query || '').toLowerCase();
+        return {
+          suggestions: SAMPLE_ROUTING_HOSTS.filter((x) => !needle || x.host.includes(needle) || x.title.toLowerCase().includes(needle)),
+        };
+      }
+      return send('ass.routing.suggest', { query, limit: 10 }).catch(() => ({ suggestions: [] }));
+    },
+  });
+}
 if ($('atc-add-btn')) $('atc-add-btn').addEventListener('click', () => openAtcEditor(-1));
 if ($('atc-cancel-btn')) $('atc-cancel-btn').addEventListener('click', () => { atcEditor.hidden = true; });
 if (atcTestInput) atcTestInput.addEventListener('input', updateAtcTestResult);
 if ($('atc-save-btn')) {
   $('atc-save-btn').addEventListener('click', () => {
-    const pattern = $('atc-pattern').value.trim();
+    const pattern = formatAtcPattern($('atc-pattern').value);
     const spaceId = atcSpaceSel ? atcSpaceSel.value : 'personal';
     const err = $('atc-err');
     if (!pattern || pattern.length > 160) {
-      err.textContent = 'Enter a domain or path pattern (e.g. *.github.com).';
+      err.textContent = 'Enter a site or domain (e.g. github.com or *.github.com).';
       return;
     }
     const rules = Array.isArray(snap && snap.air_traffic_rules) ? [...snap.air_traffic_rules] : [];
@@ -3028,131 +3117,715 @@ $('agent-audit-refresh').addEventListener('click', () => {
   loadAgentAudit();
 });
 
-// ---- Import & Handover ------------------------------------------------------
-const pills = $$('.sh-import-btn');
+// ---- Import & Handover (Visual-First 1-Click Onboarding) --------------------
+const importGrid = $('import-browser-grid');
+const importStage = $('import-stage');
+const importScanNote = $('import-scan-note');
+const importRescanBtn = $('import-rescan');
+const importStageIco = $('import-stage-ico');
+const importStageName = $('import-stage-name');
+const importStageSummary = $('import-stage-summary');
+const importTargetBadge = $('import-target-badge');
+const importSafariFda = $('import-safari-fda');
+const importSafariPrivacyBtn = $('import-safari-privacy');
+const importSafariHtmlBtn = $('import-safari-html');
 const importProfilesRow = $('import-profiles-row');
+const importProfilesHint = $('import-profiles-hint');
 const importProfilesList = $('import-profiles-list');
-let source = null;
-let browsersLoaded = false;
-let installedCount = null;
-let detectedProfiles = [];
-let selectedProfileDirs = new Set();
-let profileQuerySeq = 0;
+const importCategoriesWrap = $('import-categories-wrap');
+const importCategories = $('import-categories');
+const importHonestNote = $('import-honest-note');
+const importPasswordsNote = $('import-passwords-note');
+const importPasswordsText = $('import-passwords-text');
+const importPasswordsCsvBtn = $('import-passwords-csv-btn');
+const importCsvBtn = $('import-csv-btn');
+const importProgressWrap = $('import-progress-wrap');
+const importProgressBar = $('import-progress-bar');
+const importProgressFill = $('import-progress-fill');
+const importProgressLabel = $('import-progress-label');
+const importGoBtn = $('import-go');
+const importHint = $('import-hint');
+const importResultCard = $('import-result-card');
+const importResultBadge = $('import-result-badge');
+const importResultTitle = $('import-result-title');
+const importResult = $('import-result');
+const importResultMetrics = $('import-result-metrics');
+const importResultExtensions = $('import-result-extensions');
+const importHtmlBtn = $('import-html-btn');
 
-function renderImportProfiles() {
-  if (!importProfilesRow || !importProfilesList) return;
-  importProfilesList.textContent = '';
-  const show = Boolean(source && detectedProfiles.length > 1);
-  importProfilesRow.hidden = !show;
-  if (!show) return;
-  for (const prof of detectedProfiles) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'import-profile-chip';
-    btn.dataset.dir = prof.dirName;
-    const active = selectedProfileDirs.has(prof.dirName);
-    btn.setAttribute('aria-pressed', String(active));
-    const nameEl = document.createElement('span');
-    nameEl.textContent = prof.displayName || prof.dirName;
-    btn.appendChild(nameEl);
-    if (prof.displayName && prof.displayName !== prof.dirName) {
-      const meta = document.createElement('span');
-      meta.className = 'import-profile-chip-meta';
-      meta.textContent = prof.dirName;
-      btn.appendChild(meta);
+const IMPORT_BROWSER_ICONS = {
+  chrome: '../icons/chrome.svg',
+  safari: '../icons/safari.svg',
+  dia: '../icons/dia.svg',
+  arc: '../icons/arc.svg',
+  zen: '../icons/zen.svg',
+};
+
+const IMPORT_BROWSER_SHAPES = {
+  brave: ENGINE_ICON_SHAPES.brave,
+  firefox: {
+    viewBox: '0 0 24 24',
+    shapes: [
+      ['path', 'ico-fill', { d: 'M12 1.5C6.2 1.5 1.5 6.2 1.5 12S6.2 22.5 12 22.5 22.5 17.8 22.5 12c0-2.1-.6-4.1-1.7-5.8-.3 1.4-1.3 2.5-2.7 2.8.8-1.3.8-2.9 0-4.3-1.4-1-3-1.5-4.7-1.6.9.7 1.4 1.8 1.3 3-.9-.6-2.1-.7-3.1-.3-1.2.5-2 1.6-2.1 2.9-.1 1.7 1.2 3.2 2.9 3.4 1.1.1 2.1-.4 2.7-1.2.1 1.8-1.2 3.4-3 3.7-2.2.3-4.2-1.2-4.5-3.4-.2-1.4.4-2.8 1.5-3.7-.9-.2-1.8 0-2.6.5C5.2 9.4 4.8 12.1 5.9 14.5c1.3 2.9 4.5 4.5 7.6 3.9 3.4-.6 5.8-3.7 5.5-7.1-.1-.9-.3-1.7-.7-2.4-.5 2-2.2 3.5-4.2 3.7-.3 0-.6 0-.9-.1 2.1.1 4-1.3 4.5-3.3.3-1.3-.1-2.7-1-3.6C15.4 2.4 13.7 1.5 12 1.5z' }],
+    ],
+  },
+  edge: {
+    viewBox: '0 0 24 24',
+    shapes: [
+      ['path', 'ico-fill', { d: 'M21.8 14.3c-.7.4-1.5.6-2.4.7-2.6.2-5-1.5-5.6-4.1-.2-.8-.1-1.6.2-2.3.9.4 2 1.4 2.6 2.6 1.2-2.4.7-5.7-1.7-7.7C13 1.9 10.3 1.5 7.8 2.4 4.1 3.7 1.7 7.2 1.7 11.2c0 5.5 4.5 10 10.1 10 4.5 0 8.4-2.9 9.7-6.9h.3zM7.6 14.7c-.8-1.9.1-4.1 1.9-4.9.5-.2 1-.3 1.5-.3-.7 1.4-.5 3.1.4 4.4.9 1.2 2.4 2 4 2-2.7 1.7-6.3 1-7.8-1.2z' }],
+    ],
+  },
+};
+
+const PREVIEW_SCAN = {
+  browsers: [
+    {
+      browserId: 'chrome',
+      displayName: 'Chrome',
+      installed: true,
+      hasData: true,
+      tccBlocked: false,
+      bookmarksCount: 184,
+      historyCount: 1420,
+      extensionsCount: 6,
+      passwordsCount: 24,
+      spacesCount: 0,
+      profiles: [
+        { dirName: 'Default', displayName: 'Personal', email: 'you@example.com', isPrimary: true, bookmarksCount: 142, historyCount: 1120, extensionsCount: 4, passwordsCount: 18, spacesCount: 0 },
+        { dirName: 'Profile 1', displayName: 'Work', email: 'you@company.com', isPrimary: false, bookmarksCount: 42, historyCount: 300, extensionsCount: 2, passwordsCount: 6, spacesCount: 0 },
+      ],
+    },
+    {
+      browserId: 'arc',
+      displayName: 'Arc',
+      installed: true,
+      hasData: true,
+      tccBlocked: false,
+      bookmarksCount: 68,
+      historyCount: 640,
+      extensionsCount: 3,
+      passwordsCount: 0,
+      spacesCount: 3,
+      profiles: [
+        { dirName: 'Default', displayName: 'Personal', email: '', isPrimary: true, bookmarksCount: 68, historyCount: 640, extensionsCount: 3, passwordsCount: 0, spacesCount: 3 },
+      ],
+    },
+    {
+      browserId: 'safari',
+      displayName: 'Safari',
+      installed: true,
+      hasData: true,
+      tccBlocked: true,
+      bookmarksCount: 0,
+      historyCount: 0,
+      extensionsCount: 0,
+      passwordsCount: 0,
+      spacesCount: 0,
+      profiles: [],
+    },
+  ],
+  safariTccBlocked: true,
+};
+
+let scannedBrowsers = [];
+let scanInFlight = false;
+let scanLoaded = false;
+let selectedBrowserId = null;
+let selectedProfileDirs = new Set();
+let selectedCategories = { bookmarks: true, history: true, spaces: true, extensions: true };
+let userTouchedCategories = new Set();
+let importRunning = false;
+
+function formatCount(n) {
+  const v = Math.max(0, Number(n) || 0);
+  if (v >= 1000) return v.toLocaleString('en-US');
+  return String(v);
+}
+
+function makeInlineSvg(def, className) {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', def.viewBox || '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  if (className) svg.setAttribute('class', className);
+  for (const [tag, cls, attrs] of def.shapes) {
+    const node = document.createElementNS(svgNS, tag);
+    if (cls) node.setAttribute('class', cls);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  return svg;
+}
+
+function makeKubaiIcon(name, size = 14, className = '') {
+  const ico = document.createElement('kubai-icon');
+  ico.setAttribute('name', name);
+  ico.setAttribute('size', String(size));
+  if (className) ico.className = className;
+  return ico;
+}
+
+function makeCheckSvg() {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const poly = document.createElementNS(svgNS, 'polyline');
+  poly.setAttribute('points', '3.2 8.4 6.5 11.7 13 4.5');
+  svg.appendChild(poly);
+  return svg;
+}
+
+function makeBrowserGraphic(browserId) {
+  if (IMPORT_BROWSER_ICONS[browserId]) {
+    const img = document.createElement('img');
+    img.src = IMPORT_BROWSER_ICONS[browserId];
+    img.alt = '';
+    img.width = 22;
+    img.height = 22;
+    return img;
+  }
+  const def = IMPORT_BROWSER_SHAPES[browserId] || IMPORT_BROWSER_SHAPES.edge;
+  return makeInlineSvg(def);
+}
+
+function selectedBrowserObj() {
+  return scannedBrowsers.find((b) => b.browserId === selectedBrowserId) || null;
+}
+
+function formatBrowserList(names) {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+function computeSelectedStats(browser) {
+  if (!browser) return { bookmarks: 0, history: 0, extensions: 0, passwords: 0, spaces: 0, profileCount: 0 };
+  const profs = Array.isArray(browser.profiles) ? browser.profiles : [];
+  if (!profs.length) {
+    return {
+      bookmarks: Number(browser.bookmarksCount) || 0,
+      history: Number(browser.historyCount) || 0,
+      extensions: Number(browser.extensionsCount) || 0,
+      passwords: Number(browser.passwordsCount) || 0,
+      spaces: Number(browser.spacesCount) || 0,
+      profileCount: 0,
+    };
+  }
+  const active = profs.filter((p) => selectedProfileDirs.has(p.dirName));
+  const useList = active.length ? active : profs;
+  return useList.reduce((acc, p) => ({
+    bookmarks: acc.bookmarks + (Number(p.bookmarksCount) || 0),
+    history: acc.history + (Number(p.historyCount) || 0),
+    extensions: acc.extensions + (Number(p.extensionsCount) || 0),
+    passwords: acc.passwords + (Number(p.passwordsCount) || 0),
+    spaces: acc.spaces + (Number(p.spacesCount) || 0),
+    profileCount: acc.profileCount + 1,
+  }), { bookmarks: 0, history: 0, extensions: 0, passwords: 0, spaces: 0, profileCount: 0 });
+}
+
+function summarizeBrowserCard(b) {
+  if (b.tccBlocked) return 'Permission needed';
+  const profs = Array.isArray(b.profiles) ? b.profiles : [];
+  if (profs.length > 1) return `${profs.length} profiles`;
+  const totalItems = (Number(b.bookmarksCount) || 0) + (Number(b.historyCount) || 0);
+  if (totalItems > 0) return `${formatCount(totalItems)} items`;
+  if (Number(b.spacesCount) > 0) return `${formatCount(b.spacesCount)} Spaces`;
+  return 'Ready';
+}
+
+function choosePrimaryProfilesForBrowser(browser) {
+  selectedProfileDirs = new Set();
+  if (!browser || !Array.isArray(browser.profiles) || !browser.profiles.length) return;
+  const primary = browser.profiles.find((p) => p.isPrimary) || browser.profiles[0];
+  if (primary && primary.dirName) selectedProfileDirs.add(primary.dirName);
+}
+
+function syncCategoriesToSelectedProfiles(browser) {
+  if (!browser) return;
+  const stats = computeSelectedStats(browser);
+  const defaults = {
+    bookmarks: stats.bookmarks > 0,
+    history: stats.history > 0,
+    spaces: stats.spaces > 0 || selectedProfileDirs.size > 1,
+    extensions: stats.extensions > 0,
+  };
+  for (const [k, v] of Object.entries(defaults)) {
+    if (!userTouchedCategories.has(k)) {
+      selectedCategories[k] = v;
     }
-    btn.addEventListener('click', () => {
-      if (selectedProfileDirs.has(prof.dirName)) {
-        if (selectedProfileDirs.size > 1) selectedProfileDirs.delete(prof.dirName);
-      } else {
-        selectedProfileDirs.add(prof.dirName);
-      }
-      renderImportProfiles();
-      renderPills();
-    });
-    importProfilesList.appendChild(btn);
   }
 }
 
-function loadSourceProfiles(src) {
-  detectedProfiles = [];
-  selectedProfileDirs = new Set();
-  renderImportProfiles();
-  if (!live || !src || !['chrome', 'brave', 'dia', 'arc', 'edge'].includes(src)) return;
-  const seq = ++profileQuerySeq;
-  send('ass.import.listProfiles', { source: src }).then((res) => {
-    if (seq !== profileQuerySeq || source !== src) return;
-    const list = (res && Array.isArray(res.profiles)) ? res.profiles : [];
-    detectedProfiles = list;
-    selectedProfileDirs = new Set(list.map((p) => p.dirName));
-    renderImportProfiles();
-    renderPills();
-  }, () => {});
+function selectImportBrowser(browserId) {
+  selectedBrowserId = browserId;
+  userTouchedCategories = new Set();
+  choosePrimaryProfilesForBrowser(selectedBrowserObj());
+  syncCategoriesToSelectedProfiles(selectedBrowserObj());
+  renderImportGallery();
+  renderImportStage();
 }
 
-function renderPills() {
-  for (const p of pills) p.setAttribute('aria-pressed', String(p.dataset.source === source));
-  const pill = pills.find((p) => p.dataset.source === source);
-  $('import-go').disabled = !pill;
-  $('import-hint').textContent = pill
-    ? 'Imports from ' + pill.querySelector('.pill-name').textContent + ' on this Mac.'
-    : installedCount === null
-      ? 'Could not check which browsers are on this Mac.'
-      : installedCount
-        ? 'Choose a source browser above.'
-        : 'No other browser found on this Mac.';
-}
-
-function loadBrowsers() {
-  if (browsersLoaded) return;
-  browsersLoaded = true;
-  const show = (found) => {
-    installedCount = found ? 0 : null;
-    for (const p of pills) {
-      const known = found && typeof found[p.dataset.source] === 'boolean';
-      const installed = known && found[p.dataset.source];
-      if (installed) installedCount += 1;
-      p.dataset.installed = String(installed);
-      p.disabled = !installed;
-      const name = p.querySelector('.pill-name').textContent;
-      p.title = name + ': ' + (known ? installed ? 'installed' : 'not installed' : 'unknown');
-    }
-    if (source && !pills.find((p) => p.dataset.source === source && !p.disabled)) source = null;
-    renderPills();
-  };
-  if (!live) {
-    show(null);
+function renderImportGallery() {
+  if (!importGrid) return;
+  const installed = scannedBrowsers.filter((b) => b.installed);
+  if (!installed.length) {
+    importGrid.classList.add('is-empty');
+    const empty = document.createElement('div');
+    empty.className = 'import-empty-card';
+    const title = document.createElement('span');
+    title.className = 'import-empty-title';
+    title.textContent = scanInFlight ? 'Checking installed browsers…' : 'No other desktop browsers found on this Mac';
+    const sub = document.createElement('span');
+    sub.className = 'sh-dim';
+    sub.textContent = 'You can still import a Bookmarks HTML file, Passwords CSV, or ass_bundle archive below.';
+    empty.append(title, sub);
+    importGrid.replaceChildren(empty);
     return;
   }
-  send('ass.getInstalledBrowsers').then(show, () => show(null));
+  importGrid.classList.remove('is-empty');
+
+  const score = (item) => (item.hasData && !item.tccBlocked ? 3 : 0) + (item.tccBlocked ? 1 : 0);
+  const ordered = [...installed].sort((a, b) => score(b) - score(a));
+
+  importGrid.replaceChildren(...ordered.map((b) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'import-card' + (b.tccBlocked ? ' is-blocked' : '');
+    const selected = b.browserId === selectedBrowserId;
+    card.setAttribute('role', 'radio');
+    card.setAttribute('aria-checked', String(selected));
+    card.dataset.source = b.browserId;
+
+    const ico = document.createElement('span');
+    ico.className = 'import-card-ico';
+    ico.appendChild(makeBrowserGraphic(b.browserId));
+
+    const meta = document.createElement('div');
+    meta.className = 'import-card-meta';
+    const name = document.createElement('span');
+    name.className = 'import-card-name';
+    name.textContent = b.displayName || b.browserId;
+    const sub = document.createElement('span');
+    sub.className = 'import-card-sub num';
+    sub.textContent = summarizeBrowserCard(b);
+    meta.append(name, sub);
+
+    const check = document.createElement('span');
+    check.className = 'import-card-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.appendChild(makeCheckSvg());
+
+    card.append(ico, meta, check);
+    card.addEventListener('click', () => {
+      if (!importRunning) selectImportBrowser(b.browserId);
+    });
+    return card;
+  }));
 }
 
-for (const p of pills) {
-  p.addEventListener('click', () => {
-    source = source === p.dataset.source ? null : p.dataset.source;
-    loadSourceProfiles(source);
-    renderPills();
+function renderImportStage() {
+  if (!importStage) return;
+  const b = selectedBrowserObj();
+  if (!b) {
+    importStage.hidden = true;
+    if (importGoBtn) importGoBtn.disabled = true;
+    return;
+  }
+  const prevBrowser = importStage.dataset.browser || '';
+  importStage.hidden = false;
+  importStage.dataset.browser = b.browserId;
+  if (prevBrowser && prevBrowser !== b.browserId) {
+    importStage.classList.remove('is-entering');
+    void importStage.offsetWidth;
+    importStage.classList.add('is-entering');
+  }
+
+  importStageIco.replaceChildren(makeBrowserGraphic(b.browserId));
+  importStageName.textContent = b.displayName || b.browserId;
+
+  const stats = computeSelectedStats(b);
+  const summaryParts = [];
+  if (stats.bookmarks > 0) summaryParts.push(`${formatCount(stats.bookmarks)} bookmarks`);
+  if (stats.history > 0) summaryParts.push(`${formatCount(stats.history)} history`);
+  if (stats.spaces > 0) summaryParts.push(`${formatCount(stats.spaces)} Spaces`);
+  if (stats.extensions > 0) summaryParts.push(`${formatCount(stats.extensions)} extensions`);
+  if (b.tccBlocked) {
+    importStageSummary.textContent = 'Needs permission in macOS Privacy settings';
+  } else if (summaryParts.length) {
+    importStageSummary.textContent = summaryParts.join(' · ');
+  } else {
+    importStageSummary.textContent = 'Ready to check for bookmarks and history';
+  }
+
+  if (importTargetBadge && importTargetBadge.parentElement) {
+    importTargetBadge.parentElement.hidden = Boolean(b.tccBlocked);
+  }
+  const profs = Array.isArray(b.profiles) ? b.profiles : [];
+  if (selectedProfileDirs.size > 1) {
+    importTargetBadge.textContent = 'New Space per profile';
+  } else {
+    importTargetBadge.textContent = 'Into Active Space';
+  }
+
+  importSafariFda.hidden = !b.tccBlocked;
+  importCategoriesWrap.hidden = Boolean(b.tccBlocked);
+
+  // Profiles
+  const showProfiles = !b.tccBlocked && profs.length > 0;
+  importProfilesRow.hidden = !showProfiles;
+  if (showProfiles) {
+    if (profs.length > 1) {
+      importProfilesHint.textContent = selectedProfileDirs.size > 1
+        ? `${selectedProfileDirs.size} profiles create ${selectedProfileDirs.size} Spaces`
+        : 'Select additional profiles to bring them into separate Spaces';
+    } else {
+      importProfilesHint.textContent = profs[0].email || 'Single profile';
+    }
+    importProfilesList.replaceChildren(...profs.map((prof) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'import-profile-chip';
+      const active = selectedProfileDirs.has(prof.dirName);
+      chip.setAttribute('aria-pressed', String(active));
+
+      const label = document.createElement('span');
+      label.className = 'import-profile-name';
+      label.textContent = prof.displayName || prof.profileName || prof.dirName;
+      chip.appendChild(label);
+
+      const detail = prof.email || (prof.isPrimary && profs.length > 1 ? 'Primary' : '');
+      if (detail) {
+        const meta = document.createElement('span');
+        meta.className = 'import-profile-chip-meta';
+        meta.textContent = detail;
+        chip.appendChild(meta);
+      }
+
+      chip.addEventListener('click', () => {
+        if (importRunning) return;
+        if (selectedProfileDirs.has(prof.dirName)) {
+          if (selectedProfileDirs.size > 1) selectedProfileDirs.delete(prof.dirName);
+        } else {
+          selectedProfileDirs.add(prof.dirName);
+        }
+        syncCategoriesToSelectedProfiles(b);
+        renderImportStage();
+      });
+      return chip;
+    }));
+  } else {
+    importProfilesList.replaceChildren();
+  }
+
+  // Categories checklist rows
+  const catDefs = [
+    {
+      id: 'bookmarks',
+      icon: 'bookmark',
+      label: 'Bookmarks',
+      note: 'Organized into an imported folder',
+      count: stats.bookmarks,
+      unit: 'item',
+      alwaysShow: true,
+    },
+    {
+      id: 'history',
+      icon: 'history',
+      label: 'Browsing history',
+      note: 'Recent visits for instant address bar suggestions',
+      count: stats.history,
+      unit: 'visit',
+      alwaysShow: true,
+    },
+    {
+      id: 'spaces',
+      icon: 'layers',
+      label: 'Spaces',
+      note: selectedProfileDirs.size > 1 ? 'Creates one Ass Space per profile' : 'Imports saved sidebar Spaces',
+      count: stats.spaces > 0 ? stats.spaces : (selectedProfileDirs.size > 1 ? selectedProfileDirs.size : 0),
+      unit: 'Space',
+      alwaysShow: false,
+    },
+    {
+      id: 'extensions',
+      icon: 'puzzle',
+      label: 'Extensions',
+      note: 'Listed with Chrome Web Store links after import',
+      count: stats.extensions,
+      unit: 'add-on',
+      alwaysShow: false,
+    },
+  ];
+  const visibleCats = catDefs.filter((c) => c.alwaysShow || c.count > 0);
+  importCategories.replaceChildren(...visibleCats.map((c) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'import-cat-pill';
+    const available = c.count > 0;
+    const pressed = available && Boolean(selectedCategories[c.id]);
+    row.setAttribute('aria-pressed', String(pressed));
+    row.disabled = !available || importRunning;
+
+    const lead = document.createElement('div');
+    lead.className = 'import-cat-lead';
+
+    const box = document.createElement('span');
+    box.className = 'import-cat-check';
+    box.appendChild(makeCheckSvg());
+
+    const ico = makeKubaiIcon(c.icon, 14, 'import-row-ico');
+
+    const copy = document.createElement('div');
+    copy.className = 'import-cat-copy';
+    const name = document.createElement('span');
+    name.className = 'import-row-title';
+    name.textContent = c.label;
+    const sub = document.createElement('span');
+    sub.className = 'sh-dim';
+    sub.textContent = c.note;
+    copy.append(name, sub);
+
+    lead.append(box, ico, copy);
+    row.appendChild(lead);
+
+    const cnt = document.createElement('span');
+    cnt.className = 'import-cat-count num';
+    cnt.textContent = available ? formatCount(c.count) : 'None';
+    row.appendChild(cnt);
+
+    row.addEventListener('click', () => {
+      if (importRunning || !available) return;
+      userTouchedCategories.add(c.id);
+      selectedCategories[c.id] = !selectedCategories[c.id];
+      renderImportStage();
+    });
+    return row;
+  }));
+
+  if (importHonestNote) {
+    importHonestNote.hidden = true;
+    importHonestNote.textContent = '';
+  }
+
+  if (importPasswordsNote && importPasswordsText) {
+    const showPwBox = !b.tccBlocked && stats.passwords > 0;
+    importPasswordsNote.hidden = !showPwBox;
+    if (showPwBox) {
+      importPasswordsText.textContent = `${formatCount(stats.passwords)} saved logins in macOS Keychain. Export a CSV to import.`;
+    }
+  }
+
+  const anySelectedCategory =
+    (selectedCategories.bookmarks && stats.bookmarks > 0) ||
+    (selectedCategories.history && stats.history > 0) ||
+    (selectedCategories.spaces && (stats.spaces > 0 || selectedProfileDirs.size > 1)) ||
+    (selectedCategories.extensions && stats.extensions > 0);
+
+  importGoBtn.disabled = importRunning || b.tccBlocked || !anySelectedCategory;
+  if (b.tccBlocked) {
+    importGoBtn.textContent = 'Import from ' + (b.displayName || 'Safari');
+    importHint.textContent = 'Allow Full Disk Access above or import a Safari HTML file.';
+  } else if (selectedProfileDirs.size > 1) {
+    importGoBtn.textContent = `Import ${selectedProfileDirs.size} profiles`;
+    importHint.textContent = `Creates ${selectedProfileDirs.size} isolated Ass Spaces from ${b.displayName || b.browserId}.`;
+  } else {
+    importGoBtn.textContent = 'Import from ' + (b.displayName || b.browserId);
+    importHint.textContent = anySelectedCategory
+      ? 'Duplicates are skipped without touching your original browser.'
+      : 'Select at least one category above to continue.';
+  }
+}
+
+function showImportResultCard({ ok, title, message, res }) {
+  if (!importResultCard) return;
+  importResultCard.hidden = false;
+  importResultCard.classList.toggle('is-error', !ok);
+  importResultBadge.replaceChildren(makeCheckSvg());
+  importResultTitle.textContent = title || (ok ? 'Import complete' : 'Import paused');
+  importResult.textContent = message || '';
+
+  const metrics = [];
+  if (res) {
+    if (res.bookmarksImported > 0) metrics.push(`${formatCount(res.bookmarksImported)} bookmarks`);
+    if (res.historyImported > 0) metrics.push(`${formatCount(res.historyImported)} history items`);
+    if (res.spacesImported > 0) metrics.push(`${formatCount(res.spacesImported)} Spaces`);
+    if (res.imported > 0) metrics.push(`${formatCount(res.imported)} passwords`);
+    if (res.skipped > 0) metrics.push(`${formatCount(res.skipped)} duplicates skipped`);
+    if (res.extensionsCount > 0) metrics.push(`${formatCount(res.extensionsCount)} extensions found`);
+  }
+  importResultMetrics.replaceChildren(...metrics.map((label) => {
+    const pill = document.createElement('span');
+    pill.className = 'import-metric-pill num';
+    pill.textContent = label;
+    return pill;
+  }));
+  importResultMetrics.hidden = metrics.length === 0;
+
+  const exts = res && Array.isArray(res.extensionsDetected) ? res.extensionsDetected : [];
+  if (exts.length > 0) {
+    const head = document.createElement('span');
+    head.className = 'sh-dim';
+    head.textContent = 'Install matching Chrome Web Store extensions:';
+    const list = document.createElement('div');
+    list.className = 'import-ext-list';
+    for (const ext of exts) {
+      let safeHref = '';
+      try {
+        const u = new URL(String(ext.storeUrl || ''));
+        if (u.protocol === 'https:') safeHref = u.href;
+      } catch {}
+      if (!safeHref) continue;
+      const a = document.createElement('a');
+      a.className = 'import-ext-chip';
+      a.href = safeHref;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      const label = document.createElement('span');
+      label.textContent = String(ext.name || ext.id || 'Extension');
+      a.append(label, makeKubaiIcon('arrow-up-right', 11.5));
+      list.appendChild(a);
+    }
+    importResultExtensions.hidden = list.childElementCount === 0;
+    importResultExtensions.replaceChildren(head, list);
+  } else {
+    importResultExtensions.hidden = true;
+    importResultExtensions.replaceChildren();
+  }
+}
+
+function setImportProgress(ratio, label) {
+  const clamped = Math.min(1, Math.max(0, ratio));
+  importProgressWrap.hidden = false;
+  importProgressBar.setAttribute('aria-valuenow', String(Math.round(clamped * 100)));
+  importProgressFill.style.transform = `scaleX(${clamped})`;
+  importProgressLabel.textContent = label;
+}
+
+function applyScanResponse(data) {
+  const list = data && Array.isArray(data.browsers) ? data.browsers : [];
+  scannedBrowsers = list;
+  const installed = list.filter((b) => b.installed);
+  if (!live) {
+    importScanNote.textContent = installed.length
+      ? `Found ${formatBrowserList(installed.map((b) => b.displayName || b.browserId))} (preview)`
+      : 'Preview data unavailable';
+  } else if (installed.length) {
+    const names = installed.map((b) => b.displayName || b.browserId);
+    importScanNote.textContent = `Found ${formatBrowserList(names)} on this Mac`;
+  } else {
+    importScanNote.textContent = 'No supported desktop browser found on this Mac';
+  }
+
+  const stillValid = installed.some((b) => b.browserId === selectedBrowserId);
+  if (!stillValid) {
+    const best =
+      installed.find((b) => b.hasData && !b.tccBlocked) ||
+      installed.find((b) => b.installed) ||
+      null;
+    selectedBrowserId = best ? best.browserId : null;
+    userTouchedCategories = new Set();
+    choosePrimaryProfilesForBrowser(selectedBrowserObj());
+    if (best) {
+      syncCategoriesToSelectedProfiles(best);
+    }
+  }
+  renderImportGallery();
+  renderImportStage();
+}
+
+function loadBrowsers(force = false) {
+  if (scanInFlight || (scanLoaded && !force)) return;
+  scanLoaded = true;
+  if (!live) {
+    applyScanResponse(PREVIEW_SCAN);
+    return;
+  }
+  scanInFlight = true;
+  if (importRescanBtn) importRescanBtn.disabled = true;
+  importScanNote.textContent = 'Scanning installed browsers…';
+  send('ass.import.scan').then(
+    (res) => applyScanResponse(res),
+    () => {
+      importScanNote.textContent = 'Could not scan installed browsers.';
+      applyScanResponse({ browsers: [] });
+    },
+  ).finally(() => {
+    scanInFlight = false;
+    if (importRescanBtn) importRescanBtn.disabled = false;
   });
 }
 
 function runImport(from, button) {
-  const result = $('import-result');
+  const label = (selectedBrowserObj() && selectedBrowserObj().browserId === from)
+    ? (selectedBrowserObj().displayName || from)
+    : from === 'ass_bundle'
+      ? 'Ass Bundle'
+      : 'Bookmarks HTML';
+
   if (!live) {
-    result.textContent = 'Preview only. Nothing was imported.';
+    showImportResultCard({
+      ok: true,
+      title: 'Preview only',
+      message: 'Preview mode simulated importing from ' + label + '. Open in Ass to import real data.',
+    });
     return;
   }
-  button.disabled = true;
-  result.textContent = 'Working…';
+
+  importRunning = true;
+  if (button) button.disabled = true;
+  if (importGoBtn) importGoBtn.disabled = true;
+  setImportProgress(0.24, `Reading ${label}…`);
+
+  const progressTimer = setTimeout(() => {
+    if (importRunning) setImportProgress(0.68, `Writing bookmarks and history into Ass…`);
+  }, 220);
+
   const payload = { source: from };
-  if (from === source && detectedProfiles.length > 1 && selectedProfileDirs.size > 0) {
-    payload.profiles = Array.from(selectedProfileDirs);
+  if (selectedBrowserObj() && selectedBrowserObj().browserId === from) {
+    if (selectedProfileDirs.size > 0) {
+      payload.profiles = Array.from(selectedProfileDirs);
+    }
+    payload.categories = { ...selectedCategories };
   }
+
+  const finishUi = () => {
+    clearTimeout(progressTimer);
+    importRunning = false;
+    if (button) button.disabled = false;
+    renderImportStage();
+  };
+
   send('ass.importBrowser', payload).then(
-    (res) => { result.textContent = res && res.message ? res.message : 'The browser accepted the request.'; },
-    (reason) => { result.textContent = 'Not imported: ' + String(reason); },
-  ).finally(() => {
-    button.disabled = from !== 'ass_bundle' && !source;
-  });
+    (res) => {
+      clearTimeout(progressTimer);
+      setImportProgress(1, 'Done');
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setTimeout(() => {
+        importProgressWrap.hidden = true;
+        importProgressFill.style.transform = 'scaleX(0)';
+        showImportResultCard({
+          ok: true,
+          title: 'Import complete',
+          message: (res && res.message) || `Imported from ${label}.`,
+          res,
+        });
+        finishUi();
+      }, reduced ? 0 : 220);
+    },
+    (reason) => {
+      clearTimeout(progressTimer);
+      importProgressWrap.hidden = true;
+      importProgressFill.style.transform = 'scaleX(0)';
+      showImportResultCard({
+        ok: false,
+        title: 'Could not complete import',
+        message: String(reason),
+      });
+      finishUi();
+    },
+  );
 }
 
 const newProfileWinBtn = $('new-profile-window-btn');
@@ -3166,20 +3839,99 @@ if (newProfileWinBtn) {
   });
 }
 
-$('import-go').addEventListener('click', () => { if (source) runImport(source, $('import-go')); });
+if (importRescanBtn) {
+  importRescanBtn.addEventListener('click', () => loadBrowsers(true));
+}
+if (importSafariPrivacyBtn) {
+  importSafariPrivacyBtn.addEventListener('click', () => {
+    if (!live) return;
+    send('ass.import.openSafariPrivacy').then(() => {
+      importHint.textContent = 'System Settings opened. After allowing Ass under Full Disk Access, click Refresh.';
+    }, () => {});
+  });
+}
+const triggerHtmlPicker = () => {
+  if (!live) {
+    showImportResultCard({ ok: true, title: 'Preview only', message: 'Preview mode cannot open macOS file picker.' });
+    return;
+  }
+  setImportProgress(0.3, 'Choose your bookmarks HTML file…');
+  send('ass.import.pickHtml').then(
+    (res) => {
+      setImportProgress(1, 'Done');
+      setTimeout(() => {
+        importProgressWrap.hidden = true;
+        importProgressFill.style.transform = 'scaleX(0)';
+        showImportResultCard({
+          ok: true,
+          title: 'Import complete',
+          message: (res && res.message) || 'Bookmarks imported.',
+          res,
+        });
+      }, 180);
+    },
+    (reason) => {
+      importProgressWrap.hidden = true;
+      importProgressFill.style.transform = 'scaleX(0)';
+      if (String(reason) !== 'cancelled') {
+        showImportResultCard({ ok: false, title: 'Could not import HTML', message: String(reason) });
+      }
+    },
+  );
+};
+if (importSafariHtmlBtn) importSafariHtmlBtn.addEventListener('click', triggerHtmlPicker);
+if (importHtmlBtn) importHtmlBtn.addEventListener('click', triggerHtmlPicker);
+
+const triggerCsvPasswordImport = () => {
+  if (!live) {
+    showImportResultCard({ ok: true, title: 'Preview only', message: 'Preview mode cannot open macOS file picker.' });
+    return;
+  }
+  setImportProgress(0.3, 'Choose your passwords CSV file…');
+  send('ass.import.pickPasswordsCsv').then(
+    (res) => {
+      setImportProgress(1, 'Done');
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setTimeout(() => {
+        importProgressWrap.hidden = true;
+        importProgressFill.style.transform = 'scaleX(0)';
+        showImportResultCard({
+          ok: !(res && res.ok === false),
+          title: (res && res.imported > 0) ? 'Passwords imported' : 'Passwords check complete',
+          message: (res && res.message) || 'Passwords CSV processed.',
+          res,
+        });
+        loadPasswords();
+      }, reduced ? 0 : 180);
+    },
+    (reason) => {
+      importProgressWrap.hidden = true;
+      importProgressFill.style.transform = 'scaleX(0)';
+      if (String(reason) !== 'cancelled') {
+        showImportResultCard({ ok: false, title: 'Could not import passwords CSV', message: String(reason) });
+      }
+    },
+  );
+};
+if (importPasswordsCsvBtn) importPasswordsCsvBtn.addEventListener('click', triggerCsvPasswordImport);
+if (importCsvBtn) importCsvBtn.addEventListener('click', triggerCsvPasswordImport);
+
+if (importGoBtn) {
+  importGoBtn.addEventListener('click', () => {
+    if (selectedBrowserId) runImport(selectedBrowserId, importGoBtn);
+  });
+}
 $('bundle-import').addEventListener('click', () => runImport('ass_bundle', $('bundle-import')));
 $('bundle-export').addEventListener('click', () => {
-  const result = $('import-result');
   if (!live) {
-    result.textContent = 'Preview only. Nothing was exported.';
+    showImportResultCard({ ok: true, title: 'Preview only', message: 'Preview only. Nothing was exported.' });
     return;
   }
   const button = $('bundle-export');
   button.disabled = true;
-  result.textContent = 'Working…';
   send('ass.exportBundle').then(
-    (res) => { result.textContent = res && res.message ? res.message : 'The browser accepted the request.'; },
-    (reason) => { result.textContent = 'Not exported: ' + String(reason); },
+    (res) => showImportResultCard({ ok: true, title: 'Export complete', message: (res && res.message) || 'Bundle exported.' }),
+    (reason) => showImportResultCard({ ok: false, title: 'Not exported', message: String(reason) }),
   ).finally(() => {
     button.disabled = false;
   });
@@ -3298,12 +4050,38 @@ function runUpdaterAction(btn, busyText, method, ...args) {
   });
 }
 
+const updaterAutoSwitch = $('updater-auto');
+const AUTO_UPDATE_KEY = 'ass.updater.auto';
+function readAutoUpdatePref() {
+  try {
+    return localStorage.getItem(AUTO_UPDATE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+function writeAutoUpdatePref(enabled) {
+  try {
+    localStorage.setItem(AUTO_UPDATE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota / disabled storage.
+  }
+}
+if (updaterAutoSwitch) {
+  updaterAutoSwitch.setAttribute('aria-checked', String(readAutoUpdatePref()));
+  updaterAutoSwitch.addEventListener('click', () => {
+    const next = updaterAutoSwitch.getAttribute('aria-checked') !== 'true';
+    updaterAutoSwitch.setAttribute('aria-checked', String(next));
+    writeAutoUpdatePref(next);
+    setStatus(live ? 'saved' : 'preview', next ? 'Automatic updates enabled' : 'Automatic updates paused');
+  });
+}
+
 const updaterCheckBtn = $('updater-check');
 if (updaterCheckBtn) {
   updaterCheckBtn.addEventListener('click', () => {
     runUpdaterAction(
       updaterCheckBtn,
-      'Checking dual PQ feed (ML-DSA-87 + SLH-DSA-SHAKE-256f)…',
+      'Checking for updates…',
       'ass.updater.check',
     );
   });
@@ -3314,7 +4092,7 @@ if (updaterStageBtn) {
   updaterStageBtn.addEventListener('click', () => {
     runUpdaterAction(
       updaterStageBtn,
-      'Downloading update and verifying SHA-256 + codesign…',
+      'Downloading update…',
       'ass.updater.stage',
     );
   });
@@ -3325,50 +4103,10 @@ if (updaterApplyBtn) {
   updaterApplyBtn.addEventListener('click', () => {
     runUpdaterAction(
       updaterApplyBtn,
-      'Performing atomic swap and relaunching…',
+      'Installing update and restarting…',
       'ass.updater.apply',
       { relaunch: true },
     );
-  });
-}
-
-const updaterFeedInput = $('updater-feed-input');
-const updaterFeedSaveBtn = $('updater-feed-save');
-const updaterFeedResetBtn = $('updater-feed-reset');
-function saveUpdaterFeed(urlValue) {
-  const out = $('updater-status');
-  if (!live) return;
-  if (updaterFeedSaveBtn) updaterFeedSaveBtn.disabled = true;
-  send('ass.updater.setFeedUrl', { url: urlValue }).then(
-    (res) => {
-      if (res && res.settings) snap = res.settings;
-      if (out) {
-        out.dataset.liveMessage = '1';
-        out.textContent = urlValue
-          ? 'Custom HTTPS feed saved · click Check for updates.'
-          : 'Reset to updates.assbrowser.com.';
-      }
-      render();
-    },
-    (reason) => {
-      if (out) {
-        out.dataset.liveMessage = '1';
-        out.textContent = String(reason);
-      }
-    },
-  ).finally(() => {
-    if (updaterFeedSaveBtn) updaterFeedSaveBtn.disabled = false;
-  });
-}
-if (updaterFeedSaveBtn && updaterFeedInput) {
-  updaterFeedSaveBtn.addEventListener('click', () => {
-    saveUpdaterFeed(updaterFeedInput.value.trim());
-  });
-}
-if (updaterFeedResetBtn) {
-  updaterFeedResetBtn.addEventListener('click', () => {
-    if (updaterFeedInput) updaterFeedInput.value = '';
-    saveUpdaterFeed('');
   });
 }
 
@@ -3376,7 +4114,17 @@ if (updaterFeedResetBtn) {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);
 assTheme.addWebUIListener('ass-theme-changed', adoptTheme);
 assTheme.addWebUIListener('ass-settings-changed', (next) => {
-  snap = { ...snap, ...next };
+  if (initialSettingsDone) {
+    snap = { ...snap, ...next };
+  } else {
+    const merged = { ...(snap || PREVIEW), ...next };
+    if (snap) {
+      for (const k of preLoadDirtyKeys) {
+        if (Object.prototype.hasOwnProperty.call(snap, k)) merged[k] = snap[k];
+      }
+    }
+    snap = merged;
+  }
   render();
 });
 
@@ -3397,10 +4145,17 @@ renderTheme();
 
 if (live) {
   setStatus('saving', 'Loading…');
-  send('ass.getSettings').then(
+  initialSettingsPromise.then(
     (s) => {
-      snap = { ...PREVIEW, ...s };
-      if (s.theme) adoptTheme(s.theme);
+      const merged = { ...PREVIEW, ...s };
+      if (snap) {
+        for (const k of preLoadDirtyKeys) {
+          if (Object.prototype.hasOwnProperty.call(snap, k)) merged[k] = snap[k];
+        }
+      }
+      snap = merged;
+      initialSettingsDone = true;
+      if (s && s.theme) adoptTheme(s.theme);
       render();
       saved();
     },
