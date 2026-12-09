@@ -8,9 +8,11 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ass_sidebar/ass_chrome_web_delegate.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -19,11 +21,12 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/metadata/metadata_header_macros.h"
-#include "ui/gfx/animation/slide_animation.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
-#include "ui/views/animation/animation_delegate_views.h"
 #include "ui/views/view.h"
+#include "ui/views/view_observer.h"
+#include "ui/views/widget/widget_observer.h"
 #include "url/gurl.h"
 
 class BrowserWindowInterface;
@@ -87,6 +90,10 @@ struct SidebarPalette {
   static SidebarPalette FromPrefsAndTheme(const PrefService *prefs,
                                           bool system_dark,
                                           bool is_off_the_record = false);
+  static SidebarPalette FromPrefsAndSpace(const PrefService *prefs,
+                                          std::string_view space_id,
+                                          bool system_dark,
+                                          bool is_off_the_record = false);
   static SidebarPalette Neutral(const PrefService *prefs, bool system_dark,
                                 bool is_off_the_record = false);
 };
@@ -97,7 +104,8 @@ struct SidebarPalette {
 // unified outer chrome frame color sync.
 class AssSidebarView : public views::View,
                        public ThemeServiceObserver,
-                       public views::AnimationDelegateViews {
+                       public views::ViewObserver,
+                       public views::WidgetObserver {
   METADATA_HEADER(AssSidebarView, views::View)
 
 public:
@@ -120,30 +128,41 @@ public:
   void SetSidebarWidth(int width, bool persist);
   void SetPeekAnchorView(views::View *anchor);
   void SetLibraryView(AssLibraryView *view);
+  void SetChromeBackdropView(views::View *backdrop);
+  void SetContentsBackgroundSyncCallback(base::RepeatingClosure cb);
   bool IsPositionInWindowCaption(const gfx::Point &point) const;
   void OnFullscreenChanged();
   const SidebarPalette &palette() const { return palette_; }
-  SkColor EffectiveChromeColor() const {
-    return blend_chrome_color_.value_or(palette_.chrome);
-  }
+  bool SpaceGlass() const { return space_glass_; }
+  SkColor EffectiveChromeColor() const;
 
   // views::View:
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds &available_size) const override;
+  gfx::Size GetMinimumSize() const override;
   void Layout(PassKey) override;
+  void OnBoundsChanged(const gfx::Rect &previous_bounds) override;
   void OnThemeChanged() override;
   void AddedToWidget() override;
   void RemovedFromWidget() override;
+  void VisibilityChanged(views::View *starting_from, bool is_visible) override;
   void OnMouseEntered(const ui::MouseEvent &event) override;
   void OnMouseExited(const ui::MouseEvent &event) override;
+
+  // views::ViewObserver:
+  void OnViewIsDeleting(views::View *observed_view) override;
+
+  // views::WidgetObserver:
+  void OnWidgetVisibilityChanged(views::Widget *widget, bool visible) override;
+  void OnWidgetBoundsChanged(views::Widget *widget,
+                             const gfx::Rect &new_bounds) override;
+  void OnWidgetUserResizeStarted(views::Widget *widget) override;
+  void OnWidgetUserResizeEnded(views::Widget *widget) override;
+  void OnWidgetDestroying(views::Widget *widget) override;
 
   // ui::AcceleratorTarget:
   bool AcceleratorPressed(const ui::Accelerator &accelerator) override;
   bool CanHandleAccelerators() const override;
-
-  // views::AnimationDelegateViews:
-  void AnimationProgressed(const gfx::Animation *animation) override;
-  void AnimationEnded(const gfx::Animation *animation) override;
 
   void OpenModal(const std::string &host, const std::string &query);
   void OpenPopover(const std::string &kind, const std::string &param, int rel_x,
@@ -178,6 +197,7 @@ public:
   double SwipeSensitivity() const;
   void SetExtensionMenuOpen(bool open);
   void OnBlockingOverlayClosed();
+  void InvalidateSpaceGlassSurface(bool resync_mac_glass = true);
   base::WeakPtr<AssSidebarView> GetWeakPtr() {
     return weak_factory_.GetWeakPtr();
   }
@@ -186,14 +206,27 @@ private:
   class ResizeHandleView;
   class CompactHoverEventObserver;
   class CompactHoverOverlay;
+  class SidebarWebObserver;
 
   void BuildLayout();
   void RefreshPalette();
+  void EnsureSpaceGlassSynced();
+  void OnSidebarFirstVisuallyNonEmptyPaint();
+  void SyncBackdropAndWindowColor(SkColor chrome);
   void UpdateIsOnFirstSpace();
   void ClearBlendFallback();
   void ApplyCollapsedState(bool animate = true);
-  void SyncWebChromeMode();
+  void SettleModeSpringsImmediate();
+  void StartSpringIfNeeded();
+  void StepModeSprings();
+  bool IsModeAnimating() const;
+  ChromeMode TargetChromeMode() const;
+  float TargetSidebarW() const;
+  float TargetBarH() const;
+  void SyncWebChromeMode(bool force = false);
   void MaybeShowWelcomeModal();
+  void MaybeStartLaunchContentFade();
+  void EnsureLaunchContentOpacityRestored();
   void UpdateHoverMonitor();
   gfx::Rect ComputeHoverCardBounds() const;
   void SetHoverOverlayVisible(bool show);
@@ -205,6 +238,8 @@ private:
   raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<views::View> content_anchor_ = nullptr;
   raw_ptr<AssLibraryView> library_view_ = nullptr;
+  raw_ptr<views::View> chrome_backdrop_ = nullptr;
+  base::RepeatingClosure contents_bg_sync_cb_;
   raw_ptr<ThemeService> theme_service_ = nullptr;
   PrefChangeRegistrar pref_registrar_;
 
@@ -219,18 +254,34 @@ private:
   bool welcome_prompted_ = false;
   bool refreshing_widget_theme_ = false;
   bool is_on_first_space_ = true;
+  bool space_glass_ = false;
+  bool applied_space_glass_ = false;
+  bool main_window_glass_synced_ = false;
+  bool last_library_visible_ = false;
+  bool window_user_resizing_ = false;
+  bool did_launch_fade_ = false;
+  bool launch_fade_active_ = false;
+  bool last_web_visible_ = false;
+  gfx::Rect last_web_bounds_;
+  gfx::Rect last_glass_widget_bounds_;
   bool blend_active_ = false;
+  base::OneShotTimer launch_fade_guard_timer_;
   base::OneShotTimer blend_fallback_timer_;
   base::OneShotTimer hover_enter_timer_;
   base::OneShotTimer hover_collapse_timer_;
-  gfx::SlideAnimation collapse_anim_{this};
-  gfx::SlideAnimation layout_anim_{this};
-  bool was_horizontal_layout_ = false;
-  bool was_collapsed_ = false;
+  base::RepeatingTimer spring_timer_;
+  base::TimeTicks spring_last_ts_;
+  float sidebar_w_ = static_cast<float>(kSidebarDefaultWidth);
+  float sidebar_vel_ = 0.0f;
+  float bar_h_ = 0.0f;
+  float bar_vel_ = 0.0f;
+  float active_bar_full_h_ = static_cast<float>(kCollapsedBarHeight);
+  std::optional<ChromeMode> last_synced_web_mode_;
   std::unique_ptr<CompactHoverEventObserver> hover_event_observer_;
   std::unique_ptr<views::EventMonitor> hover_event_monitor_;
   std::unique_ptr<CompactHoverOverlay> hover_overlay_;
   std::unique_ptr<AssAgentOverlayWidget> agent_overlay_;
+  std::unique_ptr<SidebarWebObserver> web_observer_;
 
   raw_ptr<views::WebView> web_view_ = nullptr;
   raw_ptr<ResizeHandleView> resize_handle_ = nullptr;
@@ -241,6 +292,10 @@ private:
 
   base::ScopedObservation<ThemeService, ThemeServiceObserver>
       theme_observation_{this};
+  base::ScopedObservation<views::View, views::ViewObserver>
+      content_anchor_observation_{this};
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      widget_observation_{this};
   raw_ptr<views::FocusManager> registered_focus_manager_ = nullptr;
 
   base::WeakPtrFactory<AssSidebarView> weak_factory_{this};

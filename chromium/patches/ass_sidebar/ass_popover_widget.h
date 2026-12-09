@@ -60,8 +60,26 @@ class AssPopoverWidget : public views::ViewObserver,
 
   void PostDismiss();
   void ResizeTo(int width, int height);
+  bool IsMenuOpen() const;
+  void OpenSiteMenu(int rel_x,
+                    int rel_y,
+                    bool can_clear_data,
+                    bool focus_first);
+  void DismissAll();
 
  private:
+  AssPopoverWidget(AssPopoverWidget* parent_popover,
+                   BrowserWindowInterface* browser,
+                   views::View* window_anchor,
+                   const gfx::Point& anchor_screen_pt,
+                   bool sidebar_is_right,
+                   const std::string& kind,
+                   const std::string& param,
+                   bool from_top_bar);
+  void OnChildMenuClosed(bool dismiss_parent,
+                         bool restore_parent_focus,
+                         bool was_blur,
+                         bool parent_was_active);
   void InitWidget(const gfx::Point& anchor_screen_pt,
                   bool sidebar_is_right,
                   const std::string& kind,
@@ -89,10 +107,13 @@ class AssPopoverWidget : public views::ViewObserver,
 
   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
   raw_ptr<views::View> window_anchor_ = nullptr;
+  raw_ptr<AssPopoverWidget> parent_popover_ = nullptr;
+  std::unique_ptr<AssPopoverWidget> child_menu_;
   gfx::Point anchor_screen_pt_;
   bool sidebar_is_right_ = false;
   bool from_top_bar_ = false;
   bool is_menu_ = false;
+  bool is_child_menu_ = false;
   std::string kind_;
   std::string param_;
   std::unique_ptr<views::Widget> widget_;
@@ -103,7 +124,11 @@ class AssPopoverWidget : public views::ViewObserver,
   bool activated_once_ = false;
   bool closing_ = false;
   bool dismiss_from_blur_ = false;
+  bool dismiss_parent_ = false;
+  bool restore_parent_focus_ = false;
+  bool opening_child_menu_ = false;
   base::TimeTicks shown_at_;
+  base::TimeTicks child_menu_closed_from_parent_at_;
 
   base::ScopedObservation<views::View, views::ViewObserver> anchor_observation_{
       this};

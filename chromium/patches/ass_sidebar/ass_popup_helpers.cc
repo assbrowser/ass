@@ -79,9 +79,11 @@ void AssPopupRevealHelper::Prepare(views::View *root_view,
     root_view_->layer()->SetOpacity(0.0f);
 #endif
   }
-  fallback_timer_.Start(FROM_HERE, kFallbackRevealDelay,
-                        base::BindOnce(&AssPopupRevealHelper::RevealNow,
-                                       weak_factory_.GetWeakPtr()));
+  if (!config_.reveal_immediately) {
+    fallback_timer_.Start(FROM_HERE, kFallbackRevealDelay,
+                          base::BindOnce(&AssPopupRevealHelper::RevealNow,
+                                         weak_factory_.GetWeakPtr()));
+  }
 }
 
 void AssPopupRevealHelper::OnFirstVisualPaint() { RevealNow(); }

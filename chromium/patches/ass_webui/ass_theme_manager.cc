@@ -164,13 +164,13 @@ std::optional<AssThemeConfig> AssThemeConfig::FromDict(
   return cfg;
 }
 
-bool ResolveThemeColorsForSpace(const PrefService* prefs,
-                                std::string_view space_id,
-                                std::string* ink_out,
-                                std::string* ground_out,
-                                bool is_off_the_record,
-                                std::string* art_ink_out,
-                                std::string* button_out) {
+bool ResolveEffectiveThemeColorsForSpace(const PrefService* prefs,
+                                         std::string_view space_id,
+                                         std::string* ink_out,
+                                         std::string* ground_out,
+                                         bool is_off_the_record,
+                                         std::string* art_ink_out,
+                                         std::string* button_out) {
   if (art_ink_out) art_ink_out->clear();
   if (button_out) button_out->clear();
   if (!prefs) {
@@ -288,6 +288,18 @@ bool ResolveThemeColorsForSpace(const PrefService* prefs,
   return false;
 }
 
+bool ResolveThemeColorsForSpace(const PrefService* prefs,
+                                std::string_view space_id,
+                                std::string* ink_out,
+                                std::string* ground_out,
+                                bool is_off_the_record,
+                                std::string* art_ink_out,
+                                std::string* button_out) {
+  return ResolveEffectiveThemeColorsForSpace(prefs, space_id, ink_out,
+                                             ground_out, is_off_the_record,
+                                             art_ink_out, button_out);
+}
+
 bool ResolveEffectiveThemeColors(const PrefService* prefs,
                                  std::string* ink_out,
                                  std::string* ground_out,
@@ -301,8 +313,9 @@ bool ResolveEffectiveThemeColors(const PrefService* prefs,
       prefs->FindPreference(kPrefActiveSpace)
           ? NormalizeSpaceId(prefs->GetString(kPrefActiveSpace))
           : "personal";
-  return ResolveThemeColorsForSpace(prefs, active_space, ink_out, ground_out,
-                                    is_off_the_record, art_ink_out, button_out);
+  return ResolveEffectiveThemeColorsForSpace(prefs, active_space, ink_out,
+                                             ground_out, is_off_the_record,
+                                             art_ink_out, button_out);
 }
 
 // static

@@ -59,10 +59,12 @@
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/download/public/common/download_item.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/history/core/browser/history_types.h"
 #include "components/history/core/common/pref_names.h"
 #include "components/language/core/browser/pref_names.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/spellcheck/browser/pref_names.h"
@@ -917,7 +919,7 @@ void GatherSearchCandidatesFromBrowser(
     if (bookmarks::BookmarkModel *bm =
             BookmarkModelFactory::GetForBrowserContext(profile);
         bm && bm->loaded()) {
-      constexpr size_t kMaxBookmarkScan = 2500;
+      constexpr size_t kMaxBookmarkScan = 20000;
       std::vector<const bookmarks::BookmarkNode *> stack;
       stack.push_back(bm->root_node());
       size_t bm_idx = 0;
@@ -1596,6 +1598,10 @@ base::DictValue BuildSettingsSnapshot(Profile *profile) {
               ? prefs->GetBoolean(kPrefExtensionsAllowMv2)
               : false);
   out.Set("air_traffic_rules", LoadAirTrafficRules(prefs));
+  out.Set("air_traffic_default_target",
+          NormalizeAirTrafficDefaultTarget(
+              prefs, prefs ? prefs->GetString(kPrefAirTrafficDefaultTarget)
+                           : "little_ass"));
   {
     base::ListValue simple_spaces;
     for (const base::Value &entry : LoadSpacesList(prefs)) {
@@ -2146,6 +2152,87 @@ void ToggleTabAudioMuted(content::WebContents *wc) {
   }
   SetTabAudioMuted(wc, next_muted, TabMutedReason::kAudioIndicator,
                    std::string());
+}
+
+std::string DownloadDismissKey(const download::DownloadItem *item) {
+  if (!item) {
+    return std::string();
+  }
+  const std::string &guid = item->GetGuid();
+  if (!guid.empty()) {
+    return "guid:" + guid;
+  }
+  return "id:" + base::NumberToString(item->GetId()) + ":" +
+         base::NumberToString(
+             item->GetStartTime().InMillisecondsSinceUnixEpoch());
+}
+
+bool IsDownloadDismissed(const PrefService *prefs,
+                         const download::DownloadItem *item) {
+  if (!prefs || !item || !prefs->FindPreference(kPrefDismissedDownloads)) {
+    return false;
+  }
+  const std::string key = DownloadDismissKey(item);
+  if (key.empty()) {
+    return false;
+  }
+  const std::string fallback =
+      "id:" + base::NumberToString(item->GetId()) + ":" +
+      base::NumberToString(item->GetStartTime().InMillisecondsSinceUnixEpoch());
+  for (const base::Value &entry : prefs->GetList(kPrefDismissedDownloads)) {
+    if (const std::string *s = entry.GetIfString()) {
+      if (*s == key || *s == fallback) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void MarkDownloadDismissKey(PrefService *prefs, std::string_view key) {
+  if (!prefs || key.empty() ||
+      !prefs->FindPreference(kPrefDismissedDownloads)) {
+    return;
+  }
+  constexpr size_t kMaxDismissedDownloads = 150;
+  ScopedListPrefUpdate update(prefs, kPrefDismissedDownloads);
+  base::ListValue &list = update.Get();
+  for (auto it = list.begin(); it != list.end();) {
+    if (it->is_string() && it->GetString() == key) {
+      it = list.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  list.Insert(list.begin(), base::Value(std::string(key)));
+  while (list.size() > kMaxDismissedDownloads) {
+    list.erase(list.end() - 1);
+  }
+}
+
+void MarkDownloadDismissed(PrefService *prefs,
+                           const download::DownloadItem *item) {
+  if (!prefs || !item) {
+    return;
+  }
+  MarkDownloadDismissKey(prefs, DownloadDismissKey(item));
+}
+
+std::string NormalizeAirTrafficDefaultTarget(const PrefService *prefs,
+                                             std::string_view raw) {
+  const std::string trimmed(
+      base::ToLowerASCII(base::TrimWhitespaceASCII(raw, base::TRIM_ALL)));
+  if (trimmed.empty() || trimmed == "little_ass") {
+    return "little_ass";
+  }
+  if (trimmed == "active") {
+    return "active";
+  }
+  const std::string sid = NormalizeSpaceId(trimmed);
+  if (prefs && HasSpaceId(LoadSpacesList(prefs), sid)) {
+    return sid;
+  }
+  return "little_ass";
 }
 
 } // namespace ass_webui

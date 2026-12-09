@@ -38,6 +38,10 @@ def freeze_animations(cdp: common.SimpleCDP) -> None:
     cdp.eval(
         """(() => {
           for (const a of document.getAnimations()) {
+            if (typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) {
+              a.finish();
+              continue;
+            }
             a.pause();
             a.currentTime = 0;
           }
@@ -139,7 +143,7 @@ def capture_all_surfaces(app_bin: str, out_dir: str) -> list[tuple[str, float]]:
         lib_init.eval("window.assTheme.sendWithPromise('ass.history.clearAll', {range: 'all'})")
         lib_init.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
         lib_init.close()
-        time.sleep(0.4)
+        time.sleep(0.55)
 
         for tone, colors in THEMES.items():
             # 1) Theme modal + apply deterministic theme + still art
@@ -225,6 +229,18 @@ def capture_all_surfaces(app_bin: str, out_dir: str) -> list[tuple[str, float]]:
             s_t = common.wait_target(port, lambda t: "chrome://ass-settings/" in t.get("url", ""))
             s_cdp = common.SimpleCDP(s_t["webSocketDebuggerUrl"])
             time.sleep(0.55)
+            s_deadline = time.time() + 4.0
+            s_ready = False
+            while time.time() < s_deadline:
+                try:
+                    s_ready = s_cdp.eval("document.getElementById('status')?.dataset.state") == "saved"
+                except Exception:
+                    s_ready = False
+                if s_ready:
+                    break
+                time.sleep(0.08)
+            if not s_ready:
+                raise AssertionError(f"Timed out waiting for Settings hydration ({tone})")
             gen = s_cdp.eval(
                 """(() => {
                   const nav = document.querySelector('.sh-nav');
@@ -240,6 +256,22 @@ def capture_all_surfaces(app_bin: str, out_dir: str) -> list[tuple[str, float]]:
             if gen["padTop"] < 7.0 or gen["gapFromNavTop"] < 6.5:
                 raise AssertionError(f"Settings General top stroke clipped ({tone}): {gen}")
             freeze_animations(s_cdp)
+            # Normalize host macOS LaunchServices default-browser status so visual lock
+            # stays deterministic regardless of which browser the developer has set as default.
+            s_cdp.eval(
+                """(() => {
+                  const t = document.getElementById('default-browser-title');
+                  const s = document.getElementById('default-browser-sub');
+                  const b = document.getElementById('default-browser-btn');
+                  const g = document.getElementById('default-browser-badge');
+                  if (t) t.textContent = 'Ass is your default browser';
+                  if (s) s.textContent = 'HTTP/HTTPS links and HTML files open automatically in Ass.';
+                  if (g) g.hidden = false;
+                  if (b) b.hidden = true;
+                  return true;
+                })()"""
+            )
+            time.sleep(0.15)
             s_win = find_onscreen_window(proc.pid, {main_id}, min_w=700, min_h=500)
             ws_set = record(f"ws-settings-{tone}.png", DIFF_BUDGET_WS)
             common.screencapture_window(s_win["id"], ws_set)
@@ -296,7 +328,7 @@ def capture_all_surfaces(app_bin: str, out_dir: str) -> list[tuple[str, float]]:
             )
             l_cdp.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
             l_cdp.close()
-            time.sleep(0.4)
+            time.sleep(0.55)
 
             # 7) AI Agents
             ch.eval("chrome.send('ass.chrome.openPage', [{page: 'agents'}]); true")

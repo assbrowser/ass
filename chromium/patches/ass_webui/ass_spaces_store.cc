@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "build/build_config.h"
@@ -45,6 +46,7 @@
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -52,6 +54,7 @@
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "ui/base/base_window.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/download/public/common/download_item.h"
@@ -4280,6 +4283,66 @@ void RecordProfileHistoryVisit(PrefService *prefs, std::string_view profile_id,
   SaveProfileHistoryMap(prefs, map);
 }
 
+void RecordProfileHistoryVisitsBatch(
+    PrefService *prefs, std::string_view profile_id,
+    const std::vector<GURL> &urls_oldest_to_newest) {
+  if (!prefs || urls_oldest_to_newest.empty()) {
+    return;
+  }
+  const std::string pid = NormalizeProfileId(profile_id);
+  if (pid.empty()) {
+    return;
+  }
+  base::DictValue map = LoadProfileHistoryMap(prefs);
+  base::ListValue *list = map.FindList(pid);
+  if (!list) {
+    map.Set(pid, base::ListValue());
+    list = map.FindList(pid);
+  }
+
+  std::vector<std::string> combined;
+  combined.reserve(list->size() + urls_oldest_to_newest.size());
+  for (const base::Value &v : *list) {
+    if (v.is_string() && v.GetString().size() <= 2048) {
+      combined.push_back(v.GetString());
+    }
+  }
+  for (const GURL &url : urls_oldest_to_newest) {
+    if (!url.is_valid() ||
+        (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile())) {
+      continue;
+    }
+    const std::string &spec = url.spec();
+    if (spec.size() <= 2048) {
+      combined.push_back(spec);
+    }
+  }
+
+  // Scan backwards (newest to oldest) so duplicates move to the newest slot
+  // and the newest kMaxHistoryUrlsPerProfile entries are always preserved.
+  std::vector<std::string> kept_newest_first;
+  kept_newest_first.reserve(
+      std::min(combined.size(), kMaxHistoryUrlsPerProfile));
+  std::unordered_set<std::string> seen;
+  seen.reserve(std::min(combined.size(), kMaxHistoryUrlsPerProfile));
+  for (auto it = combined.rbegin(); it != combined.rend(); ++it) {
+    if (seen.insert(*it).second) {
+      kept_newest_first.push_back(*it);
+      if (kept_newest_first.size() >= kMaxHistoryUrlsPerProfile) {
+        break;
+      }
+    }
+  }
+
+  base::ListValue next_list;
+  for (auto it = kept_newest_first.rbegin(); it != kept_newest_first.rend();
+       ++it) {
+    next_list.Append(std::move(*it));
+  }
+  *list = std::move(next_list);
+  SaveProfileHistoryMap(prefs, map);
+}
+
 void RemoveHistoryUrlFromProfile(PrefService *prefs,
                                  std::string_view profile_id, const GURL &url,
                                  bool *owned_elsewhere_out) {
@@ -5362,6 +5425,114 @@ std::optional<std::string> ResolveAirTrafficSpace(Profile *profile,
     return std::nullopt;
   }
   return matched;
+}
+
+ExternalLinkRoute ResolveExternalLinkRoute(Profile *profile, const GURL &url) {
+  ExternalLinkRoute out;
+  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) {
+    out.kind = ExternalLinkRoute::Kind::kActiveSpace;
+    return out;
+  }
+  const PrefService *prefs = profile->GetPrefs();
+  if (url.is_valid() && url.SchemeIsHTTPOrHTTPS()) {
+    if (std::optional<std::string> atc_space =
+            ResolveAirTrafficSpace(profile, url);
+        atc_space && !atc_space->empty()) {
+      out.kind = ExternalLinkRoute::Kind::kSpace;
+      out.space_id = *atc_space;
+      return out;
+    }
+  }
+  const std::string def_target =
+      prefs->FindPreference(kPrefAirTrafficDefaultTarget)
+          ? std::string(base::TrimWhitespaceASCII(
+                prefs->GetString(kPrefAirTrafficDefaultTarget), base::TRIM_ALL))
+          : std::string("little_ass");
+  if (def_target.empty() || def_target == "little_ass") {
+    out.kind = prefs->FindPreference(kPrefPeekEnabled) &&
+                       prefs->GetBoolean(kPrefPeekEnabled)
+                   ? ExternalLinkRoute::Kind::kLittleAss
+                   : ExternalLinkRoute::Kind::kActiveSpace;
+    return out;
+  }
+  if (def_target == "active") {
+    out.kind = ExternalLinkRoute::Kind::kActiveSpace;
+    return out;
+  }
+  const std::string sp = NormalizeSpaceId(def_target);
+  if (sp != "agent" && HasSpaceId(LoadSpacesList(prefs), sp)) {
+    out.kind = ExternalLinkRoute::Kind::kSpace;
+    out.space_id = sp;
+    return out;
+  }
+  out.kind = ExternalLinkRoute::Kind::kActiveSpace;
+  return out;
+}
+
+bool OpenExternalUrlInTargetSpace(Profile *profile, const GURL &url,
+                                  std::string_view space_id) {
+  if (!profile || profile->IsOffTheRecord() || !url.is_valid() ||
+      !url.SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  const PrefService *prefs = profile->GetPrefs();
+  std::string sp = NormalizeSpaceId(space_id);
+  if (prefs && !HasSpaceId(LoadSpacesList(prefs), sp)) {
+    return false;
+  }
+  BrowserWindowInterface *browser =
+      ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
+  if (!browser) {
+    browser = CreateBrowserWindow(
+        BrowserWindowCreateParams(profile, /*from_user_gesture=*/true));
+  }
+  if (!browser || !browser->GetTabStripModel()) {
+    return false;
+  }
+  TabStripModel *model = browser->GetTabStripModel();
+  if (model->count() == 1 && model->GetWebContentsAt(0) &&
+      IsAssBlankStartUrl(model->GetWebContentsAt(0)->GetVisibleURL()) &&
+      !model->IsTabPinned(0)) {
+    content::WebContents *moved = MoveOrAssignTabToSpace(
+        browser, 0, sp, &url, /*switch_space=*/true);
+    if (moved) {
+      SetTabAtcLastRoutedUrl(moved, url.spec());
+    }
+    if (browser->GetWindow()) {
+      browser->GetWindow()->Activate();
+    }
+    return moved != nullptr;
+  }
+  const std::optional<content::StoragePartitionConfig> cfg =
+      PartitionConfigForSpace(profile, sp);
+  scoped_refptr<content::SiteInstance> si =
+      cfg.has_value()
+          ? content::SiteInstance::CreateForFixedStoragePartition(profile, url,
+                                                                  *cfg)
+          : content::SiteInstance::CreateForURL(profile, url);
+  content::WebContents::CreateParams create_params(profile, si);
+  std::unique_ptr<content::WebContents> created =
+      content::WebContents::Create(create_params);
+  content::WebContents *wc = created.get();
+  SetTabSpace(wc, sp);
+  TouchTabSpaceActivity(wc);
+  SetTabAtcLastRoutedUrl(wc, url.spec());
+  const int active_idx = model->active_index();
+  const int first_unpinned = model->IndexOfFirstNonPinnedTab();
+  const int insert_at =
+      (active_idx != TabStripModel::kNoTab && active_idx >= first_unpinned)
+          ? std::min(model->count(), active_idx + 1)
+          : model->count();
+  model->InsertWebContentsAt(insert_at, std::move(created),
+                             AddTabTypes::ADD_ACTIVE);
+  wc->GetController().LoadURL(url, content::Referrer(),
+                              ui::PAGE_TRANSITION_LINK, std::string());
+  SwitchBrowserToSpace(browser, sp, wc);
+  NotifySpacesChanged(profile);
+  if (browser->GetWindow()) {
+    browser->GetWindow()->Activate();
+  }
+  return true;
 }
 
 base::ListValue BuildMruTabsForBrowser(BrowserWindowInterface *browser) {

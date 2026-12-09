@@ -35,6 +35,7 @@ void ApplyWebContentsBackingColor(content::WebContents* wc, SkColor color);
 struct RevealConfig {
   base::TimeDelta duration = base::Milliseconds(180);
   bool instant_reveal = false;
+  bool reveal_immediately = false;
 };
 
 // Eliminates window activation flicker and unpainted-surface flashes across

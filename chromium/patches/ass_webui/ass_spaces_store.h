@@ -93,6 +93,10 @@ class ProfileHistoryFilter {
 void RecordProfileHistoryVisit(PrefService* prefs,
                                std::string_view profile_id,
                                const GURL& url);
+void RecordProfileHistoryVisitsBatch(
+    PrefService* prefs,
+    std::string_view profile_id,
+    const std::vector<GURL>& urls_oldest_to_newest);
 void RemoveHistoryUrlFromProfile(PrefService* prefs,
                                  std::string_view profile_id,
                                  const GURL& url,
@@ -239,10 +243,20 @@ void ClearArchivedTabs(PrefService* prefs,
 void EnsureAutoArchiveScheduler(Profile* profile);
 
 // Air Traffic Control (`ass.spaces.air_traffic_rules`) & Ctrl+Tab MRU list.
+struct ExternalLinkRoute {
+  enum class Kind { kLittleAss, kActiveSpace, kSpace };
+  Kind kind = Kind::kLittleAss;
+  std::string space_id;
+};
+
 base::ListValue LoadAirTrafficRules(const PrefService* prefs);
 void SaveAirTrafficRules(PrefService* prefs, const base::ListValue& rules);
 std::optional<std::string> ResolveAirTrafficSpace(Profile* profile,
                                                   const GURL& url);
+ExternalLinkRoute ResolveExternalLinkRoute(Profile* profile, const GURL& url);
+bool OpenExternalUrlInTargetSpace(Profile* profile,
+                                  const GURL& url,
+                                  std::string_view space_id);
 void RouteNavigationForAirTrafficControl(BrowserWindowInterface* browser,
                                          content::WebContents** io_contents,
                                          const GURL& target_url);

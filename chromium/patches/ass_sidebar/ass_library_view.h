@@ -4,6 +4,7 @@
 #ifndef CHROME_BROWSER_ASS_SIDEBAR_ASS_LIBRARY_VIEW_H_
 #define CHROME_BROWSER_ASS_SIDEBAR_ASS_LIBRARY_VIEW_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -38,9 +39,9 @@ class AssSidebarView;
 // - Full-width mode (`Spaces`): edge-to-edge multi-column Spaces board.
 //
 // Tracks 1:1 macOS trackpad swipe progress (`open_progress_` in
-// `[0, 1]` with rubber-band damping) and settles with a 120 Hz spring
-// (`stiffness = 720, damping = 47, mass = 1.2`). Preserves macOS 38 px native
-// traffic lights and window dragging in the top-left rail region.
+// `[0, 1]` with rubber-band damping) and settles with a 120 Hz underdamped
+// spring on both open and retract. Preserves macOS 38 px native traffic lights
+// and window dragging in the top-left rail region.
 class AssLibraryView : public views::View,
                        public content::WebContentsObserver {
   METADATA_HEADER(AssLibraryView, views::View)
@@ -79,6 +80,7 @@ class AssLibraryView : public views::View,
   // views::View:
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override;
+  gfx::Size GetMinimumSize() const override;
   void Layout(PassKey) override;
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
   void OnThemeChanged() override;
@@ -92,12 +94,19 @@ class AssLibraryView : public views::View,
   void RenderViewReady() override;
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
+  void DidFirstVisuallyNonEmptyPaint() override;
 
  private:
   void EnsureLoaded(const std::string& initial_tab);
   void ApplyWebBackground();
   void ApplyBorderForMode();
   void ApplyProgressVisuals();
+  void SyncWebViewBounds();
+  int FullWidthOvershootOffset() const;
+  void BeginPendingOpenLaunch(bool cold_load);
+  void OnVisualStateReady(uint64_t launch_id, bool success);
+  void LaunchPendingOpenSpring(uint64_t launch_id);
+  void CancelPendingOpenLaunch();
   void StartSpringLoop();
   void AnimateTo(float target, float initial_velocity = 0.0f);
   void StepSpring();
@@ -114,11 +123,15 @@ class AssLibraryView : public views::View,
   AssChromeWebDelegate web_delegate_;
 
   bool loaded_ = false;
+  bool first_paint_done_ = false;
+  bool waiting_for_open_paint_ = false;
   bool is_open_ = false;
   bool full_width_mode_ = true;
   bool is_swiping_ = false;
   bool swipe_started_open_ = false;
   bool closing_ = false;
+  bool retract_tuck_active_ = false;
+  uint64_t pending_open_launch_id_ = 0;
 
   float open_progress_ = 0.0f;
   float swipe_start_progress_ = 0.0f;
@@ -131,6 +144,7 @@ class AssLibraryView : public views::View,
   float width_velocity_ = 0.0f;
   base::TimeTicks last_spring_tick_;
   base::RepeatingTimer spring_timer_;
+  base::OneShotTimer open_fallback_timer_;
 
   base::WeakPtrFactory<AssLibraryView> close_weak_factory_{this};
   base::WeakPtrFactory<AssLibraryView> weak_factory_{this};

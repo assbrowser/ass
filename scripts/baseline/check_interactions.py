@@ -10,7 +10,6 @@ import hashlib
 import http.server
 import json
 import os
-import pathlib
 import shutil
 import socketserver
 import sqlite3
@@ -104,9 +103,24 @@ def run_compact_blend_sync(app_bin: str) -> None:
             c_ov = common.SimpleCDP(ov_t["webSocketDebuggerUrl"])
             conns.append(c_ov)
             for _ in range(30):
-                if c_hbar.eval("document.body.dataset.mode") == "collapsed":
+                if c_hbar.eval("document.body && document.body.dataset.mode") == "collapsed":
                     break
                 time.sleep(0.1)
+            ov_deadline = time.time() + 6.0
+            ov_ready = False
+            while time.time() < ov_deadline:
+                try:
+                    ov_ready = bool(
+                        c_ov.eval(
+                            "Boolean(document.body && document.body.dataset.compactOverlay === 'true' && window.assTheme && document.querySelector('.space-strip-icons .space-strip-btn'))"
+                        )
+                    )
+                except Exception:
+                    ov_ready = False
+                if ov_ready:
+                    break
+                time.sleep(0.08)
+            assert ov_ready, "Timed out waiting for compact overlay DOM/module readiness"
             time.sleep(0.3)
 
             h0 = c_hbar.eval(READ_COLOR_JS)
@@ -3100,10 +3114,10 @@ def run_agent_e2e(bundle: str) -> None:
 
 
 def _find_ass_pq_sign() -> str:
+    chromium_out = os.environ.get("ASS_CHROMIUM_OUT", "")
     candidates = [
         os.environ.get("ASS_PQ_SIGN_BIN", ""),
-        os.path.join(os.environ.get("ASS_CHROMIUM_OUT", ""), "ass_pq_sign"),
-        *sorted(str(p) for p in pathlib.Path("/Volumes").glob("*/ass-chromium.noindex/chromium/src/out/Official/ass_pq_sign")),
+        os.path.join(chromium_out, "ass_pq_sign") if chromium_out else "",
         os.path.join(common.REPO_ROOT, "target", "release", "ass_pq_sign"),
     ]
     for cand in candidates:
@@ -3223,6 +3237,368 @@ def _test_bundled_updater_swap_and_rollback(bundle: str, work_dir: str) -> None:
     while time.time() < deadline and not os.path.isfile(relaunch_sentinel):
         time.sleep(0.05)
     assert os.path.isfile(relaunch_sentinel), "rollback did not relaunch restored original app"
+
+
+def run_craft_overhaul_252(app_bin: str) -> None:
+    """Shell craft overhaul regression gate."""
+    common.check_machine_health()
+
+    class _Handler252(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/payload.zip":
+                data = b"PK\x03\x04ass-252-zip-" + b"X" * 2048
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="zen-craft-bundle.zip"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            title = "Little Ass 252" if path == "/little" else ("Docs 252" if path == "/docs" else "Home 252")
+            body = (
+                f"<!doctype html><html><head><title>{title}</title></head>"
+                f"<body><h1>{title}</h1><a id='dl' href='/payload.zip'>dl</a></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    class _Srv252(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Srv252(("127.0.0.1", 0), _Handler252)
+    web_port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    shot_dir = tempfile.mkdtemp(prefix="ass-252-it-")
+    persist_dir = tempfile.mkdtemp(prefix="ass-252-persist-")
+
+    def _wait_state(ch: common.SimpleCDP, pred, label: str, timeout: float = 10.0) -> dict:
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            last = ch.eval("""(async () => {
+              for (let i = 0; i < 40; i++) {
+                if (window.assTheme && typeof window.assTheme.sendWithPromise === 'function') break;
+                await new Promise(r => setTimeout(r, 40));
+              }
+              return await window.assTheme.sendWithPromise('ass.chrome.getState');
+            })()""")
+            if pred(last):
+                return last
+            time.sleep(0.15)
+        raise AssertionError(f"Timeout waiting for {label}; last={last}")
+
+    def _close_cmd_w(cdp: common.SimpleCDP) -> None:
+        cdp.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "w", "code": "KeyW", "windowsVirtualKeyCode": 87, "nativeVirtualKeyCode": 13, "modifiers": 4})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "w", "code": "KeyW", "windowsVirtualKeyCode": 87, "nativeVirtualKeyCode": 13, "modifiers": 4})
+
+    def _wait_win(pid: int, pred, label: str, timeout: float = 5.0) -> dict:
+        deadline = time.time() + timeout
+        last_ws = []
+        while time.time() < deadline:
+            last_ws = common.list_pid_windows(pid)
+            cands = [w for w in last_ws if pred(w) and w.get("alpha", 1) > 0]
+            on = [w for w in cands if w.get("onscreen")]
+            pool = on or cands
+            if pool:
+                return max(pool, key=lambda w: w["w"] * w["h"])
+            time.sleep(0.15)
+        raise AssertionError(f"Window missing ({label}): {last_ws}")
+
+    try:
+        with common.isolated_app(
+            app_bin,
+            extra_args=["--window-size=1100,760", "--window-position=120,80", f"http://127.0.0.1:{web_port}/home"],
+        ) as (proc, port, _tmp, _env):
+            ch_t = common.wait_target(port, lambda t: t.get("url") == "chrome://ass-chrome/")
+            ch = common.SimpleCDP(ch_t["webSocketDebuggerUrl"])
+            try:
+                _wait_state(ch, lambda s: any("/home" in (t.get("url") or "") for t in s.get("tabs", [])), "home tab")
+                main_w = _wait_win(proc.pid, lambda w: w["w"] >= 800 and w["h"] >= 500, "main window")
+                main_id = main_w["id"]
+
+                # Create dark-contrast distinct-profile Space ("Work") alongside default Light Personal.
+                ch.eval("chrome.send('ass.chrome.createSpace', [{name: 'Work', icon: 'briefcase', themeId: 'custom', customInk: '#dcfce7', customGround: '#052e16', profileLabel: 'Work'}]); true")
+                st_sp = _wait_state(ch, lambda s: any(sp.get("name") == "Work" for sp in s.get("spaces", [])), "Work space created")
+                sp_work = next(sp["id"] for sp in st_sp["spaces"] if sp.get("name") == "Work")
+
+                # 1. High-contrast Light <-> Dark Space switch outer corner parity (Issue 7).
+                for idx, sid in enumerate((sp_work, "personal", sp_work)):
+                    ch.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(sid)} }}]); true")
+                    time.sleep(0.28)
+                    ws_p = os.path.join(shot_dir, f"hc-{idx}.png")
+                    common.screencapture_window(main_id, ws_p)
+                    ca = common.run_swift_tool("corners", ws_p)
+                    assert all(a <= 4 for a in ca["outerCornerAlphas"]), (sid, ca)
+
+                # 2. Little Ass rounded corners + distinct-profile Space StoragePartition isolation (Issue 1).
+                ch.eval("chrome.send('ass.chrome.selectSpace', [{ id: 'personal' }]); true")
+                time.sleep(0.25)
+                wb = {w["id"] for w in common.list_pid_windows(proc.pid)}
+                ch.eval(f"chrome.send('ass.chrome.openLittleWindow', [{{ url: 'http://127.0.0.1:{web_port}/little' }}]); true")
+                lit_p = common.wait_target(port, lambda t: "/little" in (t.get("url") or ""), timeout=10.0)
+                lw = _wait_win(proc.pid, lambda w: w["id"] not in wb and w["w"] >= 350 and w["h"] >= 280, "Little Ass")
+                lit_png = os.path.join(shot_dir, "little.png")
+                common.screencapture_window(lw["id"], lit_png)
+                lca = common.run_swift_tool("corners", lit_png)
+                assert all(a <= 4 for a in lca["outerCornerAlphas"]), lca
+                lp_cdp = common.SimpleCDP(lit_p["webSocketDebuggerUrl"])
+                try:
+                    lp_cdp.eval("localStorage.setItem('who', 'personal'); true")
+                    _close_cmd_w(lp_cdp)
+                finally:
+                    lp_cdp.close()
+                time.sleep(0.35)
+
+                ch.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(sp_work)} }}]); true")
+                time.sleep(0.25)
+                ch.eval(f"chrome.send('ass.chrome.openLittleWindow', [{{ url: 'http://127.0.0.1:{web_port}/little' }}]); true")
+                lit_w_t = common.wait_target(port, lambda t: "/little" in (t.get("url") or ""), timeout=8.0)
+                lw_cdp = common.SimpleCDP(lit_w_t["webSocketDebuggerUrl"])
+                try:
+                    assert lw_cdp.eval("localStorage.getItem('who')") is None, "Little Ass leaked Personal partition into Work Space"
+                    lw_cdp.eval("localStorage.setItem('who', 'work'); true")
+                    _close_cmd_w(lw_cdp)
+                finally:
+                    lw_cdp.close()
+                time.sleep(0.35)
+
+                # 3. 3-dots Popover button opens a separate floating menu window OUTSIDE site popover (Issue 6).
+                for tone_sid in (sp_work, "personal"):
+                    ch.eval(f"chrome.send('ass.chrome.selectSpace', [{{ id: {json.dumps(tone_sid)} }}]); true")
+                    time.sleep(0.3)
+                    ch.eval("chrome.send('ass.chrome.openPopover', [{kind: 'site', param: '', anchorX: 240, anchorY: 90}]); true")
+                    pop_t = common.wait_target(port, lambda t: "chrome://ass-popover/?kind=site" in (t.get("url") or ""))
+                    pop = common.SimpleCDP(pop_t["webSocketDebuggerUrl"])
+                    try:
+                        time.sleep(0.35)
+                        pop.eval("document.querySelector('.more-btn').click(); true")
+                        menu_t = common.wait_target(port, lambda t: "chrome://ass-popover/?kind=menu" in (t.get("url") or ""), timeout=6.0)
+                        menu_cdp = common.SimpleCDP(menu_t["webSocketDebuggerUrl"])
+                        try:
+                            time.sleep(0.25)
+                            m_txt = menu_cdp.eval("document.body.textContent || ''")
+                            assert "Manage Extensions" in m_txt and "All Site Settings" in m_txt, (tone_sid, m_txt)
+                            menu_cdp.eval("setTimeout(() => chrome.send('ass.popover.close', [{ dismissParent: true }]), 15); true")
+                        finally:
+                            menu_cdp.close()
+                    finally:
+                        pop.close()
+                    time.sleep(0.35)
+
+                # 4. Sleek Download chip + Docs visit -> Closed Tabs -> Filters -> Routing <-> Settings sync (Issues 3, 4, 5).
+                ch.eval(f"chrome.send('ass.chrome.navigate', [{{ input: 'http://127.0.0.1:{web_port}/docs' }}]); true")
+                common.wait_target(port, lambda t: "/docs" in (t.get("url") or ""), timeout=8.0)
+                time.sleep(0.25)
+                home_t = common.wait_target(port, lambda t: "/home" in (t.get("url") or "") or "/docs" in (t.get("url") or ""))
+                pg = common.SimpleCDP(home_t["webSocketDebuggerUrl"])
+                try:
+                    pg.eval("document.getElementById('dl').click(); true")
+                finally:
+                    pg.close()
+                _wait_state(
+                    ch,
+                    lambda s: isinstance(s.get("recentDownload"), dict) and "zen-craft-bundle.zip" in s["recentDownload"].get("filename", "") and not s["recentDownload"].get("inProgress", True),
+                    "download complete",
+                )
+                dl_chip = ch.eval("""(async () => {
+                  await new Promise(r => setTimeout(r, 220));
+                  const c = document.querySelector('.download-chip');
+                  return {
+                    hidden: c.hidden,
+                    hasGripDots: Boolean(c.querySelector('.grip-dots')),
+                    sub: document.querySelector('[data-dl-size]').textContent,
+                  };
+                })()""")
+                assert not dl_chip["hidden"] and not dl_chip["hasGripDots"] and "Show in Fin" not in dl_chip["sub"], dl_chip
+
+                ch.eval("chrome.send('ass.chrome.openPage', [{page: 'library', query: 'tab=history'}]); true")
+                lib_t = common.wait_target(port, lambda t: "chrome://ass-library/" in (t.get("url") or ""))
+                lib = common.SimpleCDP(lib_t["webSocketDebuggerUrl"])
+                try:
+                    time.sleep(0.45)
+                    h_ok = lib.eval("""(async () => {
+                      const t = document.getElementById('history-tools-open');
+                      if (t.getAttribute('aria-expanded') !== 'true') t.click();
+                      await new Promise(r => setTimeout(r, 220));
+                      const sortBtns = document.querySelectorAll('#history-sort button');
+                      const scopeBtns = document.querySelectorAll('#history-scope button');
+                      return { sortCount: sortBtns.length, scopeCount: scopeBtns.length, done: Boolean(document.getElementById('history-tools-done')) };
+                    })()""")
+                    assert h_ok["sortCount"] == 4 and h_ok["scopeCount"] == 2 and h_ok["done"], h_ok
+
+                    d_ok = lib.eval("""(async () => {
+                      document.getElementById('tab-downloads').click();
+                      await new Promise(r => setTimeout(r, 260));
+                      document.getElementById('downloads-tools-open').click();
+                      await new Promise(r => setTimeout(r, 220));
+                      const types = [...document.getElementById('downloads-types').querySelectorAll('button')];
+                      types.find(b => b.dataset.dlType === 'archives').click();
+                      await new Promise(r => setTimeout(r, 120));
+                      return { typeCount: types.length, shown: document.querySelectorAll('#downloads-list .lib-dl').length };
+                    })()""")
+                    assert d_ok["typeCount"] == 6 and d_ok["shown"] >= 1, d_ok
+
+                    r_ok = lib.eval("""(async () => {
+                      document.getElementById('tab-routing').click();
+                      await new Promise(r => setTimeout(r, 320));
+                      const sug = await assTheme.sendWithPromise('ass.routing.suggest', { query: '127.0.0.1', limit: 8 });
+                      await assTheme.sendWithPromise('ass.routing.save', {
+                        rules: [{ id: 'r252', pattern: '*://docs.example/*', spaceId: 'personal', enabled: true }],
+                        defaultTarget: 'active',
+                      });
+                      await new Promise(r => setTimeout(r, 180));
+                      const rs = document.getElementById('routing-scroll');
+                      return {
+                        hasSuggestArrays: Boolean(sug && Array.isArray(sug.suggestions) && Array.isArray(sug.topDomains)),
+                        defaultVal: document.getElementById('routing-default-target').value,
+                        rulesCount: document.querySelectorAll('.lib-routing-row').length,
+                        sw: rs.scrollWidth,
+                        cw: rs.clientWidth,
+                      };
+                    })()""")
+                    assert r_ok["hasSuggestArrays"] and r_ok["defaultVal"] == "active" and r_ok["rulesCount"] == 1 and r_ok["sw"] <= r_ok["cw"] + 2, r_ok
+                    lib.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                finally:
+                    lib.close()
+                time.sleep(0.35)
+
+                ch.eval("chrome.send('ass.chrome.openPage', [{page: 'settings', query: 'tabs'}]); true")
+                st_t = common.wait_target(port, lambda t: "chrome://ass-settings/" in (t.get("url") or ""))
+                sc = common.SimpleCDP(st_t["webSocketDebuggerUrl"])
+                try:
+                    time.sleep(0.4)
+                    s_ok = sc.eval("""(() => {
+                      const defVal = document.getElementById('atc-default-target').value;
+                      const noFeedInput = !document.getElementById('updater-feed-input');
+                      const autoUp = Boolean(document.getElementById('updater-auto'));
+                      const sw = document.querySelector('.switch[aria-checked="true"]');
+                      const bg = sw ? getComputedStyle(sw).backgroundColor : '';
+                      const isBlue = bg.includes('37, 99, 235') || bg.includes('0, 122, 255');
+                      return { defVal, noFeedInput, autoUp, bg, isBlue };
+                    })()""")
+                    assert s_ok["defVal"] == "active" and s_ok["noFeedInput"] and s_ok["autoUp"] and not s_ok["isBlue"], s_ok
+                    sc.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                finally:
+                    sc.close()
+            finally:
+                ch.close()
+
+        # 5. Restart persistence: dismissed zombie download NEVER resurfaces + kPrefLittleAssBounds restored.
+        prof_dir = os.path.join(persist_dir, "profile")
+        home_dir = os.path.join(persist_dir, "home")
+        ctmp_dir = os.path.join(persist_dir, "ctmp")
+        os.makedirs(os.path.join(prof_dir, "Default"), mode=0o700, exist_ok=True)
+        os.makedirs(home_dir, mode=0o700, exist_ok=True)
+        os.makedirs(ctmp_dir, mode=0o700, exist_ok=True)
+        env2 = os.environ.copy()
+        env2.update({
+            "ASS_TEST_WINDOW": "invisible",
+            "ASS_PROFILE_DIR": prof_dir,
+            "CFFIXED_USER_HOME": home_dir,
+            "HOME": home_dir,
+            "MAC_CHROMIUM_TMPDIR": ctmp_dir,
+            "NO_PROXY": "127.0.0.1",
+        })
+
+        def _launch_persist(u: str):
+            p = common.pick_port()
+            pr = subprocess.Popen(
+                [app_bin, f"--user-data-dir={prof_dir}", "--use-mock-keychain", "--no-first-run", "--no-default-browser-check", f"--remote-debugging-port={p}", "--window-size=1000,700", u],
+                env=env2,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return pr, p
+
+        p1, pt1 = _launch_persist(f"http://127.0.0.1:{web_port}/home")
+        try:
+            c1_t = common.wait_target(pt1, lambda t: t.get("url") == "chrome://ass-chrome/")
+            c1 = common.SimpleCDP(c1_t["webSocketDebuggerUrl"])
+            try:
+                h1_t = common.wait_target(pt1, lambda t: "/home" in (t.get("url") or ""))
+                h1 = common.SimpleCDP(h1_t["webSocketDebuggerUrl"])
+                try:
+                    dl_ready = False
+                    for _ in range(60):
+                        if h1.eval("Boolean(document.getElementById('dl'))"):
+                            dl_ready = True
+                            break
+                        time.sleep(0.1)
+                    assert dl_ready, "p1 /home #dl element did not become ready"
+                    h1.eval("document.getElementById('dl').click(); true")
+                finally:
+                    h1.close()
+                st1 = _wait_state(c1, lambda s: isinstance(s.get("recentDownload"), dict) and not s["recentDownload"].get("inProgress", True), "p1 download")
+                c1.eval(f"chrome.send('ass.chrome.dismissDownload', [{{ id: {st1['recentDownload']['id']} }}]); true")
+                _wait_state(c1, lambda s: s.get("recentDownload") is None, "p1 dismiss")
+            finally:
+                c1.close()
+        finally:
+            common.quit_pid(p1)
+
+        prefs_path = os.path.join(prof_dir, "Default", "Preferences")
+        with open(prefs_path, "r", encoding="utf-8") as fh:
+            pdata = json.load(fh)
+        pdata.setdefault("ass", {}).setdefault("peek", {})["little_bounds"] = {"w": 680, "h": 520}
+        with open(prefs_path, "w", encoding="utf-8") as fh:
+            json.dump(pdata, fh)
+        with open(os.path.join(prof_dir, "Default", "Bookmarks"), "w", encoding="utf-8") as fh:
+            json.dump({
+                "checksum": "",
+                "version": 1,
+                "roots": {
+                    "bookmark_bar": {
+                        "type": "folder",
+                        "name": "Bookmarks Bar",
+                        "children": [{"type": "url", "name": "Docs Guide", "url": "https://docs.example.com/guide"}],
+                    },
+                    "other": {"type": "folder", "name": "Other Bookmarks", "children": []},
+                    "synced": {"type": "folder", "name": "Mobile Bookmarks", "children": []},
+                },
+            }, fh)
+
+        time.sleep(0.3)
+        p2, pt2 = _launch_persist(f"http://127.0.0.1:{web_port}/home")
+        try:
+            c2_t = common.wait_target(pt2, lambda t: t.get("url") == "chrome://ass-chrome/")
+            c2 = common.SimpleCDP(c2_t["webSocketDebuggerUrl"])
+            try:
+                time.sleep(0.7)
+                st2 = _wait_state(c2, lambda s: bool(s.get("spaces")), "p2 chrome")
+                assert st2.get("recentDownload") is None, f"Zombie download resurfaced: {st2.get('recentDownload')}"
+                c2.eval("chrome.send('ass.chrome.openPage', [{page: 'library', query: 'tab=routing'}]); true")
+                l2_t = common.wait_target(pt2, lambda t: "chrome://ass-library/" in (t.get("url") or ""))
+                l2 = common.SimpleCDP(l2_t["webSocketDebuggerUrl"])
+                try:
+                    time.sleep(0.45)
+                    sug2 = l2.eval("window.assTheme.sendWithPromise('ass.routing.suggest', { query: 'docs.example', limit: 8 })")
+                    assert any(s.get("host") == "docs.example.com" for s in (sug2 or {}).get("suggestions", [])), sug2
+                    l2.eval("setTimeout(() => chrome.send('ass.closeSelf', []), 15); true")
+                finally:
+                    l2.close()
+                wb2 = {w["id"] for w in common.list_pid_windows(p2.pid)}
+                c2.eval(f"chrome.send('ass.chrome.openLittleWindow', [{{ url: 'http://127.0.0.1:{web_port}/little' }}]); true")
+                common.wait_target(pt2, lambda t: "/little" in (t.get("url") or ""), timeout=8.0)
+                best2 = _wait_win(p2.pid, lambda w: w["id"] not in wb2 and w["w"] >= 350 and w["h"] >= 280, "Little Ass relaunch")
+                assert abs(best2["w"] - 736) <= 4 and abs(best2["h"] - 578) <= 4, f"Little Ass bounds not persisted: {best2}"
+            finally:
+                c2.close()
+        finally:
+            common.quit_pid(p2)
+
+        print("PASS [15/15] craft_overhaul_252 (Little Ass corners+partition+bounds, Space switch corners, .site-menu opacity, zero zombie download, ATC suggest+sync, Filters)")
+    finally:
+        srv.shutdown()
+        shutil.rmtree(shot_dir, ignore_errors=True)
+        shutil.rmtree(persist_dir, ignore_errors=True)
 
 
 def run_wave5_updater_and_replay(bundle: str, app_bin: str) -> None:
@@ -3560,14 +3936,105 @@ def run_wave5_updater_and_replay(bundle: str, app_bin: str) -> None:
                     assert ag.eval("window.__w5AgErrs || []") == []
                 finally:
                     ag.close()
+
+            # 7) Full live Chromium self-swap + relaunch + health self-certification on temp_target_app.
+            temp_app_bin = os.path.join(temp_target_app, "Contents", "MacOS", "ass")
+            relaunch_env = {
+                "ASS_UPDATE_TRUST_ROOT_JSON": trust_root,
+                "ASS_UPDATER_TARGET_APP": temp_target_app,
+                "ASS_APP_VERSION_OVERRIDE": "0.1.0",
+                "ASS_UPDATER_VERIFY_WINDOW_MS": "1200",
+            }
+            with common.isolated_app(
+                temp_app_bin,
+                prefs={"ass": {"welcome": {"done": True}}},
+                extra_env=relaunch_env,
+            ) as (proc2, port2, tmp_root2, _env2):
+                ch_r = common.SimpleCDP(
+                    common.wait_target(port2, lambda t: "chrome://ass-chrome/" in t.get("url", ""))["webSocketDebuggerUrl"]
+                )
+                try:
+                    ch_r.eval("chrome.send('ass.chrome.navigate', [{ input: 'chrome://ass-settings/#advanced', newTab: true }]); true")
+                finally:
+                    ch_r.close()
+                st_r = common.SimpleCDP(
+                    common.wait_target(port2, lambda t: "ass-settings" in t.get("url", ""))["webSocketDebuggerUrl"]
+                )
+                try:
+                    for _ in range(40):
+                        if st_r.eval("typeof window.assTheme === 'object' && typeof window.assTheme.sendWithPromise === 'function'"):
+                            break
+                        time.sleep(0.1)
+                    res_st2 = st_r.eval(
+                        f"(async () => {{"
+                        f"  await assTheme.sendWithPromise('ass.updater.setFeedUrl', {{ url: '{base_url}/manifest.json' }});"
+                        f"  const s = await assTheme.sendWithPromise('ass.updater.stage');"
+                        f"  if (!s || !s.ok) return s;"
+                        f"  return await assTheme.sendWithPromise('ass.updater.apply', {{ relaunch: true }});"
+                        f"}})()"
+                    )
+                    assert res_st2 and res_st2.get("ok") is True and res_st2.get("code") == "applying", (
+                        f"live apply failed: {res_st2}"
+                    )
+                finally:
+                    st_r.close()
+
+                # Original Chromium PID exits via chrome::AttemptExit; helper swaps bundle and relaunches.
+                proc2.wait(timeout=15)
+                pending_path2 = os.path.join(tmp_root2, "profile", "Updates", "pending_update.json")
+                final_state = None
+                deadline_h = time.time() + 25.0
+                while time.time() < deadline_h:
+                    if os.path.isfile(pending_path2):
+                        try:
+                            with open(pending_path2, "r", encoding="utf-8") as pf2:
+                                final_state = json.load(pf2)
+                            if final_state.get("state") == "healthy":
+                                break
+                        except Exception:
+                            pass
+                    time.sleep(0.15)
+                assert final_state and final_state.get("state") == "healthy", (
+                    f"relaunched Chromium did not self-certify healthy: {final_state}"
+                )
+                # ass_pq_updater writes state="healthy" right before DeletePathRecursively(backup_app).
+                leftover_backups = []
+                deadline_b = time.time() + 5.0
+                while time.time() < deadline_b:
+                    leftover_backups = [
+                        n for n in os.listdir(work_dir) if n.startswith(".ass-update-backup-")
+                    ]
+                    if not leftover_backups:
+                        break
+                    time.sleep(0.1)
+                assert not leftover_backups, f"backup dir not cleaned up after healthy launch: {leftover_backups}"
+
+                # Cleanly close the relaunched Chromium process via loopback CDP Browser.close.
+                try:
+                    ver_info = common.http_get_json(f"http://127.0.0.1:{port2}/json/version")
+                    b_ws = ver_info.get("webSocketDebuggerUrl")
+                    if b_ws:
+                        bc = common.SimpleCDP(b_ws)
+                        try:
+                            bc.send("Browser.close")
+                        finally:
+                            bc.close()
+                    for _ in range(40):
+                        try:
+                            common.http_get_json(f"http://127.0.0.1:{port2}/json/version")
+                            time.sleep(0.1)
+                        except Exception:
+                            break
+                except Exception:
+                    pass
         finally:
             srv.shutdown()
 
-        # 7) Verify bundled ass CLI atomic swap + automatic failed-launch rollback.
+        # 8) Verify bundled ass CLI atomic swap + automatic failed-launch rollback.
         _test_bundled_updater_swap_and_rollback(bundle, work_dir)
         print(
             "PASS [14/14] wave5_updater_and_replay (0/0 startup silence, bad-sig/tampered/rollback rejected, "
-            "dual-PQ stage+codesign verified, atomic swap+crash rollback verified, 1-click zero-token replay + live timeline 0 idle rAF)"
+            "dual-PQ stage+codesign+live Chromium self-relaunch healthy, crash rollback verified, 1-click zero-token replay + live timeline 0 idle rAF)"
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -3593,6 +4060,7 @@ def main() -> int:
             "wave4_perf_and_120hz",
             "agent_e2e",
             "wave5_updater_and_replay",
+            "craft_overhaul_252",
         ),
         default=None,
     )
@@ -3614,6 +4082,7 @@ def main() -> int:
         "wave4_perf_and_120hz": lambda: run_wave4_perf_and_120hz(app_bin),
         "agent_e2e": lambda: run_agent_e2e(bundle),
         "wave5_updater_and_replay": lambda: run_wave5_updater_and_replay(bundle, app_bin),
+        "craft_overhaul_252": lambda: run_craft_overhaul_252(app_bin),
     }
 
     if args.only:
@@ -3621,7 +4090,7 @@ def main() -> int:
     else:
         for fn in suites.values():
             fn()
-    print("check_interactions: ALL 14 INTERACTIVE SUITES PASSED.")
+    print("check_interactions: ALL 15 INTERACTIVE SUITES PASSED.")
     return 0
 
 

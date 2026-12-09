@@ -24,6 +24,7 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "components/download/content/public/all_download_item_notifier.h"
 #include "components/history/core/browser/history_types.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "content/public/browser/web_ui_message_handler.h"
@@ -37,6 +38,10 @@ namespace content {
 class WebContents;
 }
 
+namespace download {
+class DownloadItem;
+}
+
 namespace ass_webui {
 
 // Trusted message handler exclusively for the native chrome WebUI
@@ -48,7 +53,8 @@ class AssChromeMessageHandler : public content::WebUIMessageHandler,
                                 public ThemeServiceObserver,
                                 public ass_agent::AssAgentService::Observer,
                                 public AssShieldProfileStats::Observer,
-                                public extensions::ExtensionRegistryObserver {
+                                public extensions::ExtensionRegistryObserver,
+                                public download::AllDownloadItemNotifier::Observer {
 public:
   AssChromeMessageHandler();
   ~AssChromeMessageHandler() override;
@@ -91,6 +97,17 @@ public:
                               const extensions::Extension *extension,
                               extensions::UninstallReason reason) override;
 
+  // download::AllDownloadItemNotifier::Observer:
+  void OnManagerGoingDown(content::DownloadManager *manager) override;
+  void OnDownloadCreated(content::DownloadManager *manager,
+                         download::DownloadItem *item) override;
+  void OnDownloadUpdated(content::DownloadManager *manager,
+                         download::DownloadItem *item) override;
+  void OnDownloadOpened(content::DownloadManager *manager,
+                        download::DownloadItem *item) override;
+  void OnDownloadRemoved(content::DownloadManager *manager,
+                         download::DownloadItem *item) override;
+
 private:
   static constexpr base::TimeDelta kApprovalDeadTime = base::Milliseconds(500);
   static constexpr base::TimeDelta kCoalescedPushDelay = base::Milliseconds(40);
@@ -107,6 +124,7 @@ private:
   void FlushDeferredSpaceSwitchPush();
   void SyncActiveTabSecurityObserver();
   void OnActiveTabSecurityChanged();
+  void ScheduleRecentDownloadFileAudit(Profile *profile);
   int LookupProcessRssMb(content::WebContents *wc, bool force_refresh);
 
   base::DictValue BuildChromeState();
@@ -138,6 +156,7 @@ private:
   void HandleOpenPopover(const base::ListValue &args);
   void HandlePopoverClose(const base::ListValue &args);
   void HandlePopoverResize(const base::ListValue &args);
+  void HandlePopoverOpenSiteMenu(const base::ListValue &args);
   void HandleCreateProfile(const base::ListValue &args);
   void HandleToggleMuteTab(const base::ListValue &args);
   void HandleMoveTab(const base::ListValue &args);
@@ -166,6 +185,10 @@ private:
   void HandleOpenDownload(const base::ListValue &args);
   void HandleDismissDownload(const base::ListValue &args);
   void HandleStartDownloadDrag(const base::ListValue &args);
+  void HandleOpenDownloadSource(const base::ListValue &args);
+  void HandleCopyDownloadLink(const base::ListValue &args);
+  void HandleDeleteDownloadFile(const base::ListValue &args);
+  void HandleRemoveDownloadFromHistory(const base::ListValue &args);
   void HandleToggleReader(const base::ListValue &args);
   void HandleOpenCommandBar(const base::ListValue &args);
   void HandleOpenLittleWindow(const base::ListValue &args);
@@ -245,8 +268,21 @@ private:
   base::ScopedObservation<extensions::ExtensionRegistry,
                           extensions::ExtensionRegistryObserver>
       ext_registry_observation_{this};
+  std::unique_ptr<download::AllDownloadItemNotifier> download_notifier_;
+  std::set<std::string> audited_download_keys_;
+  std::set<std::string> missing_download_keys_;
   base::WeakPtrFactory<AssChromeMessageHandler> weak_factory_{this};
 };
+
+// Registers a handler on a Site popover's WebContents so clicking the `...`
+// button opens a floating menu anchored at WebContents-local `(rel_x, rel_y)`
+// outside the Site popover card. Pass a null callback to unregister.
+using PopoverSiteMenuCallback = base::RepeatingCallback<void(
+    int rel_x, int rel_y, bool can_clear_data, bool focus_first)>;
+void SetPopoverSiteMenuCallback(content::WebContents *web_contents,
+                                PopoverSiteMenuCallback cb);
+void SetPopoverDismissAllCallback(content::WebContents *web_contents,
+                                  base::RepeatingClosure cb);
 
 } // namespace ass_webui
 

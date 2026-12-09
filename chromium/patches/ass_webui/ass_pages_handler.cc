@@ -3,6 +3,7 @@
 
 #include "chrome/browser/ass_webui/ass_pages_handler.h"
 
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -15,16 +16,20 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
+#include "base/command_line.h"
 #include "base/environment.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/i18n/time_formatting.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/path_service.h"
+#include "base/process/launch.h"
 #include "base/rand_util.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
@@ -37,6 +42,7 @@
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ass_agent/ass_agent_service.h"
+#include "chrome/browser/ass_agent/ass_perf_ffi.h"
 #include "chrome/browser/ass_webui/ass_importer.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ass_webui/ass_drag_mac.h"
@@ -56,11 +62,13 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -86,6 +94,9 @@
 #include "components/password_manager/core/browser/password_store/password_store_interface.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/core/session_id.h"
+#include "components/sessions/core/tab_restore_service.h"
+#include "components/sessions/core/tab_restore_types.h"
 #include "components/spellcheck/browser/pref_names.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
@@ -104,15 +115,123 @@
 #include "extensions/common/manifest.h"
 #include "extensions/common/manifest_handlers/manifest_url_handlers.h"
 #include "net/dns/public/dns_over_https_config.h"
+#include "sql/database.h"
+#include "sql/statement.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/display/screen.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/vector2d.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "url/gurl.h"
 
 namespace ass_webui {
 
 namespace {
+
+// Shared pref contract with ass_webui_common (`ass.theme.space_glass`).
+inline constexpr char kPrefThemeSpaceGlassKey[] = "ass.theme.space_glass";
+
+base::DictValue BuildSettingsSnapshotWithSpaceGlass(Profile *profile) {
+  base::DictValue out = BuildSettingsSnapshot(profile);
+  if (!out.FindBool("spaceGlass")) {
+    const PrefService *prefs = profile ? profile->GetPrefs() : nullptr;
+    const bool space_glass =
+        prefs && prefs->FindPreference(kPrefThemeSpaceGlassKey)
+            ? prefs->GetBoolean(kPrefThemeSpaceGlassKey)
+            : false;
+    out.Set("spaceGlass", space_glass);
+  }
+  return out;
+}
+
+base::DictValue BuildThemeSnapshotWithExtras(Profile *profile,
+                                            base::DictValue dict) {
+  const PrefService *prefs = profile ? profile->GetPrefs() : nullptr;
+  const bool space_glass =
+      prefs && prefs->FindPreference(kPrefThemeSpaceGlassKey)
+          ? prefs->GetBoolean(kPrefThemeSpaceGlassKey)
+          : false;
+  dict.Set("spaceGlass", space_glass);
+  const std::string active_space =
+      (prefs && profile && !profile->IsOffTheRecord())
+          ? NormalizeSpaceId(prefs->GetString(kPrefActiveSpace))
+          : "personal";
+  const base::DictValue space_art = ResolveSpaceStartArt(prefs, active_space);
+  const std::string *art_style = space_art.FindString("style");
+  dict.Set("art",
+           (art_style && IsSupportedArtStyle(*art_style)) ? *art_style : "mark");
+  dict.Set("isPrivate", profile && profile->IsOffTheRecord());
+  return dict;
+}
+
+std::string NormalizeCleanAirTrafficPattern(std::string_view raw) {
+  std::string pat =
+      base::ToLowerASCII(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
+  if (pat.empty()) {
+    return pat;
+  }
+  for (std::string_view prefix : {"*://", "https://", "http://"}) {
+    if (base::StartsWith(pat, prefix, base::CompareCase::SENSITIVE)) {
+      pat.erase(0, prefix.size());
+      break;
+    }
+  }
+  if (base::EndsWith(pat, "/*", base::CompareCase::SENSITIVE)) {
+    const std::string_view head(pat.data(), pat.size() - 2);
+    if (head.find('/') == std::string_view::npos) {
+      pat.resize(head.size());
+    }
+  } else if (base::EndsWith(pat, "/", base::CompareCase::SENSITIVE)) {
+    const std::string_view head(pat.data(), pat.size() - 1);
+    if (head.find('/') == std::string_view::npos) {
+      pat.resize(head.size());
+    }
+  }
+  return pat;
+}
+
+base::ListValue NormalizeCleanAirTrafficRulesList(
+    const base::ListValue &rules) {
+  base::ListValue out;
+  for (const base::Value &entry : rules) {
+    const base::DictValue *d = entry.GetIfDict();
+    if (!d) {
+      continue;
+    }
+    base::DictValue copy = d->Clone();
+    if (const std::string *raw_pat = copy.FindString("pattern")) {
+      std::string clean = NormalizeCleanAirTrafficPattern(*raw_pat);
+      if (!clean.empty()) {
+        copy.Set("pattern", std::move(clean));
+      }
+    }
+    out.Append(std::move(copy));
+  }
+  return out;
+}
+
+std::string CleanRoutingQueryNeedle(std::string_view raw) {
+  std::string q =
+      base::ToLowerASCII(base::TrimWhitespaceASCII(raw, base::TRIM_ALL));
+  for (std::string_view prefix : {"*://", "https://", "http://"}) {
+    if (base::StartsWith(q, prefix, base::CompareCase::SENSITIVE)) {
+      q.erase(0, prefix.size());
+      break;
+    }
+  }
+  if (base::StartsWith(q, "*.", base::CompareCase::SENSITIVE)) {
+    q.erase(0, 2);
+  }
+  if (base::EndsWith(q, "/*", base::CompareCase::SENSITIVE)) {
+    q.resize(q.size() - 2);
+  }
+  while (!q.empty() && (q.back() == '*' || q.back() == '/')) {
+    q.pop_back();
+  }
+  return q;
+}
 
 const base::DictValue *FindPagesPinTreeNodeById(const base::ListValue &nodes,
                                                 std::string_view id) {
@@ -364,7 +483,8 @@ void AssWebUIMessageHandler::RegisterMessages() {
         base::BindRepeating(&AssWebUIMessageHandler::HandleStartOpenPage,
                             base::Unretained(this)));
   }
-  if (allow_start_writes_ || allow_settings_writes_ || allow_theme_writes_) {
+  if (allow_start_writes_ || allow_settings_writes_ || allow_theme_writes_ ||
+      welcome_gated_) {
     web_ui()->RegisterMessageCallback(
         "ass.getStartPrefs",
         base::BindRepeating(&AssWebUIMessageHandler::HandleGetStartPrefs,
@@ -507,8 +627,36 @@ void AssWebUIMessageHandler::RegisterMessages() {
         base::BindRepeating(&AssWebUIMessageHandler::HandleImportListProfiles,
                             base::Unretained(this)));
     web_ui()->RegisterMessageCallback(
+        "ass.import.scan",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleImportScan,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.import.openSafariPrivacy",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleImportOpenSafariPrivacy,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.import.pickHtml",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleImportPickHtml,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.import.pickPasswordsCsv",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleImportPickPasswordsCsv,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "ass.getInstalledBrowsers",
         base::BindRepeating(&AssWebUIMessageHandler::HandleGetInstalledBrowsers,
+                            base::Unretained(this)));
+  }
+  if (allow_settings_writes_ || allow_library_writes_) {
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.suggest",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSuggest,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.save",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSave,
                             base::Unretained(this)));
   }
   if (allow_settings_writes_) {
@@ -624,6 +772,15 @@ void AssWebUIMessageHandler::RegisterMessages() {
         "ass.history.clearAll",
         base::BindRepeating(&AssWebUIMessageHandler::HandleHistoryClearAll,
                             base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.history.closedTabs",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleHistoryClosedTabs,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.history.reopenClosedTab",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleHistoryReopenClosedTab,
+            base::Unretained(this)));
   }
   if (allow_downloads_writes_) {
     web_ui()->RegisterMessageCallback(
@@ -660,9 +817,23 @@ void AssWebUIMessageHandler::RegisterMessages() {
             &AssWebUIMessageHandler::HandleDownloadsClearCompleted,
             base::Unretained(this)));
     web_ui()->RegisterMessageCallback(
+        "ass.downloads.deleteFile",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleDownloadsDeleteFile,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.downloads.removeMissing",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleDownloadsRemoveMissing,
+            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "ass.downloads.startDrag",
         base::BindRepeating(&AssWebUIMessageHandler::HandleDownloadsStartDrag,
                             base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.downloads.contextMenu",
+        base::BindRepeating(
+            &AssWebUIMessageHandler::HandleDownloadsContextMenu,
+            base::Unretained(this)));
   }
   if (allow_library_writes_) {
     web_ui()->RegisterMessageCallback(
@@ -878,7 +1049,8 @@ void AssWebUIMessageHandler::OnJavascriptAllowed() {
          {kPrefThemeInk, kPrefThemeGround, kPrefThemeArtInk, kPrefThemeButton,
           kPrefPrivateThemeInk, kPrefPrivateThemeGround,
           kPrefPrivateThemeArtInk, kPrefPrivateThemeButton, kPrefThemePattern,
-          kPrefThemeShape, kPrefThemeDensity, kPrefThemeRadius}) {
+          kPrefThemeShape, kPrefThemeDensity, kPrefThemeRadius,
+          kPrefThemeSpaceGlassKey}) {
       if (prefs->FindPreference(key)) {
         pref_registrar_.Add(key, on_theme);
       }
@@ -916,7 +1088,17 @@ void AssWebUIMessageHandler::OnJavascriptAllowed() {
                             weak_factory_.GetWeakPtr()),
         base::BindRepeating(&AssWebUIMessageHandler::PushThemeUpdate,
                             weak_factory_.GetWeakPtr()));
-    if (allow_settings_writes_) {
+    if (allow_settings_writes_ || allow_library_writes_) {
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.suggest",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSuggest,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.save",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSave,
+                            base::Unretained(this)));
+  }
+  if (allow_settings_writes_) {
       base::RepeatingClosure on_settings =
           base::BindRepeating(&AssWebUIMessageHandler::PushSettingsUpdate,
                               weak_factory_.GetWeakPtr());
@@ -945,9 +1127,23 @@ void AssWebUIMessageHandler::OnJavascriptAllowed() {
                               kPrefSearchEngine,
                               kPrefShortcutSidebar,
                               kPrefShortcutCommandBar,
-                              kPrefPeekEnabled}) {
+                              kPrefPeekEnabled,
+                              kPrefAirTrafficRules,
+                              kPrefAirTrafficDefaultTarget,
+                              kPrefThemeSpaceGlassKey}) {
         if (prefs->FindPreference(key)) {
           pref_registrar_.Add(key, on_settings);
+        }
+      }
+    }
+    if (allow_library_writes_) {
+      base::RepeatingClosure on_routing =
+          base::BindRepeating(&AssWebUIMessageHandler::PushSpacesChanged,
+                              weak_factory_.GetWeakPtr());
+      for (const char *key :
+           {kPrefAirTrafficRules, kPrefAirTrafficDefaultTarget}) {
+        if (prefs->FindPreference(key)) {
+          pref_registrar_.Add(key, on_routing);
         }
       }
     }
@@ -965,6 +1161,7 @@ void AssWebUIMessageHandler::OnJavascriptDisallowed() {
     }
   }
   history_query_tracker_.TryCancelAll();
+  routing_query_tracker_.TryCancelAll();
   clear_data_observers_.clear();
   pref_registrar_.RemoveAll();
   theme_observation_.Reset();
@@ -1372,6 +1569,15 @@ void AssWebUIMessageHandler::HandleGetStartPrefs(const base::ListValue &args) {
   base::DictValue out;
   out.Set("space_id", active_space);
   SetStartArtFields(art, with_photo, &out);
+  const std::string *art_style = out.FindString("art_style");
+  out.Set("art",
+          (art_style && IsSupportedArtStyle(*art_style)) ? *art_style : "mark");
+  out.Set("pattern", prefs ? prefs->GetString(kPrefThemePattern) : "honeycomb");
+  const bool space_glass =
+      prefs && prefs->FindPreference(kPrefThemeSpaceGlassKey)
+          ? prefs->GetBoolean(kPrefThemeSpaceGlassKey)
+          : false;
+  out.Set("spaceGlass", space_glass);
   out.Set("show_clock", prefs ? prefs->GetBoolean(kPrefStartShowClock) : false);
   out.Set("show_shortcuts",
           prefs ? prefs->GetBoolean(kPrefStartShowShortcuts) : true);
@@ -1386,7 +1592,9 @@ void AssWebUIMessageHandler::HandleSetArtPrefs(const base::ListValue &args) {
   Profile *profile = Profile::FromWebUI(web_ui());
   if (!profile || !profile->GetPrefs() || !allow_theme_writes_ ||
       IsWelcomeLocked(profile)) {
-    RejectJavascriptCallback(args[0], base::Value("not permitted"));
+    RejectJavascriptCallback(
+        args[0], base::Value(welcome_gated_ ? "welcome already completed"
+                                            : "not permitted"));
     return;
   }
   PrefService *prefs = profile->GetPrefs();
@@ -1410,12 +1618,38 @@ void AssWebUIMessageHandler::HandleSetArtPrefs(const base::ListValue &args) {
       return;
     }
   }
-  UpdateSpaceStartArt(prefs, space_id, d);
+  base::DictValue art_patch = d.Clone();
+  if (!art_patch.FindString("art_style") && !art_patch.FindString("style")) {
+    if (const std::string *art_alias = d.FindString("art");
+        art_alias && IsSupportedArtStyle(*art_alias)) {
+      art_patch.Set("art_style", *art_alias);
+    }
+  }
+  bool pattern_updated = false;
+  if (const std::string *pat = d.FindString("pattern")) {
+    if (*pat == "honeycomb" || *pat == "matrix" || *pat == "spiral") {
+      prefs->SetString(kPrefThemePattern, *pat);
+      pattern_updated = true;
+    } else if (!art_patch.FindString("art_style") &&
+               !art_patch.FindString("style") && IsSupportedArtStyle(*pat)) {
+      art_patch.Set("art_style", *pat);
+    }
+  }
+  UpdateSpaceStartArt(prefs, space_id, art_patch);
+  if (pattern_updated) {
+    AssWebUIController::SyncThemeService(profile,
+                                         AssThemeConfig::FromProfile(profile));
+    PushThemeUpdate();
+  }
   if (std::optional<bool> c = d.FindBool("show_clock")) {
     prefs->SetBoolean(kPrefStartShowClock, *c);
+  } else if (std::optional<bool> c2 = d.FindBool("showClock")) {
+    prefs->SetBoolean(kPrefStartShowClock, *c2);
   }
   if (std::optional<bool> sc = d.FindBool("show_shortcuts")) {
     prefs->SetBoolean(kPrefStartShowShortcuts, *sc);
+  } else if (std::optional<bool> sc2 = d.FindBool("showShortcuts")) {
+    prefs->SetBoolean(kPrefStartShowShortcuts, *sc2);
   }
   NotifyStartPrefsChanged(profile);
   NotifySpacesChanged(profile);
@@ -1424,6 +1658,10 @@ void AssWebUIMessageHandler::HandleSetArtPrefs(const base::ListValue &args) {
   base::DictValue out;
   out.Set("space_id", space_id);
   SetStartArtFields(art, false, &out);
+  const std::string *art_style = out.FindString("art_style");
+  out.Set("art",
+          (art_style && IsSupportedArtStyle(*art_style)) ? *art_style : "mark");
+  out.Set("pattern", prefs->GetString(kPrefThemePattern));
   out.Set("show_clock", prefs->GetBoolean(kPrefStartShowClock));
   out.Set("show_shortcuts", prefs->GetBoolean(kPrefStartShowShortcuts));
   ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
@@ -1435,8 +1673,8 @@ void AssWebUIMessageHandler::HandleGetTheme(const base::ListValue &args) {
   }
   AllowJavascript();
   Profile *profile = Profile::FromWebUI(web_ui());
-  base::DictValue dict = AssThemeConfig::FromProfile(profile).ToDict();
-  dict.Set("isPrivate", profile && profile->IsOffTheRecord());
+  base::DictValue dict = BuildThemeSnapshotWithExtras(
+      profile, AssThemeConfig::FromProfile(profile).ToDict());
   ResolveJavascriptCallback(args[0], base::Value(std::move(dict)));
 }
 
@@ -1477,8 +1715,7 @@ void AssWebUIMessageHandler::HandleSetTheme(const base::ListValue &args) {
     }
     const AssThemeConfig synced = AssThemeConfig::FromProfile(profile);
     AssWebUIController::SyncThemeService(profile, synced);
-    base::DictValue out = synced.ToDict();
-    out.Set("isPrivate", true);
+    base::DictValue out = BuildThemeSnapshotWithExtras(profile, synced.ToDict());
     ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
     return;
   }
@@ -1492,8 +1729,7 @@ void AssWebUIMessageHandler::HandleSetTheme(const base::ListValue &args) {
   }
   AssWebUIController::SyncThemeService(profile, *parsed);
   NotifySpacesChanged(profile);
-  base::DictValue out = parsed->ToDict();
-  out.Set("isPrivate", false);
+  base::DictValue out = BuildThemeSnapshotWithExtras(profile, parsed->ToDict());
   ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
 }
 
@@ -1519,8 +1755,7 @@ void AssWebUIMessageHandler::HandleResetTheme(const base::ListValue &args) {
     }
     const AssThemeConfig synced = AssThemeConfig::FromProfile(profile);
     AssWebUIController::SyncThemeService(profile, synced);
-    base::DictValue out = synced.ToDict();
-    out.Set("isPrivate", true);
+    base::DictValue out = BuildThemeSnapshotWithExtras(profile, synced.ToDict());
     ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
     return;
   }
@@ -1539,8 +1774,7 @@ void AssWebUIMessageHandler::HandleResetTheme(const base::ListValue &args) {
   const AssThemeConfig synced = AssThemeConfig::FromProfile(profile);
   AssWebUIController::SyncThemeService(profile, synced);
   NotifySpacesChanged(profile);
-  base::DictValue out = synced.ToDict();
-  out.Set("isPrivate", false);
+  base::DictValue out = BuildThemeSnapshotWithExtras(profile, synced.ToDict());
   ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
 }
 
@@ -1554,8 +1788,8 @@ void AssWebUIMessageHandler::HandleGetSettings(const base::ListValue &args) {
     RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
     return;
   }
-  ResolveJavascriptCallback(args[0],
-                            base::Value(BuildSettingsSnapshot(profile)));
+  ResolveJavascriptCallback(
+      args[0], base::Value(BuildSettingsSnapshotWithSpaceGlass(profile)));
 }
 
 void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
@@ -1591,7 +1825,32 @@ void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
       prefs->SetString(kPrefAgentScope, *scope);
     }
   }
+  if (allow_settings_writes_ || allow_library_writes_) {
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.suggest",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSuggest,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.save",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSave,
+                            base::Unretained(this)));
+  }
   if (allow_settings_writes_) {
+    std::optional<bool> space_glass = patch.FindBool("spaceGlass");
+    if (!space_glass) {
+      space_glass = patch.FindBool("space_glass");
+    }
+    if (!space_glass) {
+      space_glass = patch.FindBoolByDottedPath("theme.spaceGlass");
+    }
+    if (space_glass) {
+      if (prefs->FindPreference(kPrefThemeSpaceGlassKey)) {
+        prefs->SetBoolean(kPrefThemeSpaceGlassKey, *space_glass);
+      }
+      NotifyAssThemeChanged(profile);
+      NotifySpacesChanged(profile);
+      PushThemeUpdate();
+    }
     if (const std::string *startup = patch.FindString("startup_behavior")) {
       if (!IsSupportedStartupBehavior(*startup)) {
         RejectJavascriptCallback(args[0],
@@ -1662,8 +1921,19 @@ void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
                        *archive == "never" ? "off" : *archive);
       EnsureAutoArchiveScheduler(profile);
     }
+    bool atc_changed = false;
     if (const base::ListValue *atc_rules = patch.FindList("air_traffic_rules")) {
-      SaveAirTrafficRules(prefs, *atc_rules);
+      SaveAirTrafficRules(prefs, NormalizeCleanAirTrafficRulesList(*atc_rules));
+      atc_changed = true;
+    }
+    if (const std::string *atc_default =
+            patch.FindString("air_traffic_default_target")) {
+      prefs->SetString(kPrefAirTrafficDefaultTarget,
+                       NormalizeAirTrafficDefaultTarget(prefs, *atc_default));
+      atc_changed = true;
+    }
+    if (atc_changed) {
+      NotifySpacesChanged(profile);
     }
     if (std::optional<bool> v = patch.FindBool("allow_mv2_extensions")) {
       prefs->SetBoolean(kPrefExtensionsAllowMv2, *v);
@@ -2068,8 +2338,8 @@ void AssWebUIMessageHandler::HandleSetSettings(const base::ListValue &args) {
       prefs->SetDict(kPrefShortcutsOverrides, std::move(clean));
     }
   }
-  ResolveJavascriptCallback(args[0],
-                            base::Value(BuildSettingsSnapshot(profile)));
+  ResolveJavascriptCallback(
+      args[0], base::Value(BuildSettingsSnapshotWithSpaceGlass(profile)));
 }
 
 void AssWebUIMessageHandler::HandleSyncNow(const base::ListValue &args) {
@@ -3272,6 +3542,2009 @@ void AssWebUIMessageHandler::OnExportBundleDone(std::string callback_id,
                             base::Value(std::move(res)));
 }
 
+namespace {
+
+inline constexpr sql::Database::Tag kRichImporterDbTag{"FirefoxImporter"};
+constexpr size_t kRichMaxImportBytes = 24 * 1024 * 1024;
+constexpr size_t kRichMaxBookmarks = 5000;
+constexpr size_t kRichMaxHistory = 5000;
+constexpr double kSafariCoreDataEpochOffsetSeconds = 978307200.0;
+
+struct RichProfileScan {
+  std::string dir_name;
+  std::string display_name;
+  std::string email;
+  bool is_primary = false;
+  int bookmarks_count = 0;
+  int history_count = 0;
+  int extensions_count = 0;
+  int passwords_count = 0;
+  int spaces_count = 0;
+};
+
+struct RichImportCategories {
+  bool bookmarks = true;
+  bool history = true;
+  bool spaces = true;
+  bool extensions = true;
+  bool passwords = false;
+};
+
+base::FilePath ResolveRichHomeDir() {
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  std::optional<std::string> home = env->GetVar("CFFIXED_USER_HOME");
+  if (!home || home->empty()) {
+    home = env->GetVar("HOME");
+  }
+  if (!home || home->empty()) {
+    return base::FilePath();
+  }
+  return base::FilePath::FromUTF8Unsafe(*home);
+}
+
+bool IsRichRegularNonSymlink(const base::FilePath &path) {
+  struct stat st {};
+  return lstat(path.value().c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+bool IsRichDirNonSymlink(const base::FilePath &path) {
+  struct stat st {};
+  return lstat(path.value().c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool IsRichImportableHttpUrl(const GURL &url) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() &&
+         url.spec().size() <= 2048;
+}
+
+bool IsSafeGeckoRelPath(std::string_view rel) {
+  if (rel.empty() || rel.size() > 160 || rel[0] == '/') {
+    return false;
+  }
+  if (rel.find('\\') != std::string_view::npos ||
+      rel.find('\0') != std::string_view::npos) {
+    return false;
+  }
+  for (const std::string_view part :
+       base::SplitStringPiece(rel, "/", base::KEEP_WHITESPACE,
+                              base::SPLIT_WANT_NONEMPTY)) {
+    if (part == "." || part == "..") {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CopyAndOpenTempSqlite(const base::FilePath &src_db,
+                           const char *temp_name,
+                           base::ScopedTempDir *temp_dir,
+                           sql::Database *db) {
+  if (!IsRichRegularNonSymlink(src_db) || !temp_dir->CreateUniqueTempDir()) {
+    return false;
+  }
+  const base::FilePath dst_db = temp_dir->GetPath().AppendASCII(temp_name);
+  if (!base::CopyFile(src_db, dst_db)) {
+    return false;
+  }
+  for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+    base::FilePath sidecar(src_db.value() + suffix);
+    if (IsRichRegularNonSymlink(sidecar)) {
+      base::CopyFile(sidecar, base::FilePath(dst_db.value() + suffix));
+    }
+  }
+  chmod(dst_db.value().c_str(), 0600);
+  for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+    std::string side_dst = dst_db.value() + suffix;
+    if (access(side_dst.c_str(), F_OK) == 0) {
+      chmod(side_dst.c_str(), 0600);
+    }
+  }
+  return db->Open(dst_db);
+}
+
+bool ApplyRichRustImportJson(std::string_view rust_json,
+                             BrowserImportData *data,
+                             std::set<std::string> *seen_urls) {
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(rust_json, base::JSON_PARSE_RFC);
+  if (!parsed || !parsed->is_dict()) {
+    return false;
+  }
+  const base::DictValue &dict = parsed->GetDict();
+  if (const base::ListValue *bm = dict.FindList("bookmarks")) {
+    for (const base::Value &entry : *bm) {
+      if (data->bookmarks.size() >= kRichMaxBookmarks) {
+        break;
+      }
+      const base::DictValue *item = entry.GetIfDict();
+      const std::string *url = item ? item->FindString("url") : nullptr;
+      const std::string *title = item ? item->FindString("title") : nullptr;
+      const std::string *folder = item ? item->FindString("folder") : nullptr;
+      if (!url) {
+        continue;
+      }
+      GURL gurl(*url);
+      if (!IsRichImportableHttpUrl(gurl) ||
+          !seen_urls->insert(gurl.spec()).second) {
+        continue;
+      }
+      std::string clean_title =
+          title ? SanitizeChromeText(*title, 140) : std::string();
+      std::string clean_folder =
+          folder ? SanitizeChromeText(*folder, 48) : std::string();
+      data->bookmarks.push_back(ImportedBookmarkItem{
+          gurl.spec(),
+          clean_title.empty() ? std::string(gurl.host()) : clean_title,
+          clean_folder.empty() ? "Bookmarks" : clean_folder,
+      });
+    }
+  }
+  if (const base::ListValue *sp = dict.FindList("spaces")) {
+    for (const base::Value &entry : *sp) {
+      if (data->spaces.size() >= 12) {
+        break;
+      }
+      if (const base::DictValue *sd = entry.GetIfDict()) {
+        data->spaces.Append(sd->Clone());
+      }
+    }
+  }
+  if (const base::DictValue *theme = dict.FindDict("theme")) {
+    data->theme_config = theme->Clone();
+  }
+  return true;
+}
+
+bool ParseRichJsonWithRust(std::string_view browser,
+                           std::string_view raw_json,
+                           BrowserImportData *data,
+                           std::set<std::string> *seen_urls) {
+  ass_perf::ScopedRustBytes out_json;
+  const int32_t rc = ass_perf_import_parse_json(
+      browser.data(), browser.size(), raw_json.data(), raw_json.size(),
+      out_json.out_ptr(), out_json.out_len());
+  if (rc != 0 || out_json.empty()) {
+    return false;
+  }
+  return ApplyRichRustImportJson(out_json.as_string_view(), data, seen_urls);
+}
+
+bool ParseRichHtmlWithRust(std::string_view raw_html,
+                           BrowserImportData *data,
+                           std::set<std::string> *seen_urls) {
+  ass_perf::ScopedRustBytes out_json;
+  const int32_t rc = ass_perf_import_parse_html(
+      raw_html.data(), raw_html.size(), out_json.out_ptr(), out_json.out_len());
+  if (rc != 0 || out_json.empty()) {
+    return false;
+  }
+  return ApplyRichRustImportJson(out_json.as_string_view(), data, seen_urls);
+}
+
+bool ParseRichSafariXmlWithRust(std::string_view raw_xml,
+                                BrowserImportData *data,
+                                std::set<std::string> *seen_urls) {
+  ass_perf::ScopedRustBytes out_json;
+  const int32_t rc = ass_perf_import_parse_safari_xml(
+      raw_xml.data(), raw_xml.size(), out_json.out_ptr(), out_json.out_len());
+  if (rc != 0 || out_json.empty()) {
+    return false;
+  }
+  return ApplyRichRustImportJson(out_json.as_string_view(), data, seen_urls);
+}
+
+void WalkChromiumBookmarksNode(const base::DictValue &node,
+                               const std::string &folder_name,
+                               int depth,
+                               std::vector<ImportedBookmarkItem> *out,
+                               std::set<std::string> *seen_urls,
+                               int *count_only) {
+  if (depth > 64) {
+    return;
+  }
+  const std::string *type = node.FindString("type");
+  if (type && *type == "url") {
+    const std::string *url = node.FindString("url");
+    if (!url) {
+      return;
+    }
+    GURL gurl(*url);
+    if (!IsRichImportableHttpUrl(gurl) ||
+        !seen_urls->insert(gurl.spec()).second) {
+      return;
+    }
+    if (count_only) {
+      ++(*count_only);
+    }
+    if (out && out->size() < kRichMaxBookmarks) {
+      const std::string *t = node.FindString("name");
+      std::string title = t ? SanitizeChromeText(*t, 140) : std::string();
+      out->push_back(ImportedBookmarkItem{
+          gurl.spec(),
+          title.empty() ? std::string(gurl.host()) : title,
+          folder_name.empty() ? "Bookmarks" : folder_name,
+      });
+    }
+    return;
+  }
+  const base::ListValue *children = node.FindList("children");
+  if (!children) {
+    return;
+  }
+  const std::string *raw_name = node.FindString("name");
+  std::string next_folder =
+      raw_name ? SanitizeChromeText(*raw_name, 48) : folder_name;
+  if (next_folder.empty()) {
+    next_folder = folder_name;
+  }
+  for (const base::Value &child : *children) {
+    if (const base::DictValue *cd = child.GetIfDict()) {
+      WalkChromiumBookmarksNode(*cd, next_folder, depth + 1, out, seen_urls,
+                                count_only);
+      if (out && out->size() >= kRichMaxBookmarks) {
+        break;
+      }
+    }
+  }
+}
+
+void ReadOrCountChromiumBookmarks(const base::FilePath &bookmarks_file,
+                                  std::vector<ImportedBookmarkItem> *out,
+                                  int *count_only) {
+  std::string raw;
+  if (!IsRichRegularNonSymlink(bookmarks_file) ||
+      !base::ReadFileToStringWithMaxSize(bookmarks_file, &raw,
+                                        kRichMaxImportBytes)) {
+    return;
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  if (!parsed || !parsed->is_dict()) {
+    return;
+  }
+  const base::DictValue *roots = parsed->GetDict().FindDict("roots");
+  if (!roots) {
+    return;
+  }
+  std::set<std::string> seen_urls;
+  for (const auto [root_key, root_val] : *roots) {
+    if (const base::DictValue *rd = root_val.GetIfDict()) {
+      std::string label = "Bookmarks";
+      if (root_key == "bookmark_bar") {
+        label = "Bookmarks Bar";
+      } else if (root_key == "synced") {
+        label = "Mobile Bookmarks";
+      }
+      WalkChromiumBookmarksNode(*rd, label, 0, out, &seen_urls, count_only);
+    }
+  }
+}
+
+bool IsSafeChromiumExtId(std::string_view id) {
+  if (id.size() != 32) {
+    return false;
+  }
+  for (char c : id) {
+    if (c < 'a' || c > 'p') {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsBuiltInChromeComponentId(std::string_view id) {
+  return id == "pkedcjkdefgpdelpbcmbmeomcjbeemfm" ||
+         id == "nmmhkkegccagdldgiimedpiccmgmieda" ||
+         id == "mhjfbmdgcfjbbpaeojofohoefgiehjai" ||
+         id == "neajdppkdcdipfabeoofebfddakdcjhd" ||
+         id == "fcoeoabgfenejglbffodgkkbkcdhcgfn" ||
+         id == "ahfgeienlihckogmohjhadlkjgocpleb";
+}
+
+std::string ResolveChromiumExtLocaleMessage(const base::FilePath &prof_dir,
+                                            std::string_view ext_id,
+                                            std::string_view rel_path,
+                                            std::string_view default_locale,
+                                            std::string_view msg_placeholder) {
+  if (!base::StartsWith(msg_placeholder, "__MSG_") ||
+      !base::EndsWith(msg_placeholder, "__") || msg_placeholder.size() <= 8) {
+    return std::string(msg_placeholder);
+  }
+  const std::string_view key =
+      msg_placeholder.substr(6, msg_placeholder.size() - 8);
+  base::FilePath ext_root = prof_dir.AppendASCII("Extensions");
+  base::FilePath ext_dir = ext_root.AppendASCII(ext_id);
+  if (!IsSafeGeckoRelPath(rel_path)) {
+    return std::string();
+  }
+  base::FilePath ver_dir = ext_root.AppendASCII(rel_path);
+  if (!IsRichDirNonSymlink(ver_dir)) {
+    ver_dir = ext_dir.AppendASCII(rel_path);
+  }
+  if (!IsRichDirNonSymlink(ver_dir)) {
+    return std::string();
+  }
+  std::vector<std::string> candidates;
+  if (!default_locale.empty() && IsSafeGeckoRelPath(default_locale)) {
+    candidates.emplace_back(default_locale);
+  }
+  candidates.emplace_back("en");
+  candidates.emplace_back("en_US");
+  for (const std::string &loc : candidates) {
+    base::FilePath msg_file = ver_dir.AppendASCII("_locales")
+                                  .AppendASCII(loc)
+                                  .AppendASCII("messages.json");
+    std::string raw;
+    if (!IsRichRegularNonSymlink(msg_file) ||
+        !base::ReadFileToStringWithMaxSize(msg_file, &raw, 256 * 1024)) {
+      continue;
+    }
+    std::optional<base::Value> parsed =
+        base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+    const base::DictValue *dict = parsed ? parsed->GetIfDict() : nullptr;
+    if (!dict) {
+      continue;
+    }
+    for (const auto [mk, mv] : *dict) {
+      if (base::EqualsCaseInsensitiveASCII(mk, key)) {
+        if (const base::DictValue *md = mv.GetIfDict()) {
+          if (const std::string *msg = md->FindString("message")) {
+            return SanitizeChromeText(*msg, 80);
+          }
+        }
+      }
+    }
+  }
+  return std::string();
+}
+
+void ReadChromiumExtensions(const base::FilePath &prof_dir,
+                            int *out_count,
+                            base::ListValue *out_list) {
+  base::FilePath prefs_path = prof_dir.AppendASCII("Preferences");
+  std::string raw;
+  if (!IsRichRegularNonSymlink(prefs_path) ||
+      !base::ReadFileToStringWithMaxSize(prefs_path, &raw,
+                                        kRichMaxImportBytes)) {
+    return;
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  const base::DictValue *root = parsed ? parsed->GetIfDict() : nullptr;
+  const base::DictValue *ext = root ? root->FindDict("extensions") : nullptr;
+  const base::DictValue *settings = ext ? ext->FindDict("settings") : nullptr;
+  if (!settings) {
+    return;
+  }
+  std::set<std::string> seen_ids;
+  for (const auto [ext_id, val] : *settings) {
+    if (!IsSafeChromiumExtId(ext_id) ||
+        IsBuiltInChromeComponentId(ext_id) || !seen_ids.insert(ext_id).second) {
+      continue;
+    }
+    const base::DictValue *ed = val.GetIfDict();
+    if (!ed) {
+      continue;
+    }
+    const int state = ed->FindInt("state").value_or(1);
+    if (state != 1) {
+      continue;
+    }
+    const int loc = ed->FindInt("location").value_or(1);
+    // Skip unpacked local dev extensions (4), component (5), external
+    // component (10), and invalid locations (0).
+    if (loc == 0 || loc == 4 || loc == 5 || loc == 10) {
+      continue;
+    }
+    const base::DictValue *manifest = ed->FindDict("manifest");
+    if (!manifest || manifest->FindDict("theme")) {
+      continue;
+    }
+    const bool from_webstore = ed->FindBool("from_webstore").value_or(false);
+    const std::string *m_update = manifest->FindString("update_url");
+    const std::string *e_update = ed->FindString("update_url");
+    auto is_cws_url = [](const std::string *u) {
+      return u && (u->contains("clients2.google.com") ||
+                   u->contains("chrome.google.com/webstore") ||
+                   u->contains("chromewebstore.google.com"));
+    };
+    if (!from_webstore && !is_cws_url(m_update) && !is_cws_url(e_update)) {
+      continue;
+    }
+    const std::string *raw_name = manifest->FindString("name");
+    if (!raw_name || raw_name->empty()) {
+      continue;
+    }
+    std::string name;
+    if (base::StartsWith(*raw_name, "__MSG_")) {
+      const std::string *rel = ed->FindString("path");
+      const std::string *def_loc = manifest->FindString("default_locale");
+      name = ResolveChromiumExtLocaleMessage(
+          prof_dir, ext_id, rel ? *rel : std::string_view(),
+          def_loc ? *def_loc : std::string_view(), *raw_name);
+      if (name.empty()) {
+        const std::string *short_name = manifest->FindString("short_name");
+        if (short_name && !base::StartsWith(*short_name, "__MSG_")) {
+          name = SanitizeChromeText(*short_name, 80);
+        }
+      }
+    } else {
+      name = SanitizeChromeText(*raw_name, 80);
+    }
+    if (name.empty()) {
+      name = "Extension (" + ext_id.substr(0, 8) + ")";
+    }
+    if (out_count) {
+      ++(*out_count);
+    }
+    if (out_list && out_list->size() < 40) {
+      base::DictValue item;
+      item.Set("id", ext_id);
+      item.Set("name", name);
+      item.Set("storeUrl",
+               "https://chromewebstore.google.com/detail/" + ext_id);
+      out_list->Append(std::move(item));
+    }
+  }
+}
+
+int CountChromiumHistoryRows(const base::FilePath &history_db) {
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (!CopyAndOpenTempSqlite(history_db, "History", &temp_dir, &db) ||
+      !db.DoesTableExist("urls")) {
+    return 0;
+  }
+  sql::Statement stmt(db.GetUniqueStatement(
+      "SELECT COUNT(*) FROM urls WHERE hidden = 0 AND last_visit_time > 0"));
+  if (stmt.is_valid() && stmt.Step()) {
+    return std::max(0, stmt.ColumnInt(0));
+  }
+  return 0;
+}
+
+int CountChromiumPasswordRows(const base::FilePath &login_db) {
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (!CopyAndOpenTempSqlite(login_db, "LoginData", &temp_dir, &db) ||
+      !db.DoesTableExist("logins")) {
+    return 0;
+  }
+  sql::Statement stmt(db.GetUniqueStatement(
+      "SELECT COUNT(*) FROM logins WHERE blacklisted_by_user = 0"));
+  if (stmt.is_valid() && stmt.Step()) {
+    return std::max(0, stmt.ColumnInt(0));
+  }
+  return 0;
+}
+
+void ReadChromiumHistoryDb(const base::FilePath &history_db,
+                           std::vector<ImportedHistoryItem> *out) {
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (!CopyAndOpenTempSqlite(history_db, "History", &temp_dir, &db) ||
+      !db.DoesTableExist("urls")) {
+    return;
+  }
+  sql::Statement stmt(db.GetUniqueStatement(
+      "SELECT url, title, last_visit_time FROM urls "
+      "WHERE hidden = 0 AND last_visit_time > 0 "
+      "ORDER BY last_visit_time DESC LIMIT 5000"));
+  if (!stmt.is_valid()) {
+    return;
+  }
+  std::set<std::string> seen;
+  while (stmt.Step() && out->size() < kRichMaxHistory) {
+    GURL gurl(stmt.ColumnStringView(0));
+    if (!IsRichImportableHttpUrl(gurl) || !seen.insert(gurl.spec()).second) {
+      continue;
+    }
+    std::string title = SanitizeChromeText(stmt.ColumnString(1), 140);
+    int64_t raw_ts = stmt.ColumnInt64(2);
+    base::Time visit_time =
+        raw_ts > 0 ? base::Time::FromDeltaSinceWindowsEpoch(
+                         base::Microseconds(raw_ts))
+                   : base::Time::Now();
+    out->push_back(ImportedHistoryItem{
+        gurl.spec(),
+        title.empty() ? std::string(gurl.host()) : title,
+        visit_time,
+    });
+  }
+}
+
+base::FilePath ResolveRichChromiumUserDataDir(const base::FilePath &app_sup,
+                                               std::string_view source) {
+  if (source == "chrome") {
+    return app_sup.AppendASCII("Google").AppendASCII("Chrome");
+  }
+  if (source == "brave") {
+    return app_sup.AppendASCII("BraveSoftware").AppendASCII("Brave-Browser");
+  }
+  if (source == "edge") {
+    return app_sup.AppendASCII("Microsoft Edge");
+  }
+  if (source == "dia") {
+    base::FilePath dia_root = app_sup.AppendASCII("Dia");
+    base::FilePath ud = dia_root.AppendASCII("User Data");
+    return IsRichDirNonSymlink(ud) ? ud : dia_root;
+  }
+  if (source == "arc") {
+    return app_sup.AppendASCII("Arc").AppendASCII("User Data");
+  }
+  return base::FilePath();
+}
+
+std::vector<RichProfileScan> ScanChromiumProfiles(
+    const base::FilePath &user_data_dir,
+    std::string_view source,
+    const base::FilePath &app_sup) {
+  std::vector<RichProfileScan> out;
+
+  int arc_sidebar_spaces = 0;
+  int arc_sidebar_bookmarks = 0;
+  if (source == "arc" && !app_sup.empty()) {
+    base::FilePath sb =
+        app_sup.AppendASCII("Arc").AppendASCII("StorableSidebar.json");
+    std::string raw;
+    if (IsRichRegularNonSymlink(sb) &&
+        base::ReadFileToStringWithMaxSize(sb, &raw, kRichMaxImportBytes)) {
+      BrowserImportData arc_tmp;
+      std::set<std::string> seen;
+      ParseRichJsonWithRust("arc_sidebar", raw, &arc_tmp, &seen);
+      arc_sidebar_spaces = static_cast<int>(arc_tmp.spaces.size());
+      arc_sidebar_bookmarks = static_cast<int>(arc_tmp.bookmarks.size());
+    }
+  }
+
+  if (user_data_dir.empty() || !IsRichDirNonSymlink(user_data_dir)) {
+    if (source == "arc" &&
+        (arc_sidebar_spaces > 0 || arc_sidebar_bookmarks > 0)) {
+      RichProfileScan scan;
+      scan.dir_name = "Default";
+      scan.display_name = "Personal";
+      scan.is_primary = true;
+      scan.bookmarks_count = arc_sidebar_bookmarks;
+      scan.spaces_count = arc_sidebar_spaces;
+      out.push_back(std::move(scan));
+    }
+    return out;
+  }
+
+  struct LocalStateMeta {
+    std::string name;
+    std::string email;
+  };
+  std::unordered_map<std::string, LocalStateMeta> meta_by_dir;
+  std::string last_used_dir;
+
+  base::FilePath ls_path = user_data_dir.AppendASCII("Local State");
+  std::string ls_raw;
+  if (IsRichRegularNonSymlink(ls_path) &&
+      base::ReadFileToStringWithMaxSize(ls_path, &ls_raw,
+                                        kRichMaxImportBytes)) {
+    if (auto parsed = base::JSONReader::Read(ls_raw, base::JSON_PARSE_RFC);
+        parsed && parsed->is_dict()) {
+      if (const base::DictValue *prof = parsed->GetDict().FindDict("profile")) {
+        if (const std::string *lu = prof->FindString("last_used")) {
+          if (IsSafeChromiumProfileDirName(*lu)) {
+            last_used_dir = *lu;
+          }
+        }
+        if (last_used_dir.empty()) {
+          if (const base::ListValue *active =
+                  prof->FindList("last_active_profiles")) {
+            if (!active->empty() && (*active)[0].is_string() &&
+                IsSafeChromiumProfileDirName((*active)[0].GetString())) {
+              last_used_dir = (*active)[0].GetString();
+            }
+          }
+        }
+        if (const base::DictValue *cache = prof->FindDict("info_cache")) {
+          for (const auto [dir_key, val] : *cache) {
+            if (!IsSafeChromiumProfileDirName(dir_key)) {
+              continue;
+            }
+            const base::DictValue *info = val.GetIfDict();
+            if (!info) {
+              continue;
+            }
+            LocalStateMeta meta;
+            for (const char *field : {"name", "shortcut_name", "gaia_name"}) {
+              if (const std::string *s = info->FindString(field)) {
+                std::string clean = SanitizeSpaceLabel(*s, 32);
+                if (!clean.empty()) {
+                  meta.name = std::move(clean);
+                  break;
+                }
+              }
+            }
+            if (const std::string *email = info->FindString("user_name")) {
+              meta.email = SanitizeChromeText(*email, 96);
+            }
+            if (meta.name.empty()) {
+              meta.name = dir_key;
+            }
+            meta_by_dir[dir_key] = std::move(meta);
+          }
+        }
+      }
+    }
+  }
+
+  std::set<std::string> dir_names;
+  for (const auto &[dir_key, _] : meta_by_dir) {
+    if (IsRichDirNonSymlink(user_data_dir.AppendASCII(dir_key))) {
+      dir_names.insert(dir_key);
+    }
+  }
+  if (IsRichDirNonSymlink(user_data_dir.AppendASCII("Default"))) {
+    dir_names.insert("Default");
+  }
+  base::FileEnumerator prof_enum(
+      user_data_dir, false, base::FileEnumerator::DIRECTORIES, "Profile *");
+  for (base::FilePath p = prof_enum.Next(); !p.empty(); p = prof_enum.Next()) {
+    std::string base_name = p.BaseName().AsUTF8Unsafe();
+    if (IsSafeChromiumProfileDirName(base_name) && IsRichDirNonSymlink(p)) {
+      dir_names.insert(std::move(base_name));
+    }
+  }
+
+  std::vector<std::string> ordered(dir_names.begin(), dir_names.end());
+  auto sort_key = [](const std::string &name) -> std::pair<int, int> {
+    if (name == "Default") {
+      return {0, 0};
+    }
+    int num = 999999;
+    if (base::StartsWith(name, "Profile ", base::CompareCase::SENSITIVE)) {
+      base::StringToInt(name.substr(8), &num);
+    }
+    return {1, num};
+  };
+  std::sort(ordered.begin(), ordered.end(),
+            [&](const std::string &a, const std::string &b) {
+              return sort_key(a) < sort_key(b);
+            });
+
+  for (const std::string &dir_name : ordered) {
+    if (out.size() >= 12) {
+      break;
+    }
+    base::FilePath prof_dir = user_data_dir.AppendASCII(dir_name);
+    RichProfileScan scan;
+    scan.dir_name = dir_name;
+    auto it = meta_by_dir.find(dir_name);
+    scan.display_name = (it != meta_by_dir.end() && !it->second.name.empty())
+                            ? it->second.name
+                            : dir_name;
+    if (scan.dir_name == "Default" &&
+        (scan.display_name == "Default" || scan.display_name == "Person 1")) {
+      scan.display_name = "Personal";
+    }
+    scan.email = (it != meta_by_dir.end()) ? it->second.email : std::string();
+    scan.is_primary = !last_used_dir.empty()
+                          ? (dir_name == last_used_dir)
+                          : out.empty();
+    ReadOrCountChromiumBookmarks(prof_dir.AppendASCII("Bookmarks"), nullptr,
+                                 &scan.bookmarks_count);
+    scan.history_count =
+        CountChromiumHistoryRows(prof_dir.AppendASCII("History"));
+    ReadChromiumExtensions(prof_dir, &scan.extensions_count, nullptr);
+    scan.passwords_count =
+        CountChromiumPasswordRows(prof_dir.AppendASCII("Login Data"));
+    if (source == "arc" && out.empty()) {
+      scan.spaces_count = arc_sidebar_spaces;
+      scan.bookmarks_count += arc_sidebar_bookmarks;
+    }
+    out.push_back(std::move(scan));
+  }
+
+  // Fallback for direct User Data / root bookmarks & Arc sidebar when no
+  // `Default`/`Profile N` directory exists yet.
+  if (out.empty()) {
+    int direct_bm = 0;
+    ReadOrCountChromiumBookmarks(user_data_dir.AppendASCII("Bookmarks"),
+                                 nullptr, &direct_bm);
+    const int direct_hist =
+        CountChromiumHistoryRows(user_data_dir.AppendASCII("History"));
+    if (direct_bm > 0 || direct_hist > 0 || arc_sidebar_spaces > 0 ||
+        arc_sidebar_bookmarks > 0) {
+      RichProfileScan scan;
+      scan.dir_name = "Default";
+      scan.display_name = "Default";
+      scan.is_primary = true;
+      scan.bookmarks_count = direct_bm + arc_sidebar_bookmarks;
+      scan.history_count = direct_hist;
+      scan.spaces_count = arc_sidebar_spaces;
+      out.push_back(std::move(scan));
+    }
+  } else if (!std::any_of(out.begin(), out.end(),
+                          [](const RichProfileScan &s) { return s.is_primary; })) {
+    out.front().is_primary = true;
+  }
+  return out;
+}
+
+struct GeckoProfileEntry {
+  std::string dir_name;
+  std::string display_name;
+  base::FilePath path;
+  bool is_primary = false;
+};
+
+base::FilePath ResolveGeckoRootDir(const base::FilePath &app_sup,
+                                   std::string_view source) {
+  if (source == "zen") {
+    return app_sup.AppendASCII("zen");
+  }
+  if (source == "firefox") {
+    return app_sup.AppendASCII("Firefox");
+  }
+  return base::FilePath();
+}
+
+std::vector<GeckoProfileEntry> EnumerateGeckoProfiles(
+    const base::FilePath &root_dir) {
+  std::vector<GeckoProfileEntry> out;
+  if (root_dir.empty() || !IsRichDirNonSymlink(root_dir)) {
+    return out;
+  }
+
+  std::set<std::string> seen_paths;
+  std::string install_default_rel;
+  base::FilePath ini_path = root_dir.AppendASCII("profiles.ini");
+  std::string ini_raw;
+  if (IsRichRegularNonSymlink(ini_path) &&
+      base::ReadFileToStringWithMaxSize(ini_path, &ini_raw, 512 * 1024)) {
+    std::string section;
+    std::string name;
+    std::string path_val;
+    bool is_relative = true;
+    bool is_default = false;
+    auto flush_section = [&]() {
+      if (!base::StartsWith(section, "Profile") || path_val.empty()) {
+        name.clear();
+        path_val.clear();
+        is_relative = true;
+        is_default = false;
+        return;
+      }
+      base::FilePath resolved;
+      std::string rel_key = path_val;
+      if (is_relative) {
+        if (!IsSafeGeckoRelPath(path_val)) {
+          name.clear();
+          path_val.clear();
+          is_relative = true;
+          is_default = false;
+          return;
+        }
+        resolved = root_dir.AppendASCII(path_val);
+      } else {
+        base::FilePath abs = base::FilePath::FromUTF8Unsafe(path_val);
+        if (!root_dir.IsParent(abs)) {
+          name.clear();
+          path_val.clear();
+          is_relative = true;
+          is_default = false;
+          return;
+        }
+        resolved = abs;
+        rel_key = abs.BaseName().AsUTF8Unsafe();
+      }
+      if (IsRichDirNonSymlink(resolved) &&
+          seen_paths.insert(resolved.value()).second) {
+        std::string clean_name = SanitizeSpaceLabel(name, 32);
+        if (clean_name.empty() ||
+            base::EqualsCaseInsensitiveASCII(clean_name, "default-release") ||
+            base::EqualsCaseInsensitiveASCII(clean_name, "default") ||
+            base::StartsWith(clean_name, "Default (",
+                             base::CompareCase::INSENSITIVE_ASCII)) {
+          clean_name = "Personal";
+        }
+        out.push_back(GeckoProfileEntry{
+            rel_key,
+            clean_name,
+            resolved,
+            is_default,
+        });
+      }
+      name.clear();
+      path_val.clear();
+      is_relative = true;
+      is_default = false;
+    };
+
+    for (const std::string_view raw_line :
+         base::SplitStringPiece(ini_raw, "\n", base::TRIM_WHITESPACE,
+                                base::SPLIT_WANT_NONEMPTY)) {
+      if (raw_line.starts_with('#') || raw_line.starts_with(';')) {
+        continue;
+      }
+      if (raw_line.starts_with('[') && raw_line.ends_with(']') &&
+          raw_line.size() > 2) {
+        flush_section();
+        section = std::string(raw_line.substr(1, raw_line.size() - 2));
+        continue;
+      }
+      size_t eq = raw_line.find('=');
+      if (eq == std::string_view::npos) {
+        continue;
+      }
+      const std::string_view k =
+          base::TrimWhitespaceASCII(raw_line.substr(0, eq), base::TRIM_ALL);
+      const std::string_view v =
+          base::TrimWhitespaceASCII(raw_line.substr(eq + 1), base::TRIM_ALL);
+      if (base::StartsWith(section, "Install")) {
+        if (k == "Default" && IsSafeGeckoRelPath(v)) {
+          install_default_rel = std::string(v);
+        }
+        continue;
+      }
+      if (k == "Name") {
+        name = std::string(v);
+      } else if (k == "Path") {
+        path_val = std::string(v);
+      } else if (k == "IsRelative") {
+        is_relative = (v == "1");
+      } else if (k == "Default") {
+        is_default = (v == "1");
+      }
+    }
+    flush_section();
+  }
+
+  base::FilePath profiles_dir = root_dir.AppendASCII("Profiles");
+  if (IsRichDirNonSymlink(profiles_dir)) {
+    base::FileEnumerator e(profiles_dir, false,
+                           base::FileEnumerator::DIRECTORIES);
+    for (base::FilePath p = e.Next(); !p.empty(); p = e.Next()) {
+      if (out.size() >= 12) {
+        break;
+      }
+      if (!IsRichDirNonSymlink(p) || !seen_paths.insert(p.value()).second) {
+        continue;
+      }
+      const std::string base_name = p.BaseName().AsUTF8Unsafe();
+      if (!IsSafeGeckoRelPath(base_name)) {
+        continue;
+      }
+      if (!IsRichRegularNonSymlink(p.AppendASCII("places.sqlite")) &&
+          !IsRichDirNonSymlink(p.AppendASCII("bookmarkbackups"))) {
+        continue;
+      }
+      std::string label = SanitizeSpaceLabel(base_name, 32);
+      if (base_name.find(".default") != std::string::npos || label.empty()) {
+        label = "Personal";
+      }
+      out.push_back(GeckoProfileEntry{
+          "Profiles/" + base_name,
+          label,
+          p,
+          false,
+      });
+    }
+  }
+
+  if (!install_default_rel.empty()) {
+    for (auto &entry : out) {
+      if (entry.dir_name == install_default_rel) {
+        entry.is_primary = true;
+      }
+    }
+  }
+  if (!out.empty() && !std::any_of(out.begin(), out.end(),
+                                   [](const GeckoProfileEntry &e) {
+                                     return e.is_primary;
+                                   })) {
+    out.front().is_primary = true;
+  }
+  return out;
+}
+
+void ReadGeckoExtensions(const base::FilePath &prof_dir,
+                         int *out_count,
+                         base::ListValue *out_list) {
+  base::FilePath ext_file = prof_dir.AppendASCII("extensions.json");
+  std::string raw;
+  if (!IsRichRegularNonSymlink(ext_file) ||
+      !base::ReadFileToStringWithMaxSize(ext_file, &raw,
+                                        kRichMaxImportBytes)) {
+    return;
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  const base::DictValue *root = parsed ? parsed->GetIfDict() : nullptr;
+  const base::ListValue *addons = root ? root->FindList("addons") : nullptr;
+  if (!addons) {
+    return;
+  }
+  std::set<std::string> seen_ids;
+  for (const base::Value &v : *addons) {
+    const base::DictValue *ad = v.GetIfDict();
+    if (!ad) {
+      continue;
+    }
+    const std::string *type = ad->FindString("type");
+    if (type && *type != "extension") {
+      continue;
+    }
+    const std::string *loc = ad->FindString("location");
+    if (loc && (*loc == "app-builtin" || *loc == "app-system-defaults" ||
+                *loc == "app-builtin-addons")) {
+      continue;
+    }
+    const std::string *id = ad->FindString("id");
+    if (!id || id->empty() || !seen_ids.insert(*id).second) {
+      continue;
+    }
+    std::string name;
+    std::string hp;
+    if (const base::DictValue *dl = ad->FindDict("defaultLocale")) {
+      if (const std::string *n = dl->FindString("name")) {
+        name = SanitizeChromeText(*n, 80);
+      }
+      if (const std::string *h = dl->FindString("homepageURL")) {
+        GURL u(*h);
+        if (u.is_valid() && u.SchemeIsHTTPOrHTTPS()) {
+          hp = u.spec();
+        }
+      }
+    }
+    if (name.empty()) {
+      continue;
+    }
+    if (out_count) {
+      ++(*out_count);
+    }
+    if (out_list && out_list->size() < 40) {
+      base::DictValue item;
+      item.Set("id", SanitizeChromeText(*id, 80));
+      item.Set("name", name);
+      if (!hp.empty()) {
+        item.Set("storeUrl", hp);
+      } else {
+        item.Set("storeUrl",
+                 "https://addons.mozilla.org/firefox/search/?q=" +
+                     base::EscapeQueryParamValue(name, /*use_plus=*/false));
+      }
+      out_list->Append(std::move(item));
+    }
+  }
+}
+
+int CountGeckoPasswords(const base::FilePath &prof_dir) {
+  base::FilePath logins = prof_dir.AppendASCII("logins.json");
+  std::string raw;
+  if (!IsRichRegularNonSymlink(logins) ||
+      !base::ReadFileToStringWithMaxSize(logins, &raw, kRichMaxImportBytes)) {
+    return 0;
+  }
+  std::optional<base::Value> parsed =
+      base::JSONReader::Read(raw, base::JSON_PARSE_RFC);
+  const base::DictValue *root = parsed ? parsed->GetIfDict() : nullptr;
+  const base::ListValue *arr = root ? root->FindList("logins") : nullptr;
+  return arr ? static_cast<int>(arr->size()) : 0;
+}
+
+void ScanGeckoPlaces(const base::FilePath &prof_dir,
+                     std::string_view source,
+                     RichProfileScan *scan) {
+  base::FilePath places = prof_dir.AppendASCII("places.sqlite");
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (CopyAndOpenTempSqlite(places, "places.sqlite", &temp_dir, &db)) {
+    if (db.DoesTableExist("moz_bookmarks") && db.DoesTableExist("moz_places")) {
+      sql::Statement b_stmt(db.GetUniqueStatement(
+          "SELECT COUNT(DISTINCT p.url) FROM moz_bookmarks b "
+          "JOIN moz_places p ON b.fk = p.id "
+          "WHERE b.type = 1 AND p.url LIKE 'http%'"));
+      if (b_stmt.is_valid() && b_stmt.Step()) {
+        scan->bookmarks_count = std::max(0, b_stmt.ColumnInt(0));
+      }
+      sql::Statement h_stmt(db.GetUniqueStatement(
+          "SELECT COUNT(*) FROM moz_places "
+          "WHERE hidden = 0 AND last_visit_date > 0 AND url LIKE 'http%'"));
+      if (h_stmt.is_valid() && h_stmt.Step()) {
+        scan->history_count = std::max(0, h_stmt.ColumnInt(0));
+      }
+    }
+    if (source == "zen" && db.DoesTableExist("zen_workspaces")) {
+      sql::Statement z_stmt(
+          db.GetUniqueStatement("SELECT COUNT(*) FROM zen_workspaces"));
+      if (z_stmt.is_valid() && z_stmt.Step()) {
+        scan->spaces_count = std::max(0, z_stmt.ColumnInt(0));
+      }
+    }
+  }
+  if (scan->bookmarks_count == 0) {
+    BrowserImportData fallback_bm;
+    std::set<std::string> seen;
+    base::FilePath html = prof_dir.AppendASCII("bookmarks.html");
+    std::string raw;
+    if (IsRichRegularNonSymlink(html) &&
+        base::ReadFileToStringWithMaxSize(html, &raw, kRichMaxImportBytes)) {
+      ParseRichHtmlWithRust(raw, &fallback_bm, &seen);
+    }
+    base::FilePath backups = prof_dir.AppendASCII("bookmarkbackups");
+    if (IsRichDirNonSymlink(backups)) {
+      base::FileEnumerator e(backups, false, base::FileEnumerator::FILES,
+                             "*.json");
+      for (base::FilePath p = e.Next(); !p.empty(); p = e.Next()) {
+        if (base::ReadFileToStringWithMaxSize(p, &raw, kRichMaxImportBytes)) {
+          ParseRichJsonWithRust("zen", raw, &fallback_bm, &seen);
+        }
+      }
+    }
+    scan->bookmarks_count = static_cast<int>(fallback_bm.bookmarks.size());
+  }
+}
+
+void ReadGeckoPlacesData(const base::FilePath &prof_dir,
+                         std::string_view source,
+                         bool want_bookmarks,
+                         bool want_history,
+                         bool want_spaces,
+                         std::vector<ImportedBookmarkItem> *out_bm,
+                         std::vector<ImportedHistoryItem> *out_hist,
+                         base::ListValue *out_spaces) {
+  std::set<std::string> seen_urls;
+  std::set<std::string> seen_hist;
+  const std::string default_folder =
+      source == "firefox" ? "Firefox Bookmarks" : "Zen Bookmarks";
+
+  base::FilePath places = prof_dir.AppendASCII("places.sqlite");
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (CopyAndOpenTempSqlite(places, "places.sqlite", &temp_dir, &db)) {
+    if (want_bookmarks && db.DoesTableExist("moz_bookmarks") &&
+        db.DoesTableExist("moz_places")) {
+      sql::Statement b_stmt(db.GetUniqueStatement(
+          "SELECT p.url, COALESCE(NULLIF(b.title, ''), p.title), "
+          "COALESCE(parent.title, '') "
+          "FROM moz_bookmarks b "
+          "JOIN moz_places p ON b.fk = p.id "
+          "LEFT JOIN moz_bookmarks parent ON b.parent = parent.id "
+          "WHERE b.type = 1 AND p.url LIKE 'http%' "
+          "ORDER BY b.dateAdded DESC LIMIT 5000"));
+      if (b_stmt.is_valid()) {
+        while (b_stmt.Step() && out_bm->size() < kRichMaxBookmarks) {
+          GURL gurl(b_stmt.ColumnStringView(0));
+          if (!IsRichImportableHttpUrl(gurl) ||
+              !seen_urls.insert(gurl.spec()).second) {
+            continue;
+          }
+          std::string title = SanitizeChromeText(b_stmt.ColumnString(1), 140);
+          std::string folder = SanitizeChromeText(b_stmt.ColumnString(2), 48);
+          out_bm->push_back(ImportedBookmarkItem{
+              gurl.spec(),
+              title.empty() ? std::string(gurl.host()) : title,
+              folder.empty() ? default_folder : folder,
+          });
+        }
+      }
+    }
+    if (want_history && db.DoesTableExist("moz_places")) {
+      sql::Statement h_stmt(db.GetUniqueStatement(
+          "SELECT url, title, last_visit_date FROM moz_places "
+          "WHERE hidden = 0 AND last_visit_date > 0 AND url LIKE 'http%' "
+          "ORDER BY last_visit_date DESC LIMIT 5000"));
+      if (h_stmt.is_valid()) {
+        while (h_stmt.Step() && out_hist->size() < kRichMaxHistory) {
+          GURL gurl(h_stmt.ColumnStringView(0));
+          if (!IsRichImportableHttpUrl(gurl) ||
+              !seen_hist.insert(gurl.spec()).second) {
+            continue;
+          }
+          std::string title = SanitizeChromeText(h_stmt.ColumnString(1), 140);
+          int64_t pr_us = h_stmt.ColumnInt64(2);
+          base::Time vt =
+              pr_us > 0 ? base::Time::FromSecondsSinceUnixEpoch(
+                              static_cast<double>(pr_us) / 1000000.0)
+                        : base::Time::Now();
+          out_hist->push_back(ImportedHistoryItem{
+              gurl.spec(),
+              title.empty() ? std::string(gurl.host()) : title,
+              vt,
+          });
+        }
+      }
+    }
+    if (want_spaces && source == "zen" && out_spaces &&
+        db.DoesTableExist("zen_workspaces")) {
+      sql::Statement z_stmt(
+          db.GetUniqueStatement("SELECT name, icon FROM zen_workspaces"));
+      if (z_stmt.is_valid()) {
+        while (z_stmt.Step() && out_spaces->size() < 12) {
+          std::string name = SanitizeSpaceLabel(z_stmt.ColumnString(0), 24);
+          if (name.empty()) {
+            continue;
+          }
+          base::DictValue sp;
+          sp.Set("name", name);
+          std::string icon = SanitizeChromeText(z_stmt.ColumnString(1), 20);
+          sp.Set("icon", icon.empty() ? "circle" : icon);
+          out_spaces->Append(std::move(sp));
+        }
+      }
+    }
+  }
+
+  if (want_bookmarks && out_bm->empty()) {
+    BrowserImportData fallback;
+    base::FilePath html = prof_dir.AppendASCII("bookmarks.html");
+    std::string raw;
+    if (IsRichRegularNonSymlink(html) &&
+        base::ReadFileToStringWithMaxSize(html, &raw, kRichMaxImportBytes)) {
+      ParseRichHtmlWithRust(raw, &fallback, &seen_urls);
+    }
+    base::FilePath backups = prof_dir.AppendASCII("bookmarkbackups");
+    if (IsRichDirNonSymlink(backups)) {
+      base::FileEnumerator e(backups, false, base::FileEnumerator::FILES,
+                             "*.json");
+      for (base::FilePath p = e.Next(); !p.empty(); p = e.Next()) {
+        if (base::ReadFileToStringWithMaxSize(p, &raw, kRichMaxImportBytes)) {
+          ParseRichJsonWithRust("zen", raw, &fallback, &seen_urls);
+        }
+      }
+    }
+    for (auto &b : fallback.bookmarks) {
+      if (out_bm->size() >= kRichMaxBookmarks) {
+        break;
+      }
+      out_bm->push_back(std::move(b));
+    }
+  }
+}
+
+bool ProbeTccBlockedPath(const base::FilePath &path) {
+  base::ScopedFD fd(open(path.value().c_str(), O_RDONLY));
+  if (!fd.is_valid()) {
+    return errno == EPERM || errno == EACCES;
+  }
+  return false;
+}
+
+void ScanSafariProfile(const base::FilePath &home,
+                       bool *installed,
+                       bool *tcc_blocked,
+                       RichProfileScan *scan) {
+  base::FilePath safari_dir = home.AppendASCII("Library").AppendASCII("Safari");
+  const bool app_exists =
+      base::DirectoryExists(base::FilePath("/Applications/Safari.app"));
+  const bool dir_exists = base::DirectoryExists(safari_dir);
+  *installed = app_exists || dir_exists;
+  if (!dir_exists) {
+    return;
+  }
+  base::FilePath plist_path = safari_dir.AppendASCII("Bookmarks.plist");
+  base::FilePath hist_path = safari_dir.AppendASCII("History.db");
+  if (ProbeTccBlockedPath(plist_path) || ProbeTccBlockedPath(hist_path)) {
+    *tcc_blocked = true;
+    return;
+  }
+
+  BrowserImportData tmp;
+  std::set<std::string> seen;
+  std::string xml_raw;
+  if (IsRichRegularNonSymlink(plist_path)) {
+    if (base::ReadFileToStringWithMaxSize(plist_path, &xml_raw,
+                                          kRichMaxImportBytes) &&
+        base::TrimWhitespaceASCII(xml_raw, base::TRIM_LEADING)
+            .starts_with("<")) {
+      ParseRichSafariXmlWithRust(xml_raw, &tmp, &seen);
+    } else {
+      bool plist_tcc = false;
+      std::string err;
+      ReadSafariBookmarksPlistMac(plist_path, &tmp.bookmarks, &plist_tcc, &err);
+      if (plist_tcc) {
+        *tcc_blocked = true;
+        return;
+      }
+    }
+  }
+  scan->bookmarks_count = static_cast<int>(tmp.bookmarks.size());
+
+  base::ScopedTempDir temp_dir;
+  sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+  if (CopyAndOpenTempSqlite(hist_path, "History.db", &temp_dir, &db) &&
+      db.DoesTableExist("history_items") &&
+      db.DoesTableExist("history_visits")) {
+    sql::Statement stmt(db.GetUniqueStatement(
+        "SELECT COUNT(DISTINCT hi.id) FROM history_items hi "
+        "JOIN history_visits hv ON hv.history_item = hi.id "
+        "WHERE hi.url LIKE 'http%'"));
+    if (stmt.is_valid() && stmt.Step()) {
+      scan->history_count = std::max(0, stmt.ColumnInt(0));
+    }
+  }
+}
+
+void ReadSafariRichData(const base::FilePath &home,
+                        bool want_bookmarks,
+                        bool want_history,
+                        BrowserImportData *data,
+                        bool *out_tcc_blocked) {
+  base::FilePath safari_dir = home.AppendASCII("Library").AppendASCII("Safari");
+  base::FilePath plist_path = safari_dir.AppendASCII("Bookmarks.plist");
+  base::FilePath hist_path = safari_dir.AppendASCII("History.db");
+
+  if (ProbeTccBlockedPath(plist_path) || ProbeTccBlockedPath(hist_path)) {
+    *out_tcc_blocked = true;
+    data->ok = false;
+    data->error =
+        "macOS Privacy protects Safari bookmarks and history. Grant Full Disk "
+        "Access to Ass in System Settings, or import Safari Bookmarks HTML.";
+    return;
+  }
+
+  std::set<std::string> seen_urls;
+  if (want_bookmarks && IsRichRegularNonSymlink(plist_path)) {
+    std::string xml_raw;
+    if (base::ReadFileToStringWithMaxSize(plist_path, &xml_raw,
+                                          kRichMaxImportBytes) &&
+        base::TrimWhitespaceASCII(xml_raw, base::TRIM_LEADING)
+            .starts_with("<")) {
+      ParseRichSafariXmlWithRust(xml_raw, data, &seen_urls);
+    } else {
+      bool plist_tcc = false;
+      std::string err;
+      ReadSafariBookmarksPlistMac(plist_path, &data->bookmarks, &plist_tcc,
+                                  &err);
+      if (plist_tcc) {
+        *out_tcc_blocked = true;
+        data->ok = false;
+        data->error =
+            "macOS Privacy protects Safari bookmarks and history. Grant Full "
+            "Disk Access to Ass in System Settings, or import Safari "
+            "Bookmarks HTML.";
+        return;
+      }
+    }
+  }
+
+  if (want_history) {
+    base::ScopedTempDir temp_dir;
+    sql::Database db(sql::DatabaseOptions(), kRichImporterDbTag);
+    if (CopyAndOpenTempSqlite(hist_path, "History.db", &temp_dir, &db) &&
+        db.DoesTableExist("history_items") &&
+        db.DoesTableExist("history_visits")) {
+      sql::Statement stmt(db.GetUniqueStatement(
+          "SELECT hi.url, hv.title, hv.visit_time "
+          "FROM history_items hi "
+          "JOIN history_visits hv ON hv.history_item = hi.id "
+          "WHERE hi.url LIKE 'http%' "
+          "ORDER BY hv.visit_time DESC LIMIT 5000"));
+      if (stmt.is_valid()) {
+        std::set<std::string> seen_hist;
+        while (stmt.Step() && data->history.size() < kRichMaxHistory) {
+          GURL gurl(stmt.ColumnStringView(0));
+          if (!IsRichImportableHttpUrl(gurl) ||
+              !seen_hist.insert(gurl.spec()).second) {
+            continue;
+          }
+          std::string title = SanitizeChromeText(stmt.ColumnString(1), 140);
+          double cf_sec = stmt.ColumnDouble(2);
+          base::Time vt =
+              cf_sec > 0.0
+                  ? base::Time::FromSecondsSinceUnixEpoch(
+                        cf_sec + kSafariCoreDataEpochOffsetSeconds)
+                  : base::Time::Now();
+          data->history.push_back(ImportedHistoryItem{
+              gurl.spec(),
+              title.empty() ? std::string(gurl.host()) : title,
+              vt,
+          });
+        }
+      }
+    }
+  }
+  data->ok = true;
+}
+
+bool IsRichSupportedImportSource(std::string_view src) {
+  return src == "chrome" || src == "arc" || src == "dia" || src == "brave" ||
+         src == "zen" || src == "firefox" || src == "safari" || src == "edge" ||
+         src == "html" || src == "safari_html" || src == "ass_bundle";
+}
+
+std::string DisplayNameForBrowserId(std::string_view src) {
+  if (src == "chrome") return "Chrome";
+  if (src == "arc") return "Arc";
+  if (src == "dia") return "Dia";
+  if (src == "brave") return "Brave";
+  if (src == "zen") return "Zen";
+  if (src == "firefox") return "Firefox";
+  if (src == "safari") return "Safari";
+  if (src == "edge") return "Edge";
+  if (src == "safari_html") return "Safari HTML";
+  if (src == "html") return "HTML Bookmarks";
+  if (src == "ass_bundle") return "Ass Bundle";
+  return std::string(src);
+}
+
+base::DictValue BuildRichProfileDict(const RichProfileScan &p) {
+  base::DictValue item;
+  item.Set("dirName", p.dir_name);
+  item.Set("displayName", p.display_name);
+  item.Set("profileName", p.display_name);
+  item.Set("email", p.email);
+  item.Set("isPrimary", p.is_primary);
+  item.Set("bookmarksCount", p.bookmarks_count);
+  item.Set("historyCount", p.history_count);
+  item.Set("extensionsCount", p.extensions_count);
+  item.Set("passwordsCount", p.passwords_count);
+  item.Set("spacesCount", p.spaces_count);
+  item.Set("hasBookmarks", p.bookmarks_count > 0);
+  item.Set("hasHistory", p.history_count > 0);
+  item.Set("hasExtensions", p.extensions_count > 0);
+  item.Set("hasPasswords", p.passwords_count > 0);
+  return item;
+}
+
+base::DictValue ScanInstalledBrowsersOnWorker() {
+  const base::FilePath home = ResolveRichHomeDir();
+  const base::FilePath app_sup =
+      home.empty()
+          ? base::FilePath()
+          : home.AppendASCII("Library").AppendASCII("Application Support");
+
+  base::ListValue browsers_list;
+  bool safari_tcc_blocked = false;
+
+  constexpr const char *kOrder[] = {
+      "chrome", "arc", "dia", "brave", "zen", "firefox", "safari", "edge"};
+  for (const char *id : kOrder) {
+    base::DictValue entry;
+    entry.Set("browserId", id);
+    entry.Set("displayName", DisplayNameForBrowserId(id));
+
+    bool installed = false;
+    bool tcc_blocked = false;
+    std::vector<RichProfileScan> profiles;
+
+    if (!home.empty()) {
+      if (std::string_view(id) == "chrome" || std::string_view(id) == "arc" ||
+          std::string_view(id) == "dia" || std::string_view(id) == "brave" ||
+          std::string_view(id) == "edge") {
+        base::FilePath ud = ResolveRichChromiumUserDataDir(app_sup, id);
+        if (IsRichDirNonSymlink(ud)) {
+          installed = true;
+          profiles = ScanChromiumProfiles(ud, id, app_sup);
+        } else if (std::string_view(id) == "arc" &&
+                   IsRichDirNonSymlink(app_sup.AppendASCII("Arc"))) {
+          installed = true;
+          profiles = ScanChromiumProfiles(ud, id, app_sup);
+        }
+      } else if (std::string_view(id) == "zen" ||
+                 std::string_view(id) == "firefox") {
+        base::FilePath root = ResolveGeckoRootDir(app_sup, id);
+        if (IsRichDirNonSymlink(root)) {
+          installed = true;
+          for (const auto &gp : EnumerateGeckoProfiles(root)) {
+            if (profiles.size() >= 12) {
+              break;
+            }
+            RichProfileScan scan;
+            scan.dir_name = gp.dir_name;
+            scan.display_name = gp.display_name;
+            scan.is_primary = gp.is_primary;
+            ScanGeckoPlaces(gp.path, id, &scan);
+            ReadGeckoExtensions(gp.path, &scan.extensions_count, nullptr);
+            scan.passwords_count = CountGeckoPasswords(gp.path);
+            profiles.push_back(std::move(scan));
+          }
+        }
+      } else if (std::string_view(id) == "safari") {
+        RichProfileScan s_scan;
+        s_scan.dir_name = "Safari";
+        s_scan.display_name = "Personal";
+        s_scan.is_primary = true;
+        ScanSafariProfile(home, &installed, &tcc_blocked, &s_scan);
+        if (tcc_blocked) {
+          safari_tcc_blocked = true;
+        }
+        if (installed && !tcc_blocked &&
+            (s_scan.bookmarks_count > 0 || s_scan.history_count > 0)) {
+          profiles.push_back(std::move(s_scan));
+        }
+      }
+    }
+
+    int total_bm = 0;
+    int total_hist = 0;
+    int total_ext = 0;
+    int total_pw = 0;
+    int total_spaces = 0;
+    base::ListValue prof_arr;
+    for (const auto &p : profiles) {
+      total_bm += p.bookmarks_count;
+      total_hist += p.history_count;
+      total_ext += p.extensions_count;
+      total_pw += p.passwords_count;
+      total_spaces += p.spaces_count;
+      prof_arr.Append(BuildRichProfileDict(p));
+    }
+    const bool has_data = total_bm > 0 || total_hist > 0 || total_spaces > 0 ||
+                          total_ext > 0 || total_pw > 0 || tcc_blocked;
+    entry.Set("installed", installed);
+    entry.Set("hasData", has_data);
+    entry.Set("tccBlocked", tcc_blocked);
+    entry.Set("bookmarksCount", total_bm);
+    entry.Set("historyCount", total_hist);
+    entry.Set("extensionsCount", total_ext);
+    entry.Set("passwordsCount", total_pw);
+    entry.Set("hasPasswords", total_pw > 0);
+    entry.Set("spacesCount", total_spaces);
+    entry.Set("profiles", std::move(prof_arr));
+    browsers_list.Append(std::move(entry));
+  }
+
+  base::DictValue out;
+  out.Set("browsers", std::move(browsers_list));
+  out.Set("safariTccBlocked", safari_tcc_blocked);
+  return out;
+}
+
+std::pair<std::vector<RichProfileScan>, bool> ListRichProfilesOnWorker(
+    const std::string &source) {
+  const base::FilePath home = ResolveRichHomeDir();
+  if (home.empty()) {
+    return {{}, false};
+  }
+  const base::FilePath app_sup =
+      home.AppendASCII("Library").AppendASCII("Application Support");
+  if (source == "chrome" || source == "arc" || source == "dia" ||
+      source == "brave" || source == "edge") {
+    return {ScanChromiumProfiles(
+                ResolveRichChromiumUserDataDir(app_sup, source), source,
+                app_sup),
+            false};
+  }
+  if (source == "zen" || source == "firefox") {
+    std::vector<RichProfileScan> out;
+    for (const auto &gp :
+         EnumerateGeckoProfiles(ResolveGeckoRootDir(app_sup, source))) {
+      RichProfileScan scan;
+      scan.dir_name = gp.dir_name;
+      scan.display_name = gp.display_name;
+      scan.is_primary = gp.is_primary;
+      ScanGeckoPlaces(gp.path, source, &scan);
+      ReadGeckoExtensions(gp.path, &scan.extensions_count, nullptr);
+      scan.passwords_count = CountGeckoPasswords(gp.path);
+      out.push_back(std::move(scan));
+    }
+    return {std::move(out), false};
+  }
+  if (source == "safari") {
+    bool installed = false;
+    bool tcc_blocked = false;
+    RichProfileScan scan;
+    scan.dir_name = "Safari";
+    scan.display_name = "Personal";
+    scan.is_primary = true;
+    ScanSafariProfile(home, &installed, &tcc_blocked, &scan);
+    if (!installed || tcc_blocked) {
+      return {{}, tcc_blocked};
+    }
+    return {{std::move(scan)}, false};
+  }
+  return {{}, false};
+}
+
+std::pair<BrowserImportData, base::DictValue> ReadRichBrowserImportOnWorker(
+    const std::string &source,
+    std::vector<std::string> selected_profiles,
+    RichImportCategories cats) {
+  base::DictValue extras;
+  extras.Set("importBookmarks", cats.bookmarks);
+  extras.Set("importHistory", cats.history);
+  extras.Set("importSpaces", cats.spaces);
+  extras.Set("importExtensions", cats.extensions);
+  extras.Set("importPasswords", cats.passwords);
+
+  if (source == "html" || source == "safari_html" || source == "ass_bundle") {
+    BrowserImportData legacy =
+        ReadExternalBrowserDataOnWorker(source, std::move(selected_profiles));
+    return {std::move(legacy), std::move(extras)};
+  }
+
+  BrowserImportData out;
+  out.source = source;
+  out.display_name = DisplayNameForBrowserId(source);
+
+  const base::FilePath home = ResolveRichHomeDir();
+  if (home.empty()) {
+    out.error = "Unable to resolve user home directory.";
+    return {std::move(out), std::move(extras)};
+  }
+  const base::FilePath app_sup =
+      home.AppendASCII("Library").AppendASCII("Application Support");
+
+  base::ListValue detected_extensions;
+  int extensions_count = 0;
+  int passwords_count = 0;
+
+  if (source == "chrome" || source == "arc" || source == "dia" ||
+      source == "brave" || source == "edge") {
+    base::FilePath ud = ResolveRichChromiumUserDataDir(app_sup, source);
+    base::FilePath arc_sb =
+        source == "arc"
+            ? app_sup.AppendASCII("Arc").AppendASCII("StorableSidebar.json")
+            : base::FilePath();
+    const bool has_arc_sidebar =
+        source == "arc" && IsRichRegularNonSymlink(arc_sb);
+    if (!IsRichDirNonSymlink(ud) && !has_arc_sidebar) {
+      out.error = out.display_name + " data was not found on this Mac.";
+      return {std::move(out), std::move(extras)};
+    }
+    std::vector<RichProfileScan> discovered =
+        ScanChromiumProfiles(ud, source, app_sup);
+    std::set<std::string> filter(selected_profiles.begin(),
+                                 selected_profiles.end());
+    for (const RichProfileScan &ps : discovered) {
+      if (!filter.empty() && !filter.contains(ps.dir_name)) {
+        continue;
+      }
+      base::FilePath prof_dir = ud.AppendASCII(ps.dir_name);
+      if (!IsRichDirNonSymlink(prof_dir)) {
+        continue;
+      }
+      ImportedProfileBucket bucket;
+      bucket.dir_name = ps.dir_name;
+      bucket.display_name = ps.display_name;
+      if (cats.bookmarks) {
+        ReadOrCountChromiumBookmarks(prof_dir.AppendASCII("Bookmarks"),
+                                     &bucket.bookmarks, nullptr);
+      }
+      if (cats.history) {
+        ReadChromiumHistoryDb(prof_dir.AppendASCII("History"), &bucket.history);
+      }
+      if (cats.extensions) {
+        ReadChromiumExtensions(prof_dir, &extensions_count,
+                               &detected_extensions);
+      }
+      passwords_count += ps.passwords_count;
+      out.profiles.push_back(std::move(bucket));
+    }
+    if (out.profiles.empty() && IsRichDirNonSymlink(ud)) {
+      if (cats.bookmarks) {
+        ReadOrCountChromiumBookmarks(ud.AppendASCII("Bookmarks"),
+                                     &out.bookmarks, nullptr);
+      }
+      if (cats.history) {
+        ReadChromiumHistoryDb(ud.AppendASCII("History"), &out.history);
+      }
+    }
+    if (has_arc_sidebar && (cats.bookmarks || cats.spaces)) {
+      std::string raw;
+      if (base::ReadFileToStringWithMaxSize(arc_sb, &raw, kRichMaxImportBytes)) {
+        BrowserImportData arc_sb_data;
+        std::set<std::string> seen;
+        ParseRichJsonWithRust("arc_sidebar", raw, &arc_sb_data, &seen);
+        if (cats.bookmarks) {
+          for (auto &bm : arc_sb_data.bookmarks) {
+            if (out.bookmarks.size() >= kRichMaxBookmarks) break;
+            out.bookmarks.push_back(std::move(bm));
+          }
+        }
+        if (cats.spaces) {
+          out.spaces = std::move(arc_sb_data.spaces);
+        }
+      }
+    }
+    out.ok = true;
+  } else if (source == "zen" || source == "firefox") {
+    base::FilePath root = ResolveGeckoRootDir(app_sup, source);
+    if (!IsRichDirNonSymlink(root)) {
+      out.error = out.display_name + " data was not found on this Mac.";
+      return {std::move(out), std::move(extras)};
+    }
+    std::vector<GeckoProfileEntry> discovered = EnumerateGeckoProfiles(root);
+    std::set<std::string> filter(selected_profiles.begin(),
+                                 selected_profiles.end());
+    for (const auto &gp : discovered) {
+      if (!filter.empty() && !filter.contains(gp.dir_name) &&
+          !filter.contains(gp.path.BaseName().AsUTF8Unsafe())) {
+        continue;
+      }
+      ImportedProfileBucket bucket;
+      bucket.dir_name = gp.dir_name;
+      bucket.display_name = gp.display_name;
+      ReadGeckoPlacesData(gp.path, source, cats.bookmarks, cats.history,
+                          cats.spaces, &bucket.bookmarks, &bucket.history,
+                          &out.spaces);
+      if (cats.extensions) {
+        ReadGeckoExtensions(gp.path, &extensions_count, &detected_extensions);
+      }
+      passwords_count += CountGeckoPasswords(gp.path);
+      out.profiles.push_back(std::move(bucket));
+    }
+    out.ok = true;
+  } else if (source == "safari") {
+    bool tcc_blocked = false;
+    RichProfileScan s_scan;
+    bool installed = false;
+    ScanSafariProfile(home, &installed, &tcc_blocked, &s_scan);
+    if (!tcc_blocked) {
+      ReadSafariRichData(home, cats.bookmarks, cats.history, &out, &tcc_blocked);
+    } else {
+      out.error =
+          "macOS Privacy protects Safari bookmarks and history. Grant Full "
+          "Disk Access to Ass in System Settings, or import Safari Bookmarks "
+          "HTML.";
+    }
+    extras.Set("tccBlocked", tcc_blocked);
+  } else {
+    out.error = "Unsupported import source.";
+  }
+
+  extras.Set("extensionsCount", extensions_count);
+  extras.Set("passwordsCount", passwords_count);
+  extras.Set("extensionsDetected", std::move(detected_extensions));
+  return {std::move(out), std::move(extras)};
+}
+
+BrowserImportData ParseHtmlFileOnWorker(const base::FilePath &html_path) {
+  BrowserImportData out;
+  out.source = "html";
+  out.display_name = "HTML Bookmarks";
+  std::string raw;
+  if (!IsRichRegularNonSymlink(html_path) ||
+      !base::ReadFileToStringWithMaxSize(html_path, &raw,
+                                        kRichMaxImportBytes)) {
+    out.error = "Could not read the selected HTML file.";
+    return out;
+  }
+  std::set<std::string> seen;
+  if (!ParseRichHtmlWithRust(raw, &out, &seen) || out.bookmarks.empty()) {
+    out.error = "No importable bookmarks were found in that HTML file.";
+    return out;
+  }
+  out.ok = true;
+  return out;
+}
+
+std::vector<std::vector<std::string>> ParseRfc4180Csv(std::string_view input) {
+  std::vector<std::vector<std::string>> rows;
+  if (input.starts_with("\xEF\xBB\xBF")) {
+    input.remove_prefix(3);
+  }
+  std::vector<std::string> row;
+  std::string field;
+  bool in_quotes = false;
+  for (size_t i = 0; i < input.size(); ++i) {
+    const char c = input[i];
+    if (in_quotes) {
+      if (c == '"') {
+        if (i + 1 < input.size() && input[i + 1] == '"') {
+          field.push_back('"');
+          ++i;
+        } else {
+          in_quotes = false;
+        }
+      } else {
+        field.push_back(c);
+      }
+      continue;
+    }
+    if (c == '"' && field.empty()) {
+      in_quotes = true;
+    } else if (c == ',') {
+      row.push_back(std::move(field));
+      field.clear();
+    } else if (c == '\r' || c == '\n') {
+      if (c == '\r' && i + 1 < input.size() && input[i + 1] == '\n') {
+        ++i;
+      }
+      row.push_back(std::move(field));
+      field.clear();
+      if (!(row.size() == 1 && row[0].empty())) {
+        rows.push_back(std::move(row));
+      }
+      row.clear();
+    } else {
+      field.push_back(c);
+    }
+  }
+  if (!field.empty() || !row.empty()) {
+    row.push_back(std::move(field));
+    if (!(row.size() == 1 && row[0].empty())) {
+      rows.push_back(std::move(row));
+    }
+  }
+  return rows;
+}
+
+CsvPasswordImportBatch ParsePasswordsCsvOnWorker(const base::FilePath &csv_path) {
+  CsvPasswordImportBatch out;
+  std::string raw;
+  constexpr size_t kMaxCsvBytes = 8 * 1024 * 1024;
+  if (!IsRichRegularNonSymlink(csv_path) ||
+      !base::ReadFileToStringWithMaxSize(csv_path, &raw, kMaxCsvBytes)) {
+    out.error = "Could not read the selected passwords CSV file.";
+    return out;
+  }
+  std::vector<std::vector<std::string>> rows = ParseRfc4180Csv(raw);
+  if (rows.empty()) {
+    out.error = "The selected CSV file is empty.";
+    return out;
+  }
+
+  int url_col = -1;
+  int user_col = -1;
+  int pass_col = -1;
+  size_t start_row = 0;
+
+  const auto &hdr = rows[0];
+  for (size_t c = 0; c < hdr.size(); ++c) {
+    std::string k = base::ToLowerASCII(
+        base::TrimWhitespaceASCII(hdr[c], base::TRIM_ALL));
+    if (url_col < 0 && (k == "url" || k == "website" || k == "login_uri" ||
+                        k == "origin" || k == "uri")) {
+      url_col = static_cast<int>(c);
+    } else if (user_col < 0 &&
+               (k == "username" || k == "login_username" || k == "user" ||
+                k == "email")) {
+      user_col = static_cast<int>(c);
+    } else if (pass_col < 0 &&
+               (k == "password" || k == "login_password" || k == "pass")) {
+      pass_col = static_cast<int>(c);
+    }
+  }
+
+  if (url_col >= 0 && pass_col >= 0) {
+    start_row = 1;
+  } else if (hdr.size() >= 4 && hdr[1].contains('.')) {
+    url_col = 1;
+    user_col = 2;
+    pass_col = 3;
+  } else if (hdr.size() >= 3 && hdr[0].contains('.')) {
+    url_col = 0;
+    user_col = 1;
+    pass_col = 2;
+  } else {
+    out.error =
+        "Unrecognized CSV format. Expected Chrome/Safari/Arc columns "
+        "(name,url,username,password).";
+    return out;
+  }
+
+  for (size_t r = start_row; r < rows.size(); ++r) {
+    if (out.entries.size() >= 5000) {
+      break;
+    }
+    const auto &cols = rows[r];
+    const size_t max_needed =
+        static_cast<size_t>(std::max({url_col, user_col, pass_col}));
+    if (cols.size() <= max_needed) {
+      ++out.invalid_rows;
+      continue;
+    }
+    std::string raw_url(
+        base::TrimWhitespaceASCII(cols[url_col], base::TRIM_ALL));
+    if (raw_url.empty()) {
+      ++out.invalid_rows;
+      continue;
+    }
+    if (!raw_url.contains("://") && !raw_url.contains(' ')) {
+      raw_url = "https://" + raw_url;
+    }
+    GURL parsed(raw_url);
+    if (!parsed.is_valid() ||
+        (!parsed.SchemeIs("https") && !parsed.SchemeIs("http")) ||
+        !parsed.has_host()) {
+      ++out.invalid_rows;
+      continue;
+    }
+    std::string pass = cols[pass_col];
+    if (pass.empty() || pass.size() > 2048) {
+      ++out.invalid_rows;
+      continue;
+    }
+    std::string user =
+        user_col >= 0 ? std::string(base::TrimWhitespaceASCII(
+                            cols[user_col], base::TRIM_ALL))
+                      : std::string();
+    if (user.size() > 512) {
+      user.resize(512);
+    }
+    out.entries.push_back(CsvPasswordEntry{
+        parsed.DeprecatedGetOriginAsURL().spec(),
+        std::move(user),
+        std::move(pass),
+    });
+  }
+
+  if (out.entries.empty()) {
+    out.error = "No valid logins were found in that CSV file.";
+    return out;
+  }
+  out.ok = true;
+  return out;
+}
+
+}  // namespace
+
+CsvPasswordImportBatch::CsvPasswordImportBatch() = default;
+CsvPasswordImportBatch::CsvPasswordImportBatch(CsvPasswordImportBatch &&) =
+    default;
+CsvPasswordImportBatch &CsvPasswordImportBatch::operator=(
+    CsvPasswordImportBatch &&) = default;
+CsvPasswordImportBatch::~CsvPasswordImportBatch() = default;
+
+AssWebUIMessageHandler::PendingCsvPasswordImport::PendingCsvPasswordImport() =
+    default;
+AssWebUIMessageHandler::PendingCsvPasswordImport::PendingCsvPasswordImport(
+    PendingCsvPasswordImport &&) = default;
+AssWebUIMessageHandler::PendingCsvPasswordImport &
+AssWebUIMessageHandler::PendingCsvPasswordImport::operator=(
+    PendingCsvPasswordImport &&) = default;
+AssWebUIMessageHandler::PendingCsvPasswordImport::
+    ~PendingCsvPasswordImport() = default;
+
+void AssWebUIMessageHandler::HandleImportScan(const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if ((!allow_settings_writes_ && !welcome_gated_) ||
+      IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ScanInstalledBrowsersOnWorker),
+      base::BindOnce(&AssWebUIMessageHandler::OnImportScanReady,
+                     weak_factory_.GetWeakPtr(), args[0].GetString()));
+}
+
+void AssWebUIMessageHandler::OnImportScanReady(std::string callback_id,
+                                               base::DictValue result) {
+  if (!IsJavascriptAllowed()) {
+    return;
+  }
+  ResolveJavascriptCallback(base::Value(callback_id),
+                            base::Value(std::move(result)));
+}
+
+void AssWebUIMessageHandler::HandleImportOpenSafariPrivacy(
+    const base::ListValue &args) {
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if ((!allow_settings_writes_ && !welcome_gated_) ||
+      IsWelcomeLocked(profile)) {
+    if (!args.empty() && args[0].is_string()) {
+      RejectJavascriptCallback(args[0],
+                               base::Value("welcome already completed"));
+    }
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  base::CommandLine open_cl(base::FilePath("/usr/bin/open"));
+  open_cl.AppendArg(
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+  base::LaunchProcess(open_cl, base::LaunchOptions());
+#endif
+  if (!args.empty() && args[0].is_string()) {
+    base::DictValue res;
+    res.Set("opened", true);
+    ResolveJavascriptCallback(args[0], base::Value(std::move(res)));
+  }
+}
+
+void AssWebUIMessageHandler::HandleImportPickHtml(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if ((!allow_settings_writes_ && !welcome_gated_) ||
+      IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
+    return;
+  }
+  if (select_file_dialog_) {
+    select_file_dialog_->ListenerDestroyed();
+    select_file_dialog_.reset();
+  }
+  select_file_kind_ = SelectFileKind::kImportHtml;
+  pending_import_html_callback_ = args[0].GetString();
+  select_file_dialog_ = ui::SelectFileDialog::Create(this, nullptr);
+  const base::FilePath home = ResolveRichHomeDir();
+  base::FilePath default_path =
+      home.empty() ? base::FilePath() : home.AppendASCII("Downloads");
+  gfx::NativeWindow owning_window =
+      web_ui()->GetWebContents()
+          ? web_ui()->GetWebContents()->GetTopLevelNativeWindow()
+          : gfx::NativeWindow();
+  select_file_dialog_->SelectFile(
+      ui::SelectFileDialog::SELECT_OPEN_FILE, std::u16string(), default_path,
+      nullptr, 0, base::FilePath::StringType(), owning_window);
+}
+
+void AssWebUIMessageHandler::HandleImportPickPasswordsCsv(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if ((!allow_settings_writes_ && !welcome_gated_) ||
+      IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
+    return;
+  }
+  if (!profile) {
+    RejectJavascriptCallback(args[0], base::Value("profile unavailable"));
+    return;
+  }
+  if (pending_csv_password_import_.has_value()) {
+    RejectJavascriptCallback(args[0],
+                             base::Value("password import already in progress"));
+    return;
+  }
+  if (select_file_dialog_) {
+    select_file_dialog_->ListenerDestroyed();
+    select_file_dialog_.reset();
+  }
+  select_file_kind_ = SelectFileKind::kImportPasswordsCsv;
+  pending_import_csv_callback_ = args[0].GetString();
+  select_file_dialog_ = ui::SelectFileDialog::Create(this, nullptr);
+  const base::FilePath home = ResolveRichHomeDir();
+  base::FilePath default_path =
+      home.empty() ? base::FilePath() : home.AppendASCII("Downloads");
+  gfx::NativeWindow owning_window =
+      web_ui()->GetWebContents()
+          ? web_ui()->GetWebContents()->GetTopLevelNativeWindow()
+          : gfx::NativeWindow();
+  select_file_dialog_->SelectFile(
+      ui::SelectFileDialog::SELECT_OPEN_FILE, std::u16string(), default_path,
+      nullptr, 0, base::FilePath::StringType(), owning_window);
+}
+
+void AssWebUIMessageHandler::OnPasswordsCsvParsed(
+    std::string callback_id, CsvPasswordImportBatch batch) {
+  if (!IsJavascriptAllowed()) {
+    return;
+  }
+  if (!batch.ok) {
+    RejectJavascriptCallback(base::Value(callback_id),
+                             base::Value(batch.error));
+    return;
+  }
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if ((!allow_settings_writes_ && !welcome_gated_) ||
+      IsWelcomeLocked(profile)) {
+    RejectJavascriptCallback(base::Value(callback_id),
+                             base::Value("welcome already completed"));
+    return;
+  }
+  scoped_refptr<password_manager::PasswordStoreInterface> store =
+      profile ? ProfilePasswordStoreFactory::GetForProfile(
+                    profile, ServiceAccessType::EXPLICIT_ACCESS)
+              : nullptr;
+  if (!store) {
+    RejectJavascriptCallback(base::Value(callback_id),
+                             base::Value("password store unavailable"));
+    return;
+  }
+  if (pending_csv_password_import_.has_value()) {
+    RejectJavascriptCallback(base::Value(callback_id),
+                             base::Value("password import already in progress"));
+    return;
+  }
+  PendingCsvPasswordImport pending;
+  pending.callback_id = std::move(callback_id);
+  pending.entries = std::move(batch.entries);
+  pending.invalid_rows = batch.invalid_rows;
+  pending_csv_password_import_ = std::move(pending);
+  store->GetAllLogins(weak_factory_.GetWeakPtr());
+}
+
 void AssWebUIMessageHandler::HandleImportListProfiles(
     const base::ListValue &args) {
   if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
@@ -3285,15 +5558,34 @@ void AssWebUIMessageHandler::HandleImportListProfiles(
     return;
   }
   const std::string *source = args[1].GetDict().FindString("source");
-  if (!source || !IsSupportedImportSource(*source)) {
+  if (!source || !IsRichSupportedImportSource(*source)) {
     RejectJavascriptCallback(args[0], base::Value("unsupported source"));
     return;
   }
+  const std::string src = *source;
+  const std::string cb_id = args[0].GetString();
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&ListExternalBrowserProfilesOnWorker, *source),
-      base::BindOnce(&AssWebUIMessageHandler::OnImportListProfilesReady,
-                     weak_factory_.GetWeakPtr(), args[0].GetString(), *source));
+      base::BindOnce(&ListRichProfilesOnWorker, src),
+      base::BindOnce(
+          [](base::WeakPtr<AssWebUIMessageHandler> self, std::string cb,
+             std::string source_id,
+             std::pair<std::vector<RichProfileScan>, bool> result) {
+            if (!self || !self->IsJavascriptAllowed()) {
+              return;
+            }
+            base::ListValue list;
+            for (const RichProfileScan &p : result.first) {
+              list.Append(BuildRichProfileDict(p));
+            }
+            base::DictValue res;
+            res.Set("source", std::move(source_id));
+            res.Set("tccBlocked", result.second);
+            res.Set("profiles", std::move(list));
+            self->ResolveJavascriptCallback(base::Value(cb),
+                                            base::Value(std::move(res)));
+          },
+          weak_factory_.GetWeakPtr(), cb_id, src));
 }
 
 void AssWebUIMessageHandler::OnImportListProfilesReady(
@@ -3319,7 +5611,7 @@ void AssWebUIMessageHandler::OnImportListProfilesReady(
 }
 
 void AssWebUIMessageHandler::HandleImportBrowser(const base::ListValue &args) {
-  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+  if (args.size() < 2 || !args[0].is_string()) {
     return;
   }
   AllowJavascript();
@@ -3329,33 +5621,70 @@ void AssWebUIMessageHandler::HandleImportBrowser(const base::ListValue &args) {
     RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
     return;
   }
-  const std::string *source = args[1].GetDict().FindString("source");
-  if (!source || !IsSupportedImportSource(*source)) {
+
+  std::string source;
+  std::vector<std::string> selected_profiles;
+  RichImportCategories cats;
+
+  if (args[1].is_string()) {
+    source = args[1].GetString();
+  } else if (args[1].is_dict()) {
+    const base::DictValue &dict = args[1].GetDict();
+    if (const std::string *s = dict.FindString("source")) {
+      source = *s;
+    }
+    if (const base::ListValue *prof_list = dict.FindList("profiles")) {
+      for (const base::Value &v : *prof_list) {
+        if (v.is_string() && (IsSafeChromiumProfileDirName(v.GetString()) ||
+                              IsSafeGeckoRelPath(v.GetString()))) {
+          selected_profiles.push_back(v.GetString());
+        }
+      }
+    }
+    if (const base::DictValue *c = dict.FindDict("categories")) {
+      cats.bookmarks = c->FindBool("bookmarks").value_or(true);
+      cats.history = c->FindBool("history").value_or(true);
+      cats.spaces = c->FindBool("spaces").value_or(true);
+      cats.extensions = c->FindBool("extensions").value_or(true);
+      cats.passwords = c->FindBool("passwords").value_or(false);
+    }
+  }
+
+  if (source.empty() || !IsRichSupportedImportSource(source)) {
     RejectJavascriptCallback(args[0], base::Value("unsupported source"));
     return;
   }
-  std::vector<std::string> selected_profiles;
-  if (const base::ListValue *prof_list =
-          args[1].GetDict().FindList("profiles")) {
-    for (const base::Value &v : *prof_list) {
-      if (v.is_string() && IsSafeChromiumProfileDirName(v.GetString())) {
-        selected_profiles.push_back(v.GetString());
-      }
-    }
-  }
+
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&ReadExternalBrowserDataOnWorker, *source,
-                     std::move(selected_profiles)),
-      base::BindOnce(&AssWebUIMessageHandler::OnImportBrowserDataReady,
+      base::BindOnce(&ReadRichBrowserImportOnWorker, source,
+                     std::move(selected_profiles), cats),
+      base::BindOnce(&AssWebUIMessageHandler::OnRichImportDataReady,
                      weak_factory_.GetWeakPtr(), args[0].GetString()));
 }
 
 void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
                                                       BrowserImportData data) {
+  base::DictValue extras;
+  extras.Set("importBookmarks", true);
+  extras.Set("importHistory", true);
+  extras.Set("importSpaces", true);
+  OnRichImportDataReady(std::move(callback_id),
+                        {std::move(data), std::move(extras)});
+}
+
+void AssWebUIMessageHandler::OnRichImportDataReady(
+    std::string callback_id,
+    std::pair<BrowserImportData, base::DictValue> result) {
   if (!IsJavascriptAllowed()) {
     return;
   }
+  BrowserImportData data = std::move(result.first);
+  base::DictValue extras = std::move(result.second);
+  const bool import_bookmarks = extras.FindBool("importBookmarks").value_or(true);
+  const bool import_history = extras.FindBool("importHistory").value_or(true);
+  const bool import_spaces = extras.FindBool("importSpaces").value_or(true);
+
   if (!data.ok) {
     RejectJavascriptCallback(base::Value(callback_id), base::Value(data.error));
     return;
@@ -3377,7 +5706,7 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
           : nullptr;
 
   history::VisitSource vs = history::SOURCE_SYNCED;
-  if (data.source == "zen")
+  if (data.source == "zen" || data.source == "firefox")
     vs = history::SOURCE_FIREFOX_IMPORTED;
   else if (data.source == "safari")
     vs = history::SOURCE_SAFARI_IMPORTED;
@@ -3387,7 +5716,7 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
           const std::string &root_folder_title,
           const std::string &target_profile_id) -> int {
     int imported = 0;
-    if (items.empty() || !bm || !bm->loaded()) {
+    if (!import_bookmarks || items.empty() || !bm || !bm->loaded()) {
       return 0;
     }
     std::set<std::string> existing_urls;
@@ -3407,6 +5736,19 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
     };
     gather(gather, bm->root_node());
 
+    std::vector<ImportedBookmarkItem> pending;
+    pending.reserve(items.size());
+    for (const auto &item : items) {
+      GURL gurl(item.url);
+      if (!gurl.is_valid() || !existing_urls.insert(gurl.spec()).second) {
+        continue;
+      }
+      pending.push_back(item);
+    }
+    if (pending.empty()) {
+      return 0;
+    }
+
     const std::u16string root_title = base::UTF8ToUTF16(root_folder_title);
     const bookmarks::BookmarkNode *import_root = nullptr;
     for (const auto &ch : bm->other_node()->children()) {
@@ -3423,11 +5765,8 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
     }
 
     std::unordered_map<std::string, const bookmarks::BookmarkNode *> folders;
-    for (const auto &item : items) {
+    for (const auto &item : pending) {
       GURL gurl(item.url);
-      if (!gurl.is_valid() || !existing_urls.insert(gurl.spec()).second) {
-        continue;
-      }
       const bookmarks::BookmarkNode *target_parent = import_root;
       if (!item.folder.empty() && item.folder != data.display_name) {
         auto it = folders.find(item.folder);
@@ -3464,9 +5803,11 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
       [&](const std::vector<ImportedHistoryItem> &items,
           const std::string &target_profile_id) -> int {
     int imported = 0;
-    if (items.empty() || !hs) {
+    if (!import_history || items.empty() || !hs) {
       return 0;
     }
+    std::vector<GURL> urls_newest_first;
+    urls_newest_first.reserve(items.size());
     for (const auto &h : items) {
       GURL gurl(h.url);
       if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
@@ -3476,12 +5817,28 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
       if (!h.title.empty()) {
         hs->SetPageTitle(gurl, base::UTF8ToUTF16(h.title));
       }
-      if (prefs) {
-        RecordProfileHistoryVisit(prefs, target_profile_id, gurl);
-      }
+      urls_newest_first.push_back(std::move(gurl));
       ++imported;
     }
+    if (prefs && !urls_newest_first.empty()) {
+      std::reverse(urls_newest_first.begin(), urls_newest_first.end());
+      RecordProfileHistoryVisitsBatch(prefs, target_profile_id,
+                                      urls_newest_first);
+    }
     return imported;
+  };
+
+  auto has_space_with_name_ci = [&](const base::ListValue &spaces_list,
+                                    std::string_view name) {
+    for (const base::Value &entry : spaces_list) {
+      if (const base::DictValue *sp = entry.GetIfDict()) {
+        if (const std::string *sn = sp->FindString("name");
+            sn && base::EqualsCaseInsensitiveASCII(*sn, name)) {
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   int bookmarks_imported = 0;
@@ -3522,15 +5879,19 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
       if (label.empty()) {
         label = "Personal";
       }
-      if (prefs) {
+      if (import_spaces && prefs) {
         std::string canonical = AddProfileLabel(prefs, label);
         if (!canonical.empty()) {
           label = std::move(canonical);
         }
       }
-      const std::string target_profile_id = NormalizeProfileId(label);
+      const std::string target_profile_id =
+          import_spaces ? NormalizeProfileId(label)
+                        : ResolveActiveSpaceProfileId(prefs);
 
-      if (prefs && !has_space_for_profile_id(target_profile_id) &&
+      if (import_spaces && prefs &&
+          !has_space_for_profile_id(target_profile_id) &&
+          !has_space_with_name_ci(existing_spaces, label) &&
           existing_spaces.size() < 12) {
         std::string base_id = NormalizeSpaceId(label);
         if (base_id == kDraftSpaceId) {
@@ -3582,25 +5943,56 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
     if (spaces_dirty && prefs) {
       SaveSpacesList(prefs, existing_spaces);
       PushSpacesChanged();
+      NotifySpacesChanged(profile);
+      NotifyMacSpacesMenuChanged();
     }
   }
 
-  // Also import any flat/top-level bookmarks & history (Safari, Zen, HTML,
-  // Arc sidebar, or legacy single-dir fallback) into the active Ass Profile.
   const std::string active_profile_id = ResolveActiveSpaceProfileId(prefs);
   bookmarks_imported += import_bookmarks_for_profile(
       data.bookmarks, "Imported from " + data.display_name, active_profile_id);
   history_imported +=
       import_history_for_profile(data.history, active_profile_id);
 
-  if (!data.spaces.empty() && profile->GetPrefs() &&
+  if (import_spaces && !data.spaces.empty() && profile->GetPrefs() &&
       !profile->IsOffTheRecord()) {
     base::ListValue existing_spaces = LoadSpacesList(profile->GetPrefs());
     int extra_spaces_imported = 0;
-    for (const base::Value &entry : data.spaces) {
-      if (existing_spaces.size() >= 12) {
-        break;
+    bool spaces_updated = false;
+
+    auto apply_imported_space_theme = [&](base::DictValue &target,
+                                          const base::DictValue &src) {
+      std::string next_tid = "inherit";
+      if (const std::string *raw_tid = src.FindString("themeId")) {
+        std::string clean_tid =
+            base::ToLowerASCII(SanitizeChromeText(*raw_tid, 20));
+        if (!clean_tid.empty()) {
+          next_tid = std::move(clean_tid);
+        }
+      } else if (src.FindString("customInk") ||
+                 src.FindString("customGround")) {
+        next_tid = "custom";
       }
+      target.Set("themeId", next_tid);
+      if (next_tid == "custom") {
+        for (const char *color_key :
+             {"customInk", "customGround", "customArtInk", "customButton"}) {
+          if (const std::string *hex = src.FindString(color_key);
+              hex && AssWebUIController::ParseHexColor(*hex)) {
+            target.Set(color_key, base::ToLowerASCII(*hex));
+          } else {
+            target.Remove(color_key);
+          }
+        }
+      } else {
+        for (const char *color_key :
+             {"customInk", "customGround", "customArtInk", "customButton"}) {
+          target.Remove(color_key);
+        }
+      }
+    };
+
+    for (const base::Value &entry : data.spaces) {
       const base::DictValue *sp = entry.GetIfDict();
       const std::string *raw_name = sp ? sp->FindString("name") : nullptr;
       std::string clean_name =
@@ -3612,6 +6004,37 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
       if (base_id == kDraftSpaceId) {
         base_id = "space";
       }
+
+      // When importing an ass_bundle, update matching existing Spaces' visual
+      // theme metadata without duplicating them and without weakening the
+      // local opt-in `allowAgents` security boundary.
+      if (data.source == "ass_bundle") {
+        const std::string *raw_id = sp->FindString("id");
+        std::string src_id =
+            raw_id ? NormalizeSpaceId(*raw_id) : std::string();
+        base::DictValue *existing_match = nullptr;
+        for (base::Value &cur_entry : existing_spaces) {
+          base::DictValue *cur = cur_entry.GetIfDict();
+          if (!cur) continue;
+          const std::string *cur_id = cur->FindString("id");
+          const std::string *cur_name = cur->FindString("name");
+          if ((!src_id.empty() && cur_id && *cur_id == src_id) ||
+              (cur_name &&
+               base::EqualsCaseInsensitiveASCII(*cur_name, clean_name))) {
+            existing_match = cur;
+            break;
+          }
+        }
+        if (existing_match) {
+          apply_imported_space_theme(*existing_match, *sp);
+          spaces_updated = true;
+          continue;
+        }
+      }
+
+      if (existing_spaces.size() >= 12) {
+        break;
+      }
       std::string norm_id = base_id;
       int suffix = 2;
       while (
@@ -3619,7 +6042,9 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
           suffix < 100) {
         norm_id = base_id.substr(0, 20) + "-" + base::NumberToString(suffix++);
       }
-      if (HasSpaceId(existing_spaces, norm_id) || norm_id == kDraftSpaceId) {
+      if (HasSpaceId(existing_spaces, norm_id) ||
+          has_space_with_name_ci(existing_spaces, clean_name) ||
+          norm_id == kDraftSpaceId) {
         continue;
       }
       base::DictValue added;
@@ -3636,14 +6061,24 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
       }
       added.Set("profileLabel", prof_label);
       AddProfileLabel(profile->GetPrefs(), prof_label);
-      added.Set("themeId", "inherit");
+      apply_imported_space_theme(added, *sp);
+      // Security boundary (ass_agent): imported external bundles must never
+      // auto-enable AI agent access (`allowAgents` stays opt-in false).
+      added.Set("allowAgents", false);
       existing_spaces.Append(std::move(added));
       ++extra_spaces_imported;
       ++spaces_imported;
     }
-    if (extra_spaces_imported > 0) {
+    if (extra_spaces_imported > 0 || spaces_updated) {
       SaveSpacesList(profile->GetPrefs(), existing_spaces);
       PushSpacesChanged();
+      NotifySpacesChanged(profile);
+      NotifyMacSpacesMenuChanged();
+      if (spaces_updated) {
+        AssWebUIController::SyncThemeService(
+            profile, AssThemeConfig::FromProfile(profile));
+        PushThemeUpdate();
+      }
     }
   }
 
@@ -3665,32 +6100,48 @@ void AssWebUIMessageHandler::OnImportBrowserDataReady(std::string callback_id,
     }
   }
 
+  const int extensions_count = extras.FindInt("extensionsCount").value_or(0);
+  const int passwords_count = extras.FindInt("passwordsCount").value_or(0);
+
   std::string message;
   if (bookmarks_imported == 0 && history_imported == 0 &&
       spaces_imported == 0) {
-    message = "Checked " + data.display_name +
-              ": all items already exist or none were found.";
-  } else if (profiles_imported > 1) {
-    message = base::StringPrintf(
-        "Imported %d profiles (%d bookmarks, %d history items, %d spaces) "
-        "from %s.",
-        profiles_imported, bookmarks_imported, history_imported,
-        spaces_imported, data.display_name.c_str());
+    message = extensions_count > 0
+                  ? base::StringPrintf(
+                        "Found %d extensions from %s (bookmarks and history "
+                        "already up to date).",
+                        extensions_count, data.display_name.c_str())
+                  : "Checked " + data.display_name +
+                        ": all items already exist or none were found.";
   } else {
-    message = base::StringPrintf(
-        "Imported %d bookmarks, %d history items, and %d spaces from %s.",
-        bookmarks_imported, history_imported, spaces_imported,
-        data.display_name.c_str());
+    std::vector<std::string> parts;
+    if (bookmarks_imported > 0) {
+      parts.push_back(base::StringPrintf("%d bookmarks", bookmarks_imported));
+    }
+    if (history_imported > 0) {
+      parts.push_back(base::StringPrintf("%d history items", history_imported));
+    }
+    if (spaces_imported > 0) {
+      parts.push_back(base::StringPrintf("%d Spaces", spaces_imported));
+    }
+    std::string summary = base::JoinString(parts, ", ");
+    message = "Imported " + summary + " from " + data.display_name + ".";
   }
 
   base::DictValue res;
   res.Set("ok", true);
   res.Set("source", data.source);
+  res.Set("displayName", data.display_name);
   res.Set("bookmarksImported", bookmarks_imported);
   res.Set("historyImported", history_imported);
   res.Set("spacesImported", spaces_imported);
   res.Set("profilesImported", profiles_imported);
   res.Set("importedProfiles", std::move(imported_profiles_summary));
+  res.Set("extensionsCount", extensions_count);
+  res.Set("passwordsCount", passwords_count);
+  if (const base::ListValue *ext_list = extras.FindList("extensionsDetected")) {
+    res.Set("extensionsDetected", ext_list->Clone());
+  }
   res.Set("message", message);
   ResolveJavascriptCallback(base::Value(callback_id),
                             base::Value(std::move(res)));
@@ -3745,7 +6196,25 @@ void AssWebUIMessageHandler::HandleGetInstalledBrowsers(
     RejectJavascriptCallback(args[0], base::Value("welcome already completed"));
     return;
   }
-  ResolveJavascriptCallback(args[0], base::Value(DetectInstalledBrowsers()));
+  base::DictValue res = DetectInstalledBrowsers();
+  const base::FilePath home = ResolveRichHomeDir();
+  if (!home.empty()) {
+    const base::FilePath app_sup =
+        home.AppendASCII("Library").AppendASCII("Application Support");
+    res.Set("firefox",
+            IsRichDirNonSymlink(app_sup.AppendASCII("Firefox")));
+    res.Set("brave",
+            IsRichDirNonSymlink(
+                app_sup.AppendASCII("BraveSoftware").AppendASCII("Brave-Browser")));
+    res.Set("edge",
+            IsRichDirNonSymlink(app_sup.AppendASCII("Microsoft Edge")));
+    base::FilePath safari_dir = home.AppendASCII("Library").AppendASCII("Safari");
+    const bool tcc =
+        ProbeTccBlockedPath(safari_dir.AppendASCII("Bookmarks.plist")) ||
+        ProbeTccBlockedPath(safari_dir.AppendASCII("History.db"));
+    res.Set("safariTccBlocked", tcc);
+  }
+  ResolveJavascriptCallback(args[0], base::Value(std::move(res)));
 }
 
 void AssWebUIMessageHandler::HandleOpenNewProfileWindow(
@@ -3885,6 +6354,7 @@ void AssWebUIMessageHandler::HandleChooseDownloadDir(
     select_file_dialog_->ListenerDestroyed();
     select_file_dialog_.reset();
   }
+  select_file_kind_ = SelectFileKind::kDownloadDir;
   pending_download_dir_callback_ = args[0].GetString();
   select_file_dialog_ = ui::SelectFileDialog::Create(this, nullptr);
   base::FilePath default_path;
@@ -3904,6 +6374,37 @@ void AssWebUIMessageHandler::HandleChooseDownloadDir(
 void AssWebUIMessageHandler::FileSelected(const ui::SelectedFileInfo &file,
                                           int /*index*/) {
   select_file_dialog_.reset();
+  const SelectFileKind kind = select_file_kind_;
+  select_file_kind_ = SelectFileKind::kNone;
+
+  if (kind == SelectFileKind::kImportHtml) {
+    std::string cb_id = std::move(pending_import_html_callback_);
+    pending_import_html_callback_.clear();
+    if (cb_id.empty()) {
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&ParseHtmlFileOnWorker, file.path()),
+        base::BindOnce(&AssWebUIMessageHandler::OnImportBrowserDataReady,
+                       weak_factory_.GetWeakPtr(), std::move(cb_id)));
+    return;
+  }
+
+  if (kind == SelectFileKind::kImportPasswordsCsv) {
+    std::string cb_id = std::move(pending_import_csv_callback_);
+    pending_import_csv_callback_.clear();
+    if (cb_id.empty()) {
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&ParsePasswordsCsvOnWorker, file.path()),
+        base::BindOnce(&AssWebUIMessageHandler::OnPasswordsCsvParsed,
+                       weak_factory_.GetWeakPtr(), std::move(cb_id)));
+    return;
+  }
+
   std::string cb_id = std::move(pending_download_dir_callback_);
   pending_download_dir_callback_.clear();
   Profile *profile = Profile::FromWebUI(web_ui());
@@ -3929,7 +6430,18 @@ void AssWebUIMessageHandler::FileSelected(const ui::SelectedFileInfo &file,
 
 void AssWebUIMessageHandler::FileSelectionCanceled() {
   select_file_dialog_.reset();
-  std::string cb_id = std::move(pending_download_dir_callback_);
+  const SelectFileKind kind = select_file_kind_;
+  select_file_kind_ = SelectFileKind::kNone;
+  std::string cb_id;
+  if (kind == SelectFileKind::kImportHtml) {
+    cb_id = std::move(pending_import_html_callback_);
+  } else if (kind == SelectFileKind::kImportPasswordsCsv) {
+    cb_id = std::move(pending_import_csv_callback_);
+  } else {
+    cb_id = std::move(pending_download_dir_callback_);
+  }
+  pending_import_html_callback_.clear();
+  pending_import_csv_callback_.clear();
   pending_download_dir_callback_.clear();
   if (!cb_id.empty() && IsJavascriptAllowed()) {
     RejectJavascriptCallback(base::Value(cb_id), base::Value("cancelled"));
@@ -4436,6 +6948,7 @@ void AssWebUIMessageHandler::OnGetPasswordStoreResultsOrErrorFrom(
     pending_password_callbacks_.clear();
     pending_password_removal_.reset();
     pending_password_reveals_.clear();
+    pending_csv_password_import_.reset();
     return;
   }
   Profile *profile = Profile::FromWebUI(web_ui());
@@ -4444,6 +6957,100 @@ void AssWebUIMessageHandler::OnGetPasswordStoreResultsOrErrorFrom(
   const std::string active_profile_id = ResolveActiveSpaceProfileId(prefs);
   const std::string active_profile_label =
       ResolveActiveSpaceProfileLabel(prefs);
+
+  if (pending_csv_password_import_.has_value()) {
+    PendingCsvPasswordImport imp = std::move(*pending_csv_password_import_);
+    pending_csv_password_import_.reset();
+    std::set<std::pair<std::string, std::string>> existing;
+    if (results_or_error.has_value()) {
+      for (const auto &cred : *results_or_error) {
+        const std::string user_utf8 = base::UTF16ToUTF8(cred.username_value);
+        if (GetPasswordProfileId(prefs, cred.signon_realm, user_utf8) ==
+            active_profile_id) {
+          existing.emplace(cred.signon_realm, user_utf8);
+        }
+      }
+    }
+    int skipped = 0;
+    std::vector<password_manager::StoredCredential> to_add;
+    std::vector<std::pair<std::string, std::string>> profile_map_keys;
+    const base::Time now = base::Time::Now();
+    for (const CsvPasswordEntry &entry : imp.entries) {
+      if (!existing.emplace(entry.origin, entry.username).second) {
+        ++skipped;
+        continue;
+      }
+      password_manager::StoredCredential cred;
+      cred.scheme = password_manager::PasswordForm::Scheme::kHtml;
+      cred.url = GURL(entry.origin);
+      cred.signon_realm = entry.origin;
+      cred.username_value = base::UTF8ToUTF16(entry.username);
+      cred.password_value =
+          password_manager::PasswordString(base::UTF8ToUTF16(entry.password));
+      cred.date_created = now;
+      cred.date_password_modified = now;
+      cred.in_store = password_manager::PasswordForm::Store::kProfileStore;
+      cred.blocked_by_user = false;
+      profile_map_keys.emplace_back(cred.signon_realm, entry.username);
+      to_add.push_back(std::move(cred));
+    }
+
+    if (to_add.empty() || !store) {
+      base::DictValue res;
+      res.Set("ok", to_add.empty() && skipped > 0);
+      res.Set("imported", 0);
+      res.Set("skipped", skipped);
+      res.Set("errors", imp.invalid_rows);
+      res.Set("message",
+              skipped > 0
+                  ? base::StringPrintf(
+                        "All %d logins in that CSV already exist.", skipped)
+                  : "No new logins were imported from that CSV.");
+      ResolveJavascriptCallback(base::Value(imp.callback_id),
+                                base::Value(std::move(res)));
+    } else {
+      if (prefs) {
+        for (const auto &[realm, user] : profile_map_keys) {
+          SetPasswordProfileId(prefs, realm, user, active_profile_id);
+        }
+      }
+      const int added_count = static_cast<int>(to_add.size());
+      base::RepeatingClosure barrier = base::BarrierClosure(
+          added_count,
+          base::BindOnce(
+              [](base::WeakPtr<AssWebUIMessageHandler> self, std::string cb_id,
+                 int imported, int dup_skipped, int invalid_rows) {
+                if (!self || !self->IsJavascriptAllowed()) {
+                  return;
+                }
+                base::DictValue res;
+                res.Set("ok", true);
+                res.Set("imported", imported);
+                res.Set("skipped", dup_skipped);
+                res.Set("errors", invalid_rows);
+                std::string msg =
+                    dup_skipped > 0
+                        ? base::StringPrintf(
+                              "Imported %d passwords (%d duplicates skipped).",
+                              imported, dup_skipped)
+                        : base::StringPrintf(
+                              "Imported %d passwords into Ass.", imported);
+                res.Set("message", msg);
+                self->ResolveJavascriptCallback(base::Value(cb_id),
+                                                base::Value(std::move(res)));
+              },
+              weak_factory_.GetWeakPtr(), imp.callback_id, added_count, skipped,
+              imp.invalid_rows));
+      for (auto &cred : to_add) {
+        store->AddLogin(std::move(cred), barrier);
+      }
+    }
+    if (pending_password_reveals_.empty() &&
+        !pending_password_removal_.has_value() &&
+        pending_password_callbacks_.empty()) {
+      return;
+    }
+  }
 
   if (!pending_password_reveals_.empty()) {
     auto reveals = std::move(pending_password_reveals_);
@@ -4476,6 +7083,7 @@ void AssWebUIMessageHandler::OnGetPasswordStoreResultsOrErrorFrom(
       }
     }
     if (!pending_password_removal_.has_value() &&
+        !pending_csv_password_import_.has_value() &&
         pending_password_callbacks_.empty()) {
       return;
     }
@@ -4584,8 +7192,8 @@ void AssWebUIMessageHandler::PushThemeUpdate() {
     return;
   }
   Profile *profile = Profile::FromWebUI(web_ui());
-  base::DictValue dict = AssThemeConfig::FromProfile(profile).ToDict();
-  dict.Set("isPrivate", profile && profile->IsOffTheRecord());
+  base::DictValue dict = BuildThemeSnapshotWithExtras(
+      profile, AssThemeConfig::FromProfile(profile).ToDict());
   FireWebUIListener("ass-theme-changed", base::Value(std::move(dict)));
 }
 
@@ -4614,6 +7222,16 @@ void AssWebUIMessageHandler::PushStartPrefsUpdate() {
   out.Set("show_shortcuts",
           prefs ? prefs->GetBoolean(kPrefStartShowShortcuts) : true);
   FireWebUIListener("ass-start-prefs-changed", base::Value(std::move(out)));
+  if (allow_settings_writes_ || allow_library_writes_) {
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.suggest",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSuggest,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "ass.routing.save",
+        base::BindRepeating(&AssWebUIMessageHandler::HandleRoutingSave,
+                            base::Unretained(this)));
+  }
   if (allow_settings_writes_) {
     PushSettingsUpdate();
   }
@@ -4625,7 +7243,7 @@ void AssWebUIMessageHandler::PushSettingsUpdate() {
   }
   Profile *profile = Profile::FromWebUI(web_ui());
   FireWebUIListener("ass-settings-changed",
-                    base::Value(BuildSettingsSnapshot(profile)));
+                    base::Value(BuildSettingsSnapshotWithSpaceGlass(profile)));
 }
 
 void AssWebUIMessageHandler::PushHistoryChanged() {
@@ -5183,6 +7801,24 @@ AssWebUIMessageHandler::BuildDownloadsSnapshot(Profile *profile) {
       d.Set("url", show_url ? SanitizeChromeText(u.spec(), 512) : "");
       d.Set("host", u.has_host() ? SanitizeChromeText(u.host(), 96) : "");
       d.Set("mimeType", SanitizeChromeText(item->GetMimeType(), 64));
+      const GURL &tab_url = item->GetTabUrl();
+      const GURL &ref_url = item->GetReferrerUrl();
+      std::string source_url;
+      if (tab_url.is_valid() && tab_url.SchemeIsHTTPOrHTTPS() &&
+          tab_url.spec().size() <= 512) {
+        source_url = SanitizeChromeText(tab_url.spec(), 512);
+      } else if (ref_url.is_valid() && ref_url.SchemeIsHTTPOrHTTPS() &&
+                 ref_url.spec().size() <= 512) {
+        source_url = SanitizeChromeText(ref_url.spec(), 512);
+      } else if (show_url && u.SchemeIsHTTPOrHTTPS()) {
+        source_url = SanitizeChromeText(u.spec(), 512);
+      }
+      d.Set("sourceUrl", source_url);
+      std::string ext = fn.Extension();
+      if (!ext.empty() && ext[0] == '.') {
+        ext.erase(0, 1);
+      }
+      d.Set("ext", base::ToLowerASCII(SanitizeChromeText(ext, 16)));
       d.Set("state", state_str);
       d.Set("receivedBytes", static_cast<double>(item->GetReceivedBytes()));
       d.Set("totalBytes", static_cast<double>(item->GetTotalBytes()));
@@ -5344,6 +7980,7 @@ void AssWebUIMessageHandler::HandleDownloadsRemove(
     RejectJavascriptCallback(args[0], base::Value("download not found"));
     return;
   }
+  MarkDownloadDismissed(profile ? profile->GetPrefs() : nullptr, item);
   if (item->GetState() == download::DownloadItem::IN_PROGRESS) {
     item->Cancel(/*user_cancel=*/true);
   }
@@ -5359,6 +7996,7 @@ void AssWebUIMessageHandler::HandleDownloadsClearCompleted(
   }
   AllowJavascript();
   Profile *profile = Profile::FromWebUI(web_ui());
+  PrefService *prefs = profile ? profile->GetPrefs() : nullptr;
   if (content::DownloadManager *dm =
           profile ? profile->GetDownloadManager() : nullptr) {
     content::DownloadManager::DownloadVector items;
@@ -5371,6 +8009,83 @@ void AssWebUIMessageHandler::HandleDownloadsClearCompleted(
       }
     }
     for (download::DownloadItem *item : to_remove) {
+      MarkDownloadDismissed(prefs, item);
+      item->Remove();
+    }
+  }
+  ResolveJavascriptCallback(args[0],
+                            base::Value(BuildDownloadsSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleDownloadsDeleteFile(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  const std::string callback_id = args[0].GetString();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  download::DownloadItem *item = FindDownloadFromArgs(profile, args);
+  if (!item) {
+    RejectJavascriptCallback(base::Value(callback_id),
+                             base::Value("download not found"));
+    return;
+  }
+  MarkDownloadDismissed(profile ? profile->GetPrefs() : nullptr, item);
+  const uint32_t dl_id = item->GetId();
+  if (item->GetState() == download::DownloadItem::COMPLETE &&
+      !item->GetFileExternallyRemoved()) {
+    item->DeleteFile(base::BindOnce(
+        [](base::WeakPtr<AssWebUIMessageHandler> self,
+           base::WeakPtr<Profile> prof_weak, uint32_t target_id,
+           std::string cb_id, bool) {
+          if (prof_weak) {
+            if (content::DownloadManager *mgr =
+                    prof_weak->GetDownloadManager()) {
+              if (download::DownloadItem *dl = mgr->GetDownload(target_id)) {
+                dl->Remove();
+              }
+            }
+          }
+          if (self && self->IsJavascriptAllowed()) {
+            self->ResolveJavascriptCallback(
+                base::Value(cb_id),
+                base::Value(self->BuildDownloadsSnapshot(prof_weak.get())));
+          }
+        },
+        weak_factory_.GetWeakPtr(), profile->GetWeakPtr(), dl_id, callback_id));
+    return;
+  }
+  if (item->GetState() == download::DownloadItem::IN_PROGRESS) {
+    item->Cancel(/*user_cancel=*/true);
+  }
+  item->Remove();
+  ResolveJavascriptCallback(base::Value(callback_id),
+                            base::Value(BuildDownloadsSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleDownloadsRemoveMissing(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  PrefService *prefs = profile ? profile->GetPrefs() : nullptr;
+  if (content::DownloadManager *dm =
+          profile ? profile->GetDownloadManager() : nullptr) {
+    content::DownloadManager::DownloadVector items;
+    dm->GetAllDownloads(&items);
+    std::vector<download::DownloadItem *> to_remove;
+    for (download::DownloadItem *item : items) {
+      if (item && !item->IsTransient() &&
+          item->GetState() != download::DownloadItem::IN_PROGRESS &&
+          item->GetFileExternallyRemoved()) {
+        to_remove.push_back(item);
+      }
+    }
+    for (download::DownloadItem *item : to_remove) {
+      MarkDownloadDismissed(prefs, item);
       item->Remove();
     }
   }
@@ -5426,6 +8141,8 @@ AssWebUIMessageHandler::BuildLibrarySpacesSnapshot(Profile *profile) {
     priv.Set("tabs", std::move(tabs_arr));
     spaces_list.Append(std::move(priv));
     out.Set("spaces", std::move(spaces_list));
+    out.Set("routingRules", base::ListValue());
+    out.Set("routingDefaultTarget", "little_ass");
     return out;
   }
 
@@ -5574,6 +8291,13 @@ AssWebUIMessageHandler::BuildLibrarySpacesSnapshot(Profile *profile) {
           : 0.72;
   out.Set("swipeSensitivity", lib_swipe_sens);
   out.Set("profiles", LoadProfilesList(prefs));
+  out.Set("routingRules", (!is_private && prefs) ? LoadAirTrafficRules(prefs)
+                                                 : base::ListValue());
+  out.Set("routingDefaultTarget",
+          (!is_private && prefs)
+              ? NormalizeAirTrafficDefaultTarget(
+                    prefs, prefs->GetString(kPrefAirTrafficDefaultTarget))
+              : "little_ass");
   return out;
 }
 
@@ -6267,6 +8991,137 @@ void AssWebUIMessageHandler::HandleDownloadsStartDrag(
 #endif
 }
 
+void AssWebUIMessageHandler::HandleDownloadsContextMenu(
+    const base::ListValue &args) {
+  if (!allow_downloads_writes_ || args.empty()) {
+    return;
+  }
+  const base::DictValue *dict = nullptr;
+  std::string cb_id;
+  if (args[0].is_dict()) {
+    dict = &args[0].GetDict();
+  } else if (args.size() >= 2 && args[0].is_string() && args[1].is_dict()) {
+    AllowJavascript();
+    cb_id = args[0].GetString();
+    dict = &args[1].GetDict();
+  }
+  if (!dict) {
+    return;
+  }
+  std::optional<int> id = dict->FindInt("id");
+  if (!id || *id < 0) {
+    if (!cb_id.empty()) {
+      RejectJavascriptCallback(base::Value(cb_id), base::Value("invalid id"));
+    }
+    return;
+  }
+  Profile *profile = Profile::FromWebUI(web_ui());
+  content::DownloadManager *dm =
+      profile ? profile->GetDownloadManager() : nullptr;
+  download::DownloadItem *item =
+      dm ? dm->GetDownload(static_cast<uint32_t>(*id)) : nullptr;
+  if (!item) {
+    if (!cb_id.empty()) {
+      RejectJavascriptCallback(base::Value(cb_id),
+                               base::Value("download not found"));
+    }
+    return;
+  }
+
+  BrowserWindowInterface *browser = ResolveOwningBrowser();
+  if (!browser) {
+    if (!cb_id.empty()) {
+      ResolveJavascriptCallback(base::Value(cb_id), base::Value(false));
+    }
+    return;
+  }
+
+  const bool complete = item->GetState() == download::DownloadItem::COMPLETE;
+  const bool file_missing = item->GetFileExternallyRemoved();
+  const bool has_source_url =
+      item->GetTabUrl().is_valid() || item->GetReferrerUrl().is_valid() ||
+      (item->GetURL().is_valid() && item->GetURL().SchemeIsHTTPOrHTTPS());
+  const bool has_url =
+      item->GetURL().is_valid() && !item->GetURL().is_empty();
+  const bool can_open = complete && !item->IsDangerous() &&
+                        !item->IsInsecure() && !file_missing &&
+                        item->CanOpenDownload();
+  const bool can_reveal =
+      !file_missing && item->CanShowInFolder() &&
+      (complete || !item->GetFullPath().empty());
+  const bool can_delete =
+      !file_missing && item->GetState() != download::DownloadItem::IN_PROGRESS;
+
+  base::ListValue items;
+  auto add_item = [&](const char *label, const char *method, bool disabled,
+                      base::DictValue payload) {
+    base::DictValue entry;
+    entry.Set("type", "item");
+    entry.Set("label", label);
+    entry.Set("method", method);
+    if (disabled) {
+      entry.Set("disabled", true);
+    }
+    entry.Set("payload", std::move(payload));
+    items.Append(std::move(entry));
+  };
+  auto make_id_payload = [&](std::optional<bool> reveal = std::nullopt) {
+    base::DictValue p;
+    p.Set("id", *id);
+    if (reveal.has_value()) {
+      p.Set("reveal", *reveal);
+    }
+    return p;
+  };
+
+  add_item("Open", "ass.chrome.openDownload", !can_open,
+           make_id_payload(false));
+  add_item("Show in Finder", "ass.chrome.openDownload", !can_reveal,
+           make_id_payload(true));
+  add_item("Go to Download Page", "ass.chrome.openDownloadSource",
+           !has_source_url, make_id_payload());
+  add_item("Copy Download Link", "ass.chrome.copyDownloadLink", !has_url,
+           make_id_payload());
+
+  base::DictValue sep;
+  sep.Set("type", "sep");
+  items.Append(std::move(sep));
+
+  add_item("Delete", "ass.chrome.deleteDownloadFile", !can_delete,
+           make_id_payload());
+  add_item("Remove from History", "ass.chrome.removeDownloadFromHistory", false,
+           make_id_payload());
+
+  const bool keyboard = dict->FindBool("keyboard").value_or(false);
+  base::DictValue spec;
+  spec.Set("items", std::move(items));
+  if (keyboard) {
+    spec.Set("focusFirst", true);
+  }
+  std::string spec_json;
+  if (!base::JSONWriter::Write(spec, &spec_json)) {
+    return;
+  }
+
+  gfx::Point screen_pt;
+  std::optional<double> x = dict->FindDouble("x");
+  std::optional<double> y = dict->FindDouble("y");
+  if (keyboard && x && y && *x >= 0.0 && *y >= 0.0 && web_ui() &&
+      web_ui()->GetWebContents()) {
+    screen_pt = web_ui()->GetWebContents()->GetContainerBounds().origin() +
+                gfx::Vector2d(static_cast<int>(std::lround(*x)),
+                              static_cast<int>(std::lround(*y)));
+  } else if (display::Screen *screen = display::Screen::Get()) {
+    screen_pt = screen->GetCursorScreenPoint();
+  }
+
+  ass_webui::OpenScreenMenuForBrowser(browser, spec_json, screen_pt.x(),
+                                      screen_pt.y());
+  if (!cb_id.empty()) {
+    ResolveJavascriptCallback(base::Value(cb_id), base::Value(true));
+  }
+}
+
 void AssWebUIMessageHandler::HandleLibraryRestoreArchivedTab(
     const base::ListValue &args) {
   if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
@@ -6466,6 +9321,389 @@ void AssWebUIMessageHandler::HandleLibraryMovePinNode(
   }
   ResolveJavascriptCallback(args[0],
                             base::Value(BuildLibrarySpacesSnapshot(profile)));
+}
+
+void AssWebUIMessageHandler::HandleHistoryClosedTabs(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const bool is_private = !profile || profile->IsOffTheRecord();
+  base::ListValue entries;
+  if (!is_private) {
+    if (sessions::TabRestoreService *service =
+            TabRestoreServiceFactory::GetForProfile(profile)) {
+      const PrefService *prefs = profile->GetPrefs();
+      const std::string active_profile_id = ResolveActiveSpaceProfileId(prefs);
+      ProfileHistoryFilter history_filter =
+          ProfileHistoryFilter::Build(prefs, active_profile_id);
+      const base::Time today_midnight = base::Time::Now().LocalMidnight();
+      const base::Time yesterday_midnight = today_midnight - base::Days(1);
+      auto push_tab = [&](const sessions::tab_restore::Tab &tab) {
+        if (entries.size() >= 60 || tab.navigations.empty()) {
+          return;
+        }
+        const auto &nav = tab.navigations.at(tab.normalized_navigation_index());
+        const GURL &u = nav.virtual_url();
+        if (!u.is_valid() ||
+            (u.SchemeIs("chrome") &&
+             (u.host() == kChromeChromeHost || u.host() == kChromeCmdkHost ||
+              u.host() == kChromePopoverHost))) {
+          return;
+        }
+        if (!history_filter.Allows(u)) {
+          return;
+        }
+        const base::Time ts =
+            !tab.timestamp.is_null() ? tab.timestamp : nav.timestamp();
+        std::string group = "earlier";
+        std::string group_label = "Earlier";
+        if (!ts.is_null()) {
+          if (ts >= today_midnight) {
+            group = "today";
+            group_label = "Today";
+          } else if (ts >= yesterday_midnight) {
+            group = "yesterday";
+            group_label = "Yesterday";
+          }
+        }
+        base::DictValue item;
+        item.Set("sessionId", tab.id.id());
+        item.Set("url", u.spec());
+        item.Set("title",
+                 SanitizeChromeText(base::UTF16ToUTF8(nav.title()), 160));
+        item.Set("host", u.has_host() ? SanitizeChromeText(u.host(), 96)
+                                      : (u.SchemeIsFile() ? "Local file" : ""));
+        item.Set("timestampMs", ts.InMillisecondsFSinceUnixEpoch());
+        item.Set("group", group);
+        item.Set("groupLabel", group_label);
+        item.Set("timeLabel",
+                 ts.is_null()
+                     ? std::string()
+                     : SanitizeChromeText(
+                           base::UTF16ToUTF8(base::TimeFormatTimeOfDay(ts)),
+                           32));
+        const std::string fav2 = BuildFavicon2Url(profile, u);
+        if (!fav2.empty()) {
+          item.Set("favicon2Url", fav2);
+        }
+        entries.Append(std::move(item));
+      };
+      for (const auto &entry : service->entries()) {
+        if (entries.size() >= 60) {
+          break;
+        }
+        if (entry->type == sessions::tab_restore::Type::TAB) {
+          push_tab(static_cast<const sessions::tab_restore::Tab &>(*entry));
+        } else if (entry->type == sessions::tab_restore::Type::WINDOW) {
+          const auto &win =
+              static_cast<const sessions::tab_restore::Window &>(*entry);
+          for (const auto &t : win.tabs) {
+            if (t) {
+              push_tab(*t);
+            }
+          }
+        } else if (entry->type == sessions::tab_restore::Type::GROUP) {
+          const auto &grp =
+              static_cast<const sessions::tab_restore::Group &>(*entry);
+          for (const auto &t : grp.tabs) {
+            if (t) {
+              push_tab(*t);
+            }
+          }
+        }
+      }
+    }
+  }
+  base::DictValue out;
+  out.Set("entries", std::move(entries));
+  out.Set("isPrivate", is_private);
+  ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
+}
+
+void AssWebUIMessageHandler::HandleHistoryReopenClosedTab(
+    const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  BrowserWindowInterface *b = ResolveOwningBrowser();
+  const std::optional<int> sid = args[1].GetDict().FindInt("sessionId");
+  bool restored = false;
+  if (profile && !profile->IsOffTheRecord() && b && sid && *sid > 0) {
+    if (sessions::TabRestoreService *service =
+            TabRestoreServiceFactory::GetForProfile(profile)) {
+      if (sessions::LiveTabContext *ctx = BrowserLiveTabContext::From(b)) {
+        auto live_tabs = service->RestoreEntryById(
+            ctx, SessionID::FromSerializedValue(*sid),
+            WindowOpenDisposition::kNewForegroundTab);
+        restored = live_tabs.has_value() && !live_tabs->empty();
+        if (restored && profile->GetPrefs() && b->GetTabStripModel()) {
+          const std::string active_space =
+              NormalizeSpaceId(profile->GetPrefs()->GetString(kPrefActiveSpace));
+          if (content::WebContents *wc =
+                  b->GetTabStripModel()->GetActiveWebContents()) {
+            SetTabSpace(wc, active_space);
+          }
+        }
+      }
+    }
+  }
+  base::DictValue res;
+  res.Set("ok", restored);
+  ResolveJavascriptCallback(args[0], base::Value(std::move(res)));
+}
+
+void AssWebUIMessageHandler::HandleRoutingSuggest(
+    const base::ListValue &args) {
+  if (args.empty() || !args[0].is_string()) {
+    return;
+  }
+  AllowJavascript();
+  const std::string callback_id = args[0].GetString();
+  std::string raw_query;
+  int limit = 12;
+  if (args.size() >= 2 && args[1].is_dict()) {
+    if (const std::string *q = args[1].GetDict().FindString("query")) {
+      raw_query = std::string(base::TrimWhitespaceASCII(*q, base::TRIM_ALL));
+    }
+    if (std::optional<int> lim = args[1].GetDict().FindInt("limit")) {
+      limit = std::clamp(*lim, 1, 20);
+    }
+  }
+  const std::string needle = CleanRoutingQueryNeedle(raw_query);
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const PrefService *prefs =
+      (profile && !profile->IsOffTheRecord()) ? profile->GetPrefs() : nullptr;
+  const std::string active_space =
+      prefs ? NormalizeSpaceId(prefs->GetString(kPrefActiveSpace)) : "personal";
+  std::vector<AssSearchCandidate> candidates;
+  if (profile && !profile->IsOffTheRecord()) {
+    GatherSearchCandidatesFromBrowser(ResolveOwningBrowser(), profile,
+                                      /*include_all_spaces=*/true, active_space,
+                                      &candidates);
+  }
+  history::HistoryService *hs =
+      (profile && !profile->IsOffTheRecord())
+          ? HistoryServiceFactory::GetForProfile(
+                profile, ServiceAccessType::EXPLICIT_ACCESS)
+          : nullptr;
+  if (!hs) {
+    OnRoutingSuggestHistoryDone(callback_id, needle, limit,
+                                std::move(candidates), history::QueryResults());
+    return;
+  }
+  routing_query_tracker_.TryCancelAll();
+  history::QueryOptions opts;
+  opts.max_count = 600;
+  opts.duplicate_policy = history::QueryOptions::REMOVE_DUPLICATES_PER_DAY;
+  // Short queries or strings with wildcard/path symbols scan recent history
+  // directly so host/title substring matching works without tokenization misses.
+  const bool use_text_query =
+      needle.size() >= 2 && needle.find('/') == std::string::npos &&
+      needle.find('*') == std::string::npos;
+  hs->QueryHistory(
+      use_text_query ? base::UTF8ToUTF16(needle) : std::u16string(), opts,
+      base::BindOnce(&AssWebUIMessageHandler::OnRoutingSuggestHistoryDone,
+                     weak_factory_.GetWeakPtr(), callback_id, needle, limit,
+                     std::move(candidates)),
+      &routing_query_tracker_);
+}
+
+void AssWebUIMessageHandler::OnRoutingSuggestHistoryDone(
+    std::string callback_id,
+    std::string raw_query,
+    int limit,
+    std::vector<AssSearchCandidate> browser_candidates,
+    history::QueryResults results) {
+  if (!IsJavascriptAllowed()) {
+    return;
+  }
+  Profile *profile = Profile::FromWebUI(web_ui());
+  const PrefService *prefs =
+      (profile && !profile->IsOffTheRecord()) ? profile->GetPrefs() : nullptr;
+  const std::string active_profile_id = ResolveActiveSpaceProfileId(prefs);
+  ProfileHistoryFilter history_filter =
+      ProfileHistoryFilter::Build(prefs, active_profile_id);
+
+  struct DomainSuggestion {
+    std::string host;
+    std::string pattern;
+    std::string url;
+    std::string title;
+    std::string source;
+    std::string favicon2_url;
+    std::string routed_space_id;
+    int visit_count = 0;
+    double score = 0.0;
+  };
+
+  std::unordered_map<std::string, DomainSuggestion> by_host;
+  const std::string needle = base::ToLowerASCII(raw_query);
+  const bool allow_loopback =
+      needle.find("127") != std::string::npos ||
+      needle.find("local") != std::string::npos;
+
+  auto record_candidate = [&](const GURL &u, const std::string &title,
+                              const std::string &source, int visits,
+                              double source_weight) {
+    if (!u.is_valid() || !u.SchemeIsHTTPOrHTTPS() || !u.has_host()) {
+      return;
+    }
+    const std::string host = base::ToLowerASCII(u.host());
+    if (host.empty()) {
+      return;
+    }
+    if ((host == "localhost" || host == "127.0.0.1") && !allow_loopback) {
+      return;
+    }
+    const std::string bare_host =
+        base::StartsWith(host, "www.", base::CompareCase::SENSITIVE)
+            ? host.substr(4)
+            : host;
+    const std::string title_l = base::ToLowerASCII(title);
+    const std::string url_l = base::ToLowerASCII(u.spec());
+    double match_score = 0.0;
+    if (needle.empty()) {
+      match_score = 10.0;
+    } else if (host == needle || bare_host == needle) {
+      match_score = 200.0;
+    } else if (base::StartsWith(host, needle, base::CompareCase::SENSITIVE) ||
+               base::StartsWith(bare_host, needle,
+                                base::CompareCase::SENSITIVE)) {
+      match_score = 140.0;
+    } else if (host.find(needle) != std::string::npos) {
+      match_score = 95.0;
+    } else if (title_l.find(needle) != std::string::npos ||
+               url_l.find(needle) != std::string::npos) {
+      match_score = 60.0;
+    } else {
+      return;
+    }
+
+    const double total_score =
+        match_score + source_weight +
+        std::min(40.0, static_cast<double>(visits) * 1.5);
+    auto it = by_host.find(host);
+    if (it == by_host.end()) {
+      DomainSuggestion item;
+      item.host = SanitizeChromeText(host, 96);
+      item.pattern = item.host;
+      item.url = SanitizeChromeText(u.spec(), 256);
+      item.title = SanitizeChromeText(title.empty() ? item.host : title, 120);
+      item.source = source;
+      item.favicon2_url = BuildFavicon2Url(profile, u);
+      if (std::optional<std::string> routed =
+              ResolveAirTrafficSpace(profile, u)) {
+        item.routed_space_id = *routed;
+      }
+      item.visit_count = std::max(1, visits);
+      item.score = total_score;
+      by_host.emplace(host, std::move(item));
+    } else {
+      it->second.visit_count += std::max(0, visits);
+      it->second.score = std::max(it->second.score, total_score) + 2.0;
+      if (it->second.title == it->second.host && !title.empty()) {
+        it->second.title = SanitizeChromeText(title, 120);
+      }
+    }
+  };
+
+  for (const AssSearchCandidate &c : browser_candidates) {
+    if (c.kind != "tab" && c.kind != "pin" && c.kind != "dormant_pin" &&
+        c.kind != "bookmark") {
+      continue;
+    }
+    const bool is_pinned = c.pinned || c.kind == "pin" || c.kind == "dormant_pin";
+    const std::string src_label =
+        is_pinned ? "pinned" : (c.kind == "tab" ? "open" : "bookmark");
+    const double weight =
+        is_pinned ? 50.0 : (c.kind == "tab" ? 45.0 : 25.0);
+    record_candidate(GURL(c.url), c.title, src_label,
+                     std::max(1u, c.visit_count), weight);
+  }
+  for (const auto &row : results) {
+    if (!history_filter.Allows(row.url())) {
+      continue;
+    }
+    record_candidate(row.url(), base::UTF16ToUTF8(row.title()), "history",
+                     std::max(1, row.visit_count()), 20.0);
+  }
+
+  std::vector<DomainSuggestion> sorted;
+  sorted.reserve(by_host.size());
+  for (auto &kv : by_host) {
+    sorted.push_back(std::move(kv.second));
+  }
+  std::sort(sorted.begin(), sorted.end(),
+            [](const DomainSuggestion &a, const DomainSuggestion &b) {
+              if (a.score != b.score) {
+                return a.score > b.score;
+              }
+              return a.visit_count > b.visit_count;
+            });
+
+  auto to_dict = [](const DomainSuggestion &d) {
+    base::DictValue v;
+    v.Set("host", d.host);
+    v.Set("pattern", d.pattern);
+    v.Set("url", d.url);
+    v.Set("title", d.title);
+    v.Set("source", d.source);
+    v.Set("favicon2Url", d.favicon2_url);
+    v.Set("routedSpaceId", d.routed_space_id);
+    v.Set("isRouted", !d.routed_space_id.empty());
+    v.Set("visitCount", d.visit_count);
+    return v;
+  };
+
+  base::ListValue suggestions;
+  for (size_t i = 0; i < sorted.size() && static_cast<int>(i) < limit; ++i) {
+    suggestions.Append(to_dict(sorted[i]));
+  }
+  base::ListValue top_domains;
+  for (const DomainSuggestion &d : sorted) {
+    if (d.routed_space_id.empty() && top_domains.size() < 8) {
+      top_domains.Append(to_dict(d));
+    }
+  }
+  base::DictValue out;
+  out.Set("suggestions", std::move(suggestions));
+  out.Set("topDomains", std::move(top_domains));
+  ResolveJavascriptCallback(base::Value(callback_id),
+                            base::Value(std::move(out)));
+}
+
+void AssWebUIMessageHandler::HandleRoutingSave(const base::ListValue &args) {
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  AllowJavascript();
+  Profile *profile = Profile::FromWebUI(web_ui());
+  PrefService *prefs =
+      (profile && !profile->IsOffTheRecord()) ? profile->GetPrefs() : nullptr;
+  if (!prefs) {
+    RejectJavascriptCallback(args[0], base::Value("routing unavailable"));
+    return;
+  }
+  const base::DictValue &patch = args[1].GetDict();
+  if (const base::ListValue *rules = patch.FindList("rules")) {
+    SaveAirTrafficRules(prefs, NormalizeCleanAirTrafficRulesList(*rules));
+  }
+  if (const std::string *dt = patch.FindString("defaultTarget")) {
+    prefs->SetString(kPrefAirTrafficDefaultTarget,
+                     NormalizeAirTrafficDefaultTarget(prefs, *dt));
+  }
+  NotifySpacesChanged(profile);
+  base::DictValue out;
+  out.Set("rules", LoadAirTrafficRules(prefs));
+  out.Set("defaultTarget",
+          NormalizeAirTrafficDefaultTarget(
+              prefs, prefs->GetString(kPrefAirTrafficDefaultTarget)));
+  ResolveJavascriptCallback(args[0], base::Value(std::move(out)));
 }
 
 } // namespace ass_webui

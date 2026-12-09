@@ -6,21 +6,27 @@
 #import <Foundation/Foundation.h>
 
 #include <cerrno>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "base/apple/foundation_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "chrome/browser/ass_webui/ass_webui_common.h"
 #include "url/gurl.h"
 
 namespace ass_webui {
 
 namespace {
 
+constexpr size_t kMaxMacSafariBookmarks = 5000;
+
 void WalkSafariNode(NSDictionary* node,
                     const std::string& folder,
+                    std::set<std::string>* seen_urls,
                     std::vector<ImportedBookmarkItem>* out) {
-  if (![node isKindOfClass:[NSDictionary class]]) {
+  if (![node isKindOfClass:[NSDictionary class]] ||
+      out->size() >= kMaxMacSafariBookmarks) {
     return;
   }
   NSString* type = [node objectForKey:@"WebBookmarkType"];
@@ -30,19 +36,22 @@ void WalkSafariNode(NSDictionary* node,
     if ([raw_url isKindOfClass:[NSString class]]) {
       std::string url_str = base::SysNSStringToUTF8(raw_url);
       GURL gurl(url_str);
-      if (gurl.is_valid() && gurl.SchemeIsHTTPOrHTTPS()) {
+      if (gurl.is_valid() && gurl.SchemeIsHTTPOrHTTPS() &&
+          gurl.spec().size() <= 2048 &&
+          seen_urls->insert(gurl.spec()).second) {
         std::string title;
         id uri_dict = [node objectForKey:@"URIDictionary"];
         if ([uri_dict isKindOfClass:[NSDictionary class]]) {
           id t = [uri_dict objectForKey:@"title"];
           if ([t isKindOfClass:[NSString class]]) {
-            title = base::SysNSStringToUTF8(t);
+            title = SanitizeChromeText(base::SysNSStringToUTF8(t), 140);
           }
         }
+        std::string clean_folder = SanitizeChromeText(folder, 48);
         out->push_back(ImportedBookmarkItem{
             gurl.spec(),
             title.empty() ? std::string(gurl.host()) : title,
-            folder.empty() ? "Safari" : folder,
+            clean_folder.empty() ? "Safari" : clean_folder,
         });
       }
     }
@@ -53,10 +62,13 @@ void WalkSafariNode(NSDictionary* node,
   NSString* raw_title = [node objectForKey:@"Title"];
   if ([raw_title isKindOfClass:[NSString class]] && raw_title.length > 0) {
     std::string candidate = base::SysNSStringToUTF8(raw_title);
-    if (candidate != "BookmarksBar" && candidate != "BookmarksMenu") {
-      next_folder = candidate;
-    } else if (candidate == "BookmarksBar") {
+    if (candidate == "BookmarksBar") {
       next_folder = "Favorites";
+    } else if (candidate != "BookmarksMenu") {
+      std::string sanitized = SanitizeChromeText(candidate, 48);
+      if (!sanitized.empty()) {
+        next_folder = std::move(sanitized);
+      }
     }
   }
   NSArray* children = [node objectForKey:@"Children"];
@@ -64,8 +76,11 @@ void WalkSafariNode(NSDictionary* node,
     return;
   }
   for (id child in children) {
+    if (out->size() >= kMaxMacSafariBookmarks) {
+      break;
+    }
     if ([child isKindOfClass:[NSDictionary class]]) {
-      WalkSafariNode(child, next_folder, out);
+      WalkSafariNode(child, next_folder, seen_urls, out);
     }
   }
 }
@@ -118,7 +133,11 @@ bool ReadSafariBookmarksPlistMac(const base::FilePath& plist_path,
       }
       return false;
     }
-    WalkSafariNode(root, "Safari", out);
+    std::set<std::string> seen_urls;
+    for (const auto& existing : *out) {
+      seen_urls.insert(existing.url);
+    }
+    WalkSafariNode(root, "Safari", &seen_urls, out);
     return true;
   }
 }

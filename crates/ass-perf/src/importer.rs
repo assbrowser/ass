@@ -22,7 +22,7 @@ pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum JSON / HTML / XML container nesting depth accepted.
 pub const MAX_NESTING_DEPTH: usize = 64;
 /// Maximum bookmarks emitted per import pass.
-pub const MAX_BOOKMARKS_PER_IMPORT: usize = 2000;
+pub const MAX_BOOKMARKS_PER_IMPORT: usize = 10_000;
 /// Maximum spaces emitted per import pass.
 pub const MAX_SPACES_PER_IMPORT: usize = 12;
 /// Maximum URL byte length accepted for an imported bookmark.
@@ -46,6 +46,40 @@ pub struct ImportedSpace {
     pub id: String,
     pub name: String,
     pub icon: String,
+    #[serde(
+        rename = "profileLabel",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_label: Option<String>,
+    #[serde(rename = "themeId", default, skip_serializing_if = "Option::is_none")]
+    pub theme_id: Option<String>,
+    #[serde(rename = "customInk", default, skip_serializing_if = "Option::is_none")]
+    pub custom_ink: Option<String>,
+    #[serde(
+        rename = "customGround",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub custom_ground: Option<String>,
+    #[serde(
+        rename = "customArtInk",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub custom_art_ink: Option<String>,
+    #[serde(
+        rename = "customButton",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub custom_button: Option<String>,
+    #[serde(
+        rename = "allowAgents",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub allow_agents: Option<bool>,
 }
 
 /// Unified parsed import payload serialized back across the C ABI.
@@ -330,6 +364,52 @@ fn collect_chromium_node(
     }
 }
 
+struct ArcItemMeta<'a> {
+    parent_id: Option<&'a str>,
+    folder_title: Option<String>,
+}
+
+fn resolve_arc_item_folder(
+    start_parent: Option<&str>,
+    space_names: &HashMap<String, String>,
+    container_to_space: &HashMap<String, String>,
+    items_meta: &HashMap<&str, ArcItemMeta<'_>>,
+) -> String {
+    let mut cur = start_parent;
+    let mut nearest_folder: Option<String> = None;
+    let mut resolved_space: Option<String> = None;
+    let mut visited: HashSet<&str> = HashSet::new();
+
+    for _ in 0..MAX_NESTING_DEPTH {
+        let Some(pid) = cur else {
+            break;
+        };
+        if !visited.insert(pid) {
+            break;
+        }
+        if let Some(sp_name) = space_names.get(pid).or_else(|| container_to_space.get(pid)) {
+            resolved_space = Some(sp_name.clone());
+            break;
+        }
+        let Some(meta) = items_meta.get(pid) else {
+            break;
+        };
+        if nearest_folder.is_none()
+            && let Some(title) = &meta.folder_title
+        {
+            nearest_folder = Some(title.clone());
+        }
+        cur = meta.parent_id;
+    }
+
+    match (resolved_space, nearest_folder) {
+        (Some(sp), Some(fl)) if !fl.eq_ignore_ascii_case(&sp) => format!("{sp} / {fl}"),
+        (Some(sp), _) => sp,
+        (None, Some(fl)) => fl,
+        (None, None) => "Arc Sidebar".to_owned(),
+    }
+}
+
 fn parse_arc_sidebar_value(
     root: &Value,
     out: &mut AssImportResult,
@@ -344,8 +424,12 @@ fn parse_arc_sidebar_value(
     };
 
     let mut space_names: HashMap<String, String> = HashMap::new();
+    let mut container_to_space: HashMap<String, String> = HashMap::new();
     let mut seen_space_ids: HashSet<String> = HashSet::new();
+    let mut items_meta: HashMap<&str, ArcItemMeta<'_>> = HashMap::new();
+    let mut tab_items: Vec<&serde_json::Map<String, Value>> = Vec::new();
 
+    // Pass 1: collect all Spaces, containerIDs -> Space mappings, and folder/item parent chains.
     for container in containers {
         let Some(cobj) = container.as_object() else {
             continue;
@@ -359,6 +443,18 @@ fn parse_arc_sidebar_value(
                     let name = sanitize_display_text(raw_title, 24);
                     if !name.is_empty() {
                         space_names.insert(sid.to_owned(), name.clone());
+                        if let Some(inner_id) = sdict.get("id").and_then(Value::as_str) {
+                            space_names.insert(inner_id.to_owned(), name.clone());
+                        }
+                        if let Some(cids) = sdict.get("containerIDs").and_then(Value::as_array) {
+                            for cid_val in cids {
+                                if let Some(cid) = cid_val.as_str()
+                                    && !matches!(cid, "pinned" | "unpinned")
+                                {
+                                    container_to_space.insert(cid.to_owned(), name.clone());
+                                }
+                            }
+                        }
                         if out.spaces.len() < MAX_SPACES_PER_IMPORT
                             && seen_space_ids.insert(sid.to_owned())
                         {
@@ -366,6 +462,7 @@ fn parse_arc_sidebar_value(
                                 id: sanitize_display_text(sid, 48),
                                 name,
                                 icon: "circle".to_owned(),
+                                ..ImportedSpace::default()
                             });
                         }
                     }
@@ -375,29 +472,78 @@ fn parse_arc_sidebar_value(
         }
         if let Some(items) = cobj.get("items").and_then(Value::as_array) {
             let mut i = 0usize;
-            while i + 1 < items.len() && out.bookmarks.len() < MAX_BOOKMARKS_PER_IMPORT {
-                if let Some(idict) = items[i + 1].as_object()
-                    && let Some(tab) = idict
+            while i + 1 < items.len() {
+                if let (Some(item_key), Some(idict)) = (items[i].as_str(), items[i + 1].as_object())
+                {
+                    let is_tab = idict
                         .get("data")
                         .and_then(|d| d.get("tab"))
                         .and_then(Value::as_object)
-                    && let Some(saved_url) = tab.get("savedURL").and_then(Value::as_str)
-                {
-                    let title = tab
-                        .get("savedTitle")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| idict.get("title").and_then(Value::as_str))
-                        .unwrap_or("");
-                    let folder = idict
-                        .get("parentID")
-                        .and_then(Value::as_str)
-                        .and_then(|pid| space_names.get(pid))
-                        .map_or("Arc Sidebar", String::as_str);
-                    push_bookmark(out, seen_urls, saved_url, title, folder);
+                        .is_some();
+                    if is_tab {
+                        tab_items.push(idict);
+                    }
+                    let is_folder_item = !is_tab
+                        && (idict.get("data").and_then(|d| d.get("list")).is_some()
+                            || idict.get("childrenIds").and_then(Value::as_array).is_some()
+                            || idict.get("title").and_then(Value::as_str).is_some());
+                    let folder_title = if is_folder_item {
+                        idict
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(|s| sanitize_display_text(s, MAX_BOOKMARK_FOLDER_BYTES))
+                            .filter(|s| !s.is_empty())
+                    } else {
+                        None
+                    };
+                    let parent_id = idict.get("parentID").and_then(Value::as_str);
+                    let meta_key = idict.get("id").and_then(Value::as_str).unwrap_or(item_key);
+                    items_meta.insert(
+                        item_key,
+                        ArcItemMeta {
+                            parent_id,
+                            folder_title: folder_title.clone(),
+                        },
+                    );
+                    if meta_key != item_key {
+                        items_meta.insert(
+                            meta_key,
+                            ArcItemMeta {
+                                parent_id,
+                                folder_title,
+                            },
+                        );
+                    }
                 }
                 i += 2;
             }
+        }
+    }
+
+    // Pass 2: resolve each tab's URL, title, and full Space / Folder label.
+    for idict in tab_items {
+        if out.bookmarks.len() >= MAX_BOOKMARKS_PER_IMPORT {
+            break;
+        }
+        if let Some(tab) = idict
+            .get("data")
+            .and_then(|d| d.get("tab"))
+            .and_then(Value::as_object)
+            && let Some(saved_url) = tab.get("savedURL").and_then(Value::as_str)
+        {
+            let title = tab
+                .get("savedTitle")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| idict.get("title").and_then(Value::as_str))
+                .unwrap_or("");
+            let folder = resolve_arc_item_folder(
+                idict.get("parentID").and_then(Value::as_str),
+                &space_names,
+                &container_to_space,
+                &items_meta,
+            );
+            push_bookmark(out, seen_urls, saved_url, title, &folder);
         }
     }
 }
@@ -438,6 +584,18 @@ fn parse_zen_json_value(
             }
             parse_zen_json_value(child, &next_folder, out, seen_urls, depth + 1);
         }
+    }
+}
+
+fn sanitize_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
     }
 }
 
@@ -483,10 +641,44 @@ fn parse_ass_bundle_value(
                     .map(|s| sanitize_display_text(s, 20))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "circle".to_owned());
+                let profile_label = sp
+                    .get("profileLabel")
+                    .and_then(Value::as_str)
+                    .map(|s| sanitize_display_text(s, 24))
+                    .filter(|s| !s.is_empty());
+                let theme_id = sp
+                    .get("themeId")
+                    .and_then(Value::as_str)
+                    .map(|s| sanitize_display_text(s, 20))
+                    .filter(|s| !s.is_empty());
+                let custom_ink = sp
+                    .get("customInk")
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_hex_color);
+                let custom_ground = sp
+                    .get("customGround")
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_hex_color);
+                let custom_art_ink = sp
+                    .get("customArtInk")
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_hex_color);
+                let custom_button = sp
+                    .get("customButton")
+                    .and_then(Value::as_str)
+                    .and_then(sanitize_hex_color);
+                let allow_agents = sp.get("allowAgents").and_then(Value::as_bool);
                 out.spaces.push(ImportedSpace {
                     id,
                     name: clean_name,
                     icon,
+                    profile_label,
+                    theme_id,
+                    custom_ink,
+                    custom_ground,
+                    custom_art_ink,
+                    custom_button,
+                    allow_agents,
                 });
             }
         }
@@ -768,6 +960,13 @@ fn decode_single_entity(entity: &str) -> Option<char> {
         "quot" => Some('"'),
         "apos" | "#39" => Some('\''),
         "nbsp" => Some(' '),
+        "rsquo" => Some('\u{2019}'),
+        "lsquo" => Some('\u{2018}'),
+        "ldquo" => Some('\u{201C}'),
+        "rdquo" => Some('\u{201D}'),
+        "mdash" => Some('\u{2014}'),
+        "ndash" => Some('\u{2013}'),
+        "hellip" => Some('\u{2026}'),
         _ if entity.starts_with("#x") || entity.starts_with("#X") => {
             let code = u32::from_str_radix(&entity[2..], 16).ok()?;
             char::from_u32(code)
@@ -1119,5 +1318,117 @@ mod tests {
             parse_safari_bookmarks_xml(&deep_xml),
             Err(ImportError::TooDeep)
         );
+    }
+
+    #[test]
+    fn parses_real_arc_container_ids_and_nested_folders_out_of_order() {
+        // Tab items intentionally appear before folder and container metadata, matching Swift Codable dict order.
+        let arc = r#"{
+          "sidebar": {
+            "containers": [
+              { "global": {} },
+              {
+                "items": [
+                  "tab-nested",
+                  { "id": "tab-nested", "parentID": "folder-sub", "data": { "tab": { "savedURL": "https://docs.rs/tokio", "savedTitle": "Tokio" } } },
+                  "tab-pinned",
+                  { "id": "tab-pinned", "parentID": "pinned-uuid-1", "data": { "tab": { "savedURL": "https://linear.app/", "savedTitle": "Linear" } } },
+                  "folder-sub",
+                  { "id": "folder-sub", "parentID": "folder-top", "title": "Rust", "childrenIds": ["tab-nested"], "data": { "list": {} } },
+                  "folder-top",
+                  { "id": "folder-top", "parentID": "pinned-uuid-1", "title": "Engineering", "childrenIds": ["folder-sub"], "data": { "list": {} } }
+                ],
+                "spaces": [
+                  "space-uuid-1",
+                  {
+                    "id": "space-uuid-1",
+                    "title": "Design",
+                    "containerIDs": ["pinned", "pinned-uuid-1", "unpinned", "unpinned-uuid-1"]
+                  }
+                ]
+              }
+            ]
+          }
+        }"#;
+        let res = parse_bookmarks_json("arc_sidebar", arc).unwrap();
+        assert_eq!(res.spaces.len(), 1);
+        assert_eq!(res.spaces[0].name, "Design");
+        assert_eq!(res.bookmarks.len(), 2);
+        assert_eq!(res.bookmarks[0].url, "https://docs.rs/tokio");
+        assert_eq!(res.bookmarks[0].folder, "Design / Rust");
+        assert_eq!(res.bookmarks[1].url, "https://linear.app/");
+        assert_eq!(res.bookmarks[1].folder, "Design");
+    }
+
+    #[test]
+    fn handles_cyclic_arc_parent_ids_safely() {
+        let cyclic = r#"{
+          "sidebar": {
+            "containers": [{
+              "spaces": ["sp1", { "title": "Work" }],
+              "items": [
+                "f1", { "id": "f1", "parentID": "f2", "title": "LoopA", "data": { "list": {} } },
+                "f2", { "id": "f2", "parentID": "f1", "title": "LoopB", "data": { "list": {} } },
+                "t1", { "id": "t1", "parentID": "f1", "data": { "tab": { "savedURL": "https://example.com/cyc", "savedTitle": "Cyc" } } }
+              ]
+            }]
+          }
+        }"#;
+        let res = parse_bookmarks_json("arc_sidebar", cyclic).unwrap();
+        assert_eq!(res.bookmarks.len(), 1);
+        assert_eq!(res.bookmarks[0].folder, "LoopA");
+    }
+
+    #[test]
+    fn decodes_typographic_html_entities_and_exceeds_old_2000_cap() {
+        let mut html = String::from(
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Read &lsquo;Later&rsquo; &mdash; Docs</H3><DL>",
+        );
+        html.push_str(
+            r#"<DT><A HREF="https://example.com/0">Quote &ldquo;One&rdquo; &ndash; More&hellip;</A>"#,
+        );
+        for i in 1..2500 {
+            html.push_str(&format!(
+                r#"<DT><A HREF="https://example.com/{i}">Item {i}</A>"#
+            ));
+        }
+        html.push_str("</DL></DL>");
+        let res = parse_bookmarks_html(&html).unwrap();
+        assert_eq!(res.bookmarks.len(), 2500);
+        assert_eq!(res.bookmarks[0].folder, "Read ‘Later’ — Docs");
+        assert_eq!(res.bookmarks[0].title, "Quote “One” – More…");
+    }
+
+    #[test]
+    fn preserves_ass_bundle_space_metadata() {
+        let bundle = r##"{
+          "format": 1,
+          "bookmarks": [{ "url": "https://ass.dev/", "title": "Ass", "folder": "Bar" }],
+          "spaces": [{
+            "id": "client-x",
+            "name": "Client X",
+            "icon": "briefcase",
+            "profileLabel": "Client X",
+            "themeId": "custom",
+            "customInk": "#AABBCC",
+            "customGround": "#112233",
+            "customArtInk": "#445566",
+            "customButton": "#778899",
+            "allowAgents": true
+          }]
+        }"##;
+        let res = parse_bookmarks_json("ass_bundle", bundle).unwrap();
+        assert_eq!(res.spaces.len(), 1);
+        let sp = &res.spaces[0];
+        assert_eq!(sp.profile_label.as_deref(), Some("Client X"));
+        assert_eq!(sp.theme_id.as_deref(), Some("custom"));
+        assert_eq!(sp.custom_ink.as_deref(), Some("#aabbcc"));
+        assert_eq!(sp.custom_ground.as_deref(), Some("#112233"));
+        assert_eq!(sp.custom_art_ink.as_deref(), Some("#445566"));
+        assert_eq!(sp.custom_button.as_deref(), Some("#778899"));
+        assert_eq!(sp.allow_agents, Some(true));
+        let serialized = serde_json::to_string(&res).unwrap();
+        assert!(serialized.contains("\"profileLabel\":\"Client X\""));
+        assert!(serialized.contains("\"allowAgents\":true"));
     }
 }

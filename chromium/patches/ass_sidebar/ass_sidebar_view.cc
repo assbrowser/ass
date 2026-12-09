@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -39,18 +40,23 @@
 #endif
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animation_element.h"
+#include "ui/compositor/layer_animator.h"
+#include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_observer.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -58,6 +64,7 @@
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/background.h"
 #include "ui/views/border.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/focus/focus_manager.h"
@@ -139,6 +146,20 @@ ActiveSidebarRegistry() {
 SidebarPalette SidebarPalette::FromPrefsAndTheme(const PrefService *prefs,
                                                  bool system_dark,
                                                  bool is_off_the_record) {
+  std::string active_space = "personal";
+  if (prefs && !is_off_the_record &&
+      prefs->FindPreference(ass_webui::kPrefActiveSpace)) {
+    active_space =
+        ass_webui::NormalizeSpaceId(prefs->GetString(ass_webui::kPrefActiveSpace));
+  }
+  return FromPrefsAndSpace(prefs, active_space, system_dark, is_off_the_record);
+}
+
+// static
+SidebarPalette SidebarPalette::FromPrefsAndSpace(const PrefService *prefs,
+                                                 std::string_view space_id,
+                                                 bool system_dark,
+                                                 bool is_off_the_record) {
   SidebarPalette p;
   p.ink = system_dark ? SK_ColorWHITE : SK_ColorBLACK;
   p.ground = system_dark ? SK_ColorBLACK : SK_ColorWHITE;
@@ -147,8 +168,8 @@ SidebarPalette SidebarPalette::FromPrefsAndTheme(const PrefService *prefs,
   if (prefs) {
     std::string eff_ink;
     std::string eff_ground;
-    if (ass_webui::ResolveEffectiveThemeColors(prefs, &eff_ink, &eff_ground,
-                                               is_off_the_record)) {
+    if (ass_webui::ResolveEffectiveThemeColorsForSpace(
+            prefs, space_id, &eff_ink, &eff_ground, is_off_the_record)) {
       auto parsed_ink = ParseHexColor(eff_ink);
       auto parsed_ground = ParseHexColor(eff_ground);
       if (parsed_ink && parsed_ground &&
@@ -390,6 +411,18 @@ public:
                                  SK_ColorTRANSPARENT);
     }
 #endif
+    if (!visible_ && initial_load_done_ && web_view_ &&
+        web_view_->GetWebContents()) {
+      web_view_->GetWebContents()->UpdateWebContentsVisibility(
+          content::Visibility::HIDDEN);
+    }
+  }
+
+  void DidFinishLoad(content::RenderFrameHost *rfh, const GURL &) override {
+    if (!rfh || !rfh->IsInPrimaryMainFrame()) {
+      return;
+    }
+    initial_load_done_ = true;
     if (!visible_ && web_view_ && web_view_->GetWebContents()) {
       web_view_->GetWebContents()->UpdateWebContentsVisibility(
           content::Visibility::HIDDEN);
@@ -490,7 +523,7 @@ public:
       }
       visible_ = true;
 #if BUILDFLAG(IS_MAC)
-      const int slide_dx = rich ? (right_side ? 18 : -18) : 0;
+      const int slide_dx = rich ? (right_side ? 24 : -24) : 0;
       if (!widget_->IsVisible()) {
         gfx::Rect start_win = target_win;
         start_win.Offset(slide_dx, 0);
@@ -505,7 +538,7 @@ public:
         EnableInactiveMouseTrackingMac(widget_->GetNativeWindow());
       }
       SetWindowFrameAndAlphaMac(widget_->GetNativeWindow(), target_win, 1.0f,
-                                rich ? 200 : 0);
+                                rich ? 230 : 0);
 #else
       if (!last_card_bounds_.IsEmpty() &&
           widget_->GetWindowBoundsInScreen() != target_win) {
@@ -515,7 +548,7 @@ public:
       if (!widget_->IsVisible()) {
         gfx::Transform tx;
         if (rich) {
-          tx.Translate(right_side ? 18.0f : -18.0f, 0.0f);
+          tx.Translate(right_side ? 24.0f : -24.0f, 0.0f);
         }
         layer->SetTransform(tx);
         layer->SetOpacity(0.0f);
@@ -524,8 +557,8 @@ public:
       ui::ScopedLayerAnimationSettings settings(layer->GetAnimator());
       settings.SetPreemptionStrategy(
           ui::LayerAnimator::IMMEDIATELY_ANIMATE_TO_NEW_TARGET);
-      settings.SetTransitionDuration(base::Milliseconds(rich ? 200 : 0));
-      settings.SetTweenType(gfx::Tween::EASE_OUT_3);
+      settings.SetTransitionDuration(base::Milliseconds(rich ? 230 : 0));
+      settings.SetTweenType(gfx::Tween::EASE_OUT_4);
       layer->SetTransform(gfx::Transform());
       layer->SetOpacity(1.0f);
 #endif
@@ -539,13 +572,13 @@ public:
         FinishHide(/*restore_parent_focus=*/false);
         return;
       }
-      const int exit_ms = 140;
+      const int exit_ms = 145;
 #if BUILDFLAG(IS_MAC)
       gfx::Rect end_win = ExpandToWindowBounds(last_card_bounds_);
       if (end_win.IsEmpty()) {
         end_win = widget_->GetWindowBoundsInScreen();
       }
-      end_win.Offset(right_side ? 14 : -14, 0);
+      end_win.Offset(right_side ? 16 : -16, 0);
       SetWindowFrameAndAlphaMac(widget_->GetNativeWindow(), end_win, 0.0f,
                                 exit_ms);
 #else
@@ -556,7 +589,7 @@ public:
       settings.SetTransitionDuration(base::Milliseconds(exit_ms));
       settings.SetTweenType(gfx::Tween::EASE_IN_OUT);
       gfx::Transform tx;
-      tx.Translate(right_side ? 14.0f : -14.0f, 0.0f);
+      tx.Translate(right_side ? 16.0f : -16.0f, 0.0f);
       layer->SetTransform(tx);
       layer->SetOpacity(0.0f);
 #endif
@@ -901,10 +934,13 @@ private:
     web_view_->LoadInitialURL(GURL("chrome://ass-chrome/?overlay=1"));
     SyncResizeHandleSide(owner_->IsRightSide());
     ApplyPalette(owner_->palette());
-    // Keep the pre-warmed overlay explicitly hidden until first hover so Blink
-    // reports `document.hidden === true` and never starts an off-screen rAF
-    // spring when Spaces switch via keyboard shortcut before first hover.
+    // Keep the native popup window ordered out until first hover, but let the
+    // initial document parse/bootstrap un-throttled until `DidFinishLoad` so
+    // `document.body` and theme observers are ready immediately.
     widget_->Hide();
+    if (wc) {
+      wc->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    }
   }
 
   void FinishHide(bool restore_parent_focus) {
@@ -962,10 +998,49 @@ private:
   raw_ptr<views::WebView> web_view_ = nullptr;
   AssChromeWebDelegate web_delegate_;
   bool visible_ = false;
+  bool initial_load_done_ = false;
   base::OneShotTimer hide_timer_;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};
   base::WeakPtrFactory<CompactHoverOverlay> weak_factory_{this};
+};
+
+// Keeps docked `chrome://ass-chrome/` WebContents backing transparent so the
+// shared BrowserView solid-color backdrop paints both sidebar and rounded
+// viewport corners atomically from a single GPU layer.
+class AssSidebarView::SidebarWebObserver : public content::WebContentsObserver {
+public:
+  SidebarWebObserver(content::WebContents *wc,
+                     base::WeakPtr<AssSidebarView> owner)
+      : owner_(std::move(owner)) {
+    Observe(wc);
+  }
+  ~SidebarWebObserver() override = default;
+
+  void RenderViewReady() override {
+#if BUILDFLAG(IS_MAC)
+    if (web_contents()) {
+      ApplyWebContentsBackground(web_contents(), SK_ColorTRANSPARENT);
+    }
+#endif
+  }
+
+  void DidFinishNavigation(content::NavigationHandle *) override {
+#if BUILDFLAG(IS_MAC)
+    if (web_contents()) {
+      ApplyWebContentsBackground(web_contents(), SK_ColorTRANSPARENT);
+    }
+#endif
+  }
+
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (owner_) {
+      owner_->OnSidebarFirstVisuallyNonEmptyPaint();
+    }
+  }
+
+private:
+  base::WeakPtr<AssSidebarView> owner_;
 };
 
 // -----------------------------------------------------------------------------
@@ -977,14 +1052,11 @@ void AssSidebarView::RegisterProfilePrefs(
     user_prefs::PrefRegistrySyncable *registry) {
   registry->RegisterIntegerPref(kPrefSidebarWidth, kSidebarDefaultWidth);
   registry->RegisterBooleanPref(kPrefSidebarCollapsed, false);
+  registry->RegisterBooleanPref(ass_webui::kPrefThemeSpaceGlass, false);
 }
 
 AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
-    : views::AnimationDelegateViews(this), browser_(browser) {
-  collapse_anim_.SetSlideDuration(base::Milliseconds(160));
-  collapse_anim_.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
-  layout_anim_.SetSlideDuration(base::Milliseconds(180));
-  layout_anim_.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
+    : browser_(browser) {
   Profile *profile = browser_ ? browser_->GetProfile() : nullptr;
   if (profile) {
     if (PrefService *prefs = profile->GetPrefs()) {
@@ -1002,18 +1074,21 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
       if (prefs->FindPreference(kPrefTabLayout)) {
         horizontal_layout_ = prefs->GetString(kPrefTabLayout) == kTabLayoutTop;
       }
-      was_horizontal_layout_ = horizontal_layout_;
-      was_collapsed_ = collapsed_;
-      layout_anim_.Reset(horizontal_layout_ ? 1.0 : 0.0);
       if (prefs->FindPreference(ass_webui::kPrefTabsSidebarSide)) {
         right_side_ =
             prefs->GetString(ass_webui::kPrefTabsSidebarSide) == "right";
       }
+      if (prefs->FindPreference(ass_webui::kPrefThemeSpaceGlass)) {
+        space_glass_ = prefs->GetBoolean(ass_webui::kPrefThemeSpaceGlass);
+      }
       if (prefs->FindPreference(kPrefSidebarCompact)) {
         compact_hover_ = prefs->GetBoolean(kPrefSidebarCompact);
+        if (compact_hover_ && horizontal_layout_) {
+          compact_hover_ = false;
+          prefs->SetBoolean(kPrefSidebarCompact, false);
+        }
         if (compact_hover_ && collapsed_) {
           collapsed_ = false;
-          was_collapsed_ = false;
           prefs->SetBoolean(kPrefSidebarCollapsed, false);
         }
       }
@@ -1045,6 +1120,26 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
       if (prefs->FindPreference(ass_webui::kPrefSpacesJson)) {
         pref_registrar_.Add(ass_webui::kPrefSpacesJson, refresh_spaces);
       }
+      if (prefs->FindPreference(ass_webui::kPrefThemeSpaceGlass)) {
+        pref_registrar_.Add(
+            ass_webui::kPrefThemeSpaceGlass,
+            base::BindRepeating(
+                [](AssSidebarView *self) {
+                  if (!self->browser_ || !self->browser_->GetProfile() ||
+                      !self->browser_->GetProfile()->GetPrefs()) {
+                    return;
+                  }
+                  const bool next_glass =
+                      self->browser_->GetProfile()->GetPrefs()->GetBoolean(
+                          ass_webui::kPrefThemeSpaceGlass);
+                  if (self->space_glass_ == next_glass) {
+                    return;
+                  }
+                  self->space_glass_ = next_glass;
+                  self->RefreshPalette();
+                },
+                base::Unretained(this)));
+      }
       if (prefs->FindPreference(kPrefTabLayout)) {
         pref_registrar_.Add(
             kPrefTabLayout,
@@ -1053,9 +1148,27 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                   if (!self->browser_ || !self->browser_->GetProfile()) {
                     return;
                   }
-                  self->horizontal_layout_ =
-                      self->browser_->GetProfile()->GetPrefs()->GetString(
-                          kPrefTabLayout) == kTabLayoutTop;
+                  PrefService *prefs = self->browser_->GetProfile()->GetPrefs();
+                  const bool next_horiz =
+                      prefs->GetString(kPrefTabLayout) == kTabLayoutTop;
+                  const bool layout_changed =
+                      (self->horizontal_layout_ != next_horiz);
+                  self->horizontal_layout_ = next_horiz;
+                  if (next_horiz || layout_changed) {
+                    if (self->compact_hover_) {
+                      self->compact_hover_ = false;
+                      if (prefs->FindPreference(kPrefSidebarCompact) &&
+                          prefs->GetBoolean(kPrefSidebarCompact)) {
+                        prefs->SetBoolean(kPrefSidebarCompact, false);
+                      }
+                    }
+                    if (!next_horiz && self->collapsed_) {
+                      self->collapsed_ = false;
+                      prefs->SetBoolean(kPrefSidebarCollapsed, false);
+                    }
+                    self->DismissHoverOverlayImmediate();
+                    self->UpdateHoverMonitor();
+                  }
                   self->ApplyCollapsedState();
                 },
                 base::Unretained(this)));
@@ -1073,8 +1186,7 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                           ass_webui::kPrefTabsSidebarWidth),
                       kSidebarMinWidth, kSidebarMaxWidth);
                   if (self->width_ != next_w) {
-                    self->width_ = next_w;
-                    self->PreferredSizeChanged();
+                    self->SetSidebarWidth(next_w, /*persist=*/false);
                   }
                 },
                 base::Unretained(this)));
@@ -1087,10 +1199,14 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                   if (!self->browser_ || !self->browser_->GetProfile()) {
                     return;
                   }
-                  self->right_side_ =
+                  const bool next_right =
                       self->browser_->GetProfile()->GetPrefs()->GetString(
                           ass_webui::kPrefTabsSidebarSide) == "right";
-                  self->ApplyCollapsedState();
+                  if (self->right_side_ == next_right) {
+                    return;
+                  }
+                  self->right_side_ = next_right;
+                  self->ApplyCollapsedState(/*animate=*/false);
                 },
                 base::Unretained(this)));
       }
@@ -1102,15 +1218,29 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                   if (!self->browser_ || !self->browser_->GetProfile()) {
                     return;
                   }
-                  self->compact_hover_ =
-                      self->browser_->GetProfile()->GetPrefs()->GetBoolean(
-                          kPrefSidebarCompact);
-                  if (self->compact_hover_ && self->collapsed_) {
-                    self->collapsed_ = false;
-                    self->browser_->GetProfile()->GetPrefs()->SetBoolean(
-                        kPrefSidebarCollapsed, false);
+                  PrefService *prefs = self->browser_->GetProfile()->GetPrefs();
+                  const bool next_compact =
+                      prefs->GetBoolean(kPrefSidebarCompact);
+                  if (self->compact_hover_ == next_compact) {
+                    return;
+                  }
+                  self->compact_hover_ = next_compact;
+                  if (self->compact_hover_) {
+                    if (self->horizontal_layout_) {
+                      self->horizontal_layout_ = false;
+                      if (prefs->FindPreference(kPrefTabLayout)) {
+                        prefs->SetString(kPrefTabLayout, kTabLayoutSidebar);
+                      }
+                    }
+                    if (self->collapsed_) {
+                      self->collapsed_ = false;
+                      prefs->SetBoolean(kPrefSidebarCollapsed, false);
+                    }
+                  } else {
+                    self->DismissHoverOverlayImmediate();
                   }
                   self->hover_expanded_ = false;
+                  self->hover_enter_timer_.Stop();
                   self->hover_collapse_timer_.Stop();
                   self->UpdateHoverMonitor();
                   self->ApplyCollapsedState();
@@ -1124,9 +1254,13 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
                 if (!self->browser_ || !self->browser_->GetProfile()) {
                   return;
                 }
-                self->collapsed_ =
+                const bool next_collapsed =
                     self->browser_->GetProfile()->GetPrefs()->GetBoolean(
                         kPrefSidebarCollapsed);
+                if (self->collapsed_ == next_collapsed) {
+                  return;
+                }
+                self->collapsed_ = next_collapsed;
                 self->ApplyCollapsedState();
               },
               base::Unretained(this)));
@@ -1152,8 +1286,11 @@ AssSidebarView::AssSidebarView(BrowserWindowInterface *browser)
 }
 
 AssSidebarView::~AssSidebarView() {
+  EnsureLaunchContentOpacityRestored();
+  content_anchor_observation_.Reset();
   pref_registrar_.RemoveAll();
   theme_observation_.Reset();
+  widget_observation_.Reset();
   theme_service_ = nullptr;
   ass_webui::UnregisterLiveWebUIListener(this);
   if (browser_) {
@@ -1163,6 +1300,8 @@ AssSidebarView::~AssSidebarView() {
     }
   }
   wheel_monitor_.reset();
+  spring_timer_.Stop();
+  launch_fade_guard_timer_.Stop();
   blend_fallback_timer_.Stop();
   hover_enter_timer_.Stop();
   hover_collapse_timer_.Stop();
@@ -1170,6 +1309,9 @@ AssSidebarView::~AssSidebarView() {
   hover_event_observer_.reset();
   hover_overlay_.reset();
   agent_overlay_.reset();
+  web_observer_.reset();
+  chrome_backdrop_ = nullptr;
+  contents_bg_sync_cb_.Reset();
   if (web_view_ && web_view_->GetWebContents()) {
     web_view_->GetWebContents()->SetDelegate(nullptr);
   }
@@ -1192,7 +1334,14 @@ AssSidebarView::~AssSidebarView() {
 }
 
 void AssSidebarView::SetPeekAnchorView(views::View *anchor) {
-  content_anchor_ = anchor;
+  if (content_anchor_ != anchor) {
+    EnsureLaunchContentOpacityRestored();
+    content_anchor_observation_.Reset();
+    content_anchor_ = anchor;
+    if (content_anchor_) {
+      content_anchor_observation_.Observe(content_anchor_);
+    }
+  }
   AssPeekWidget::RegisterBrowserAnchor(browser_, anchor);
   if (anchor && browser_) {
     if (!agent_overlay_) {
@@ -1202,19 +1351,40 @@ void AssSidebarView::SetPeekAnchorView(views::View *anchor) {
     }
     agent_overlay_->SetDark(palette_.dark);
     agent_overlay_->SyncNow();
+    MaybeStartLaunchContentFade();
   } else {
     agent_overlay_.reset();
   }
 }
 
+void AssSidebarView::OnViewIsDeleting(views::View *observed_view) {
+  if (observed_view == content_anchor_) {
+    launch_fade_guard_timer_.Stop();
+    launch_fade_active_ = false;
+    content_anchor_observation_.Reset();
+    content_anchor_ = nullptr;
+  }
+}
+
 void AssSidebarView::SetLibraryView(AssLibraryView *view) {
   library_view_ = view;
+  last_library_visible_ = library_view_ && library_view_->GetVisible();
   if (library_view_) {
     library_view_->SetSidebarView(this);
   }
   if (wheel_monitor_) {
     wheel_monitor_->SetLibraryView(library_view_);
   }
+}
+
+void AssSidebarView::SetChromeBackdropView(views::View *backdrop) {
+  chrome_backdrop_ = backdrop;
+  SyncBackdropAndWindowColor(EffectiveChromeColor());
+}
+
+void AssSidebarView::SetContentsBackgroundSyncCallback(
+    base::RepeatingClosure cb) {
+  contents_bg_sync_cb_ = std::move(cb);
 }
 
 void AssSidebarView::RegisterAccelerators(views::FocusManager *focus_manager) {
@@ -1271,6 +1441,7 @@ void AssSidebarView::OpenModal(const std::string &host,
   AssPopoverWidget::CloseForBrowser(browser_);
   AssCommandBarWidget::CloseForBrowser(browser_);
   if (host == "library" && library_view_) {
+    SettleModeSpringsImmediate();
     library_view_->Open(query);
     return;
   }
@@ -1340,6 +1511,7 @@ void AssSidebarView::OpenSpaceStudio(const std::string &kind,
 }
 
 void AssSidebarView::OpenPeek(const GURL& url) {
+  EnsureLaunchContentOpacityRestored();
   AssPeekWidget::ShowForBrowser(browser_, content_anchor_, url);
 }
 
@@ -1462,9 +1634,12 @@ void AssSidebarView::ToggleCollapsed() {
   if (horizontal_layout_) {
     horizontal_layout_ = false;
     collapsed_ = false;
+    compact_hover_ = false;
+    DismissHoverOverlayImmediate();
     if (browser_ && browser_->GetProfile() &&
         browser_->GetProfile()->GetPrefs()) {
       PrefService *prefs = browser_->GetProfile()->GetPrefs();
+      prefs->SetBoolean(kPrefSidebarCompact, false);
       prefs->SetString(kPrefTabLayout, kTabLayoutSidebar);
       prefs->SetBoolean(kPrefSidebarCollapsed, false);
     }
@@ -1474,6 +1649,7 @@ void AssSidebarView::ToggleCollapsed() {
   if (compact_hover_) {
     compact_hover_ = false;
     collapsed_ = false;
+    DismissHoverOverlayImmediate();
     if (browser_ && browser_->GetProfile() &&
         browser_->GetProfile()->GetPrefs()) {
       PrefService *prefs = browser_->GetProfile()->GetPrefs();
@@ -1493,15 +1669,16 @@ void AssSidebarView::ToggleCollapsed() {
 }
 
 void AssSidebarView::ShowToast(const std::string& message) {
-  if (web_view_ && web_view_->GetWebContents()) {
-    ass_webui::NotifyChromeToast(web_view_->GetWebContents(), message);
-  }
+  (void)message;
 }
 
 void AssSidebarView::SetSidebarWidth(int width, bool persist) {
   int clamped = std::clamp(width, kSidebarMinWidth, kSidebarMaxWidth);
   if (width_ != clamped) {
     width_ = clamped;
+    if (!IsModeAnimating() && TargetChromeMode() == ChromeMode::kSidebar) {
+      sidebar_w_ = static_cast<float>(width_);
+    }
     PreferredSizeChanged();
     if (hover_expanded_ && hover_overlay_ && hover_overlay_->IsVisible()) {
       hover_overlay_->UpdateBounds(ComputeHoverCardBounds(), right_side_);
@@ -1531,27 +1708,43 @@ bool AssSidebarView::IsPositionInWindowCaption(const gfx::Point &point) const {
   return point.y() >= 0 && point.y() < 38 && point.x() >= 0 && point.x() < 78;
 }
 
+ChromeMode AssSidebarView::TargetChromeMode() const {
+  return GetChromeMode();
+}
+
+float AssSidebarView::TargetSidebarW() const {
+  return TargetChromeMode() == ChromeMode::kSidebar
+             ? static_cast<float>(width_)
+             : 0.0f;
+}
+
+float AssSidebarView::TargetBarH() const {
+  const ChromeMode mode = TargetChromeMode();
+  if (mode == ChromeMode::kTop) {
+    return static_cast<float>(kTopChromeHeight);
+  }
+  if (mode == ChromeMode::kCollapsed) {
+    return static_cast<float>(kCollapsedBarHeight);
+  }
+  return 0.0f;
+}
+
 gfx::Size AssSidebarView::CalculatePreferredSize(
     const views::SizeBounds &available_size) const {
   if (GetID() == 3) {
     return gfx::Size();
   }
-  if (horizontal_layout_) {
-    if (layout_anim_.is_animating()) {
-      const int anim_h = std::max(
-          1, static_cast<int>(std::lround(kTopChromeHeight *
-                                          layout_anim_.GetCurrentValue())));
+  if (IsModeAnimating()) {
+    if (sidebar_w_ > 0.5f) {
+      const int anim_w = std::clamp(static_cast<int>(std::lround(sidebar_w_)),
+                                    1, kSidebarMaxWidth + 14);
+      return gfx::Size(anim_w, 0);
+    }
+    if (bar_h_ > 0.5f) {
+      const int anim_h = std::clamp(static_cast<int>(std::lround(bar_h_)), 1,
+                                    kTopChromeHeight + 10);
       return gfx::Size(0, anim_h);
     }
-    return gfx::Size(0, kTopChromeHeight);
-  }
-  if (compact_hover_) {
-    return gfx::Size(0, kCollapsedBarHeight);
-  }
-  if (collapse_anim_.is_animating()) {
-    const double v = collapse_anim_.GetCurrentValue();
-    const int anim_w = std::max(1, static_cast<int>(std::lround(width_ * v)));
-    return gfx::Size(anim_w, 0);
   }
   switch (GetChromeMode()) {
   case ChromeMode::kSidebar:
@@ -1563,44 +1756,59 @@ gfx::Size AssSidebarView::CalculatePreferredSize(
   }
 }
 
+gfx::Size AssSidebarView::GetMinimumSize() const {
+  if (GetID() == 3) {
+    return gfx::Size();
+  }
+  if (IsModeAnimating()) {
+    if (sidebar_w_ > 0.5f) {
+      return gfx::Size(width_, TargetSidebarW() > 0.5f ? 1 : 2);
+    }
+    if (bar_h_ > 0.5f) {
+      const int full_h = static_cast<int>(
+          std::lround(TargetBarH() > 0.5f ? TargetBarH() : active_bar_full_h_));
+      return gfx::Size(TargetBarH() > 0.5f ? 1 : 2,
+                       std::max(kCollapsedBarHeight, full_h));
+    }
+  }
+  return CalculatePreferredSize(views::SizeBounds());
+}
+
 void AssSidebarView::Layout(PassKey) {
-  if (horizontal_layout_ && layout_anim_.is_animating() && web_view_) {
-    if (!layer()) {
-      SetPaintToLayer();
-    }
-    layer()->SetMasksToBounds(true);
-    web_view_->SetBounds(0, height() - kTopChromeHeight, width(),
-                         kTopChromeHeight);
-    if (resize_handle_) {
-      resize_handle_->SetVisible(false);
-    }
-    return;
-  }
-  if (collapse_anim_.is_animating() && !horizontal_layout_ && !compact_hover_ &&
-      web_view_) {
-    if (!layer()) {
-      SetPaintToLayer();
-    }
-    layer()->SetMasksToBounds(true);
-    // Keep internal `chrome://ass-chrome/` at its full target width while
-    // clipping smoothly during animation so sidebar content never wraps/pops.
-    const int web_x = right_side_ ? 0 : (width() - width_);
-    web_view_->SetBounds(web_x, 0, width_, height());
-    if (resize_handle_) {
-      resize_handle_->SetVisible(false);
-    }
-    return;
-  }
   if (layer()) {
     layer()->SetMasksToBounds(false);
   }
   LayoutSuperclass<views::View>(this);
-  if (compact_hover_ && hover_overlay_) {
+  const bool lib_visible = library_view_ && library_view_->GetVisible();
+  const bool lib_just_closed = last_library_visible_ && !lib_visible;
+  last_library_visible_ = lib_visible;
+  if (space_glass_ && !bounds().IsEmpty()) {
+    EnsureSpaceGlassSynced();
+    if (lib_just_closed) {
+      InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(&AssSidebarView::InvalidateSpaceGlassSurface,
+                         weak_factory_.GetWeakPtr(), true));
+    }
+  }
+  if (web_view_ && web_view_->holder()) {
+    const gfx::Rect web_bounds = web_view_->bounds();
+    const bool web_visible = web_view_->GetVisible();
+    if (web_bounds != last_web_bounds_ || web_visible != last_web_visible_) {
+      last_web_bounds_ = web_bounds;
+      last_web_visible_ = web_visible;
+      web_view_->holder()->DeprecatedLayoutImmediately();
+    }
+  }
+  if (compact_hover_ && !horizontal_layout_ && !IsModeAnimating() &&
+      hover_overlay_) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(
             [](base::WeakPtr<AssSidebarView> self) {
-              if (self && self->compact_hover_ && self->hover_overlay_) {
+              if (self && self->compact_hover_ && !self->horizontal_layout_ &&
+                  !self->IsModeAnimating() && self->hover_overlay_) {
                 self->hover_overlay_->UpdateBounds(
                     self->ComputeHoverCardBounds(), self->right_side_);
               }
@@ -1609,12 +1817,135 @@ void AssSidebarView::Layout(PassKey) {
   }
 }
 
-void AssSidebarView::AnimationProgressed(const gfx::Animation *animation) {
-  PreferredSizeChanged();
-  InvalidateLayout();
+bool AssSidebarView::IsModeAnimating() const {
+  if (!spring_timer_.IsRunning()) {
+    return false;
+  }
+  const float target_sw = TargetSidebarW();
+  const float target_bh = TargetBarH();
+  return std::abs(sidebar_w_ - target_sw) > 0.4f ||
+         std::abs(sidebar_vel_) > 1.0f ||
+         std::abs(bar_h_ - target_bh) > 0.4f ||
+         std::abs(bar_vel_) > 1.0f;
 }
 
-void AssSidebarView::AnimationEnded(const gfx::Animation *animation) {
+void AssSidebarView::StartSpringIfNeeded() {
+  const float target_sw = TargetSidebarW();
+  const float target_bh = TargetBarH();
+  const bool need = std::abs(sidebar_w_ - target_sw) > 0.4f ||
+                    std::abs(sidebar_vel_) > 1.0f ||
+                    std::abs(bar_h_ - target_bh) > 0.4f ||
+                    std::abs(bar_vel_) > 1.0f;
+  if (!need) {
+    spring_timer_.Stop();
+    return;
+  }
+  if (!spring_timer_.IsRunning()) {
+    spring_last_ts_ = base::TimeTicks::Now();
+    spring_timer_.Start(FROM_HERE, base::Milliseconds(8),
+                        base::BindRepeating(&AssSidebarView::StepModeSprings,
+                                            base::Unretained(this)));
+  }
+}
+
+void AssSidebarView::StepModeSprings() {
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const float dt =
+      std::clamp(static_cast<float>((now - spring_last_ts_).InSecondsF()),
+                 0.001f, 0.032f);
+  spring_last_ts_ = now;
+
+  const float target_sw = TargetSidebarW();
+  const float target_bh = TargetBarH();
+
+  // Critically damped springs (~220-260ms) so sidebar width and top bar height
+  // converge smoothly alongside the webpage with zero overshoot or extra late
+  // Blink reflows.
+  constexpr float kOpenStiffness = 420.0f;
+  constexpr float kOpenDamping = 41.0f;
+  constexpr float kCloseStiffness = 560.0f;
+  constexpr float kCloseDamping = 47.4f;
+
+  auto step_axis = [&](float &pos, float &vel, float target, float k, float d,
+                       bool clamp_zero) -> bool {
+    if (std::abs(pos - target) <= 0.4f && std::abs(vel) <= 2.0f) {
+      pos = target;
+      vel = 0.0f;
+      return false;
+    }
+    const float accel = -k * (pos - target) - d * vel;
+    vel += accel * dt;
+    pos += vel * dt;
+    if (clamp_zero && target <= 0.5f && pos <= 0.5f) {
+      pos = 0.0f;
+      vel = 0.0f;
+      return false;
+    }
+    if (std::abs(pos - target) <= 0.4f && std::abs(vel) <= 2.0f) {
+      pos = target;
+      vel = 0.0f;
+      return false;
+    }
+    return true;
+  };
+
+  bool still_running = false;
+  if (sidebar_w_ > 0.5f) {
+    const bool opening = target_sw > 0.5f;
+    const bool active = step_axis(
+        sidebar_w_, sidebar_vel_, target_sw,
+        opening ? kOpenStiffness : kCloseStiffness,
+        opening ? kOpenDamping : kCloseDamping, /*clamp_zero=*/true);
+    if (!active && target_sw <= 0.5f && target_bh > 0.5f) {
+      active_bar_full_h_ = target_bh;
+      bar_h_ = 1.0f;
+      bar_vel_ = 0.0f;
+      still_running = true;
+    } else {
+      still_running = active;
+    }
+  } else if (bar_h_ > 0.5f) {
+    if (target_bh > 0.5f) {
+      active_bar_full_h_ = target_bh;
+    }
+    const bool opening = target_bh > 0.5f;
+    const bool active = step_axis(
+        bar_h_, bar_vel_, target_bh,
+        opening ? kOpenStiffness : kCloseStiffness,
+        opening ? kOpenDamping : kCloseDamping, /*clamp_zero=*/true);
+    if (!active && target_bh <= 0.5f && target_sw > 0.5f) {
+      sidebar_w_ = 1.0f;
+      sidebar_vel_ = 0.0f;
+      still_running = true;
+    } else {
+      still_running = active;
+    }
+  } else {
+    if (target_sw > 0.5f) {
+      sidebar_w_ = 1.0f;
+      sidebar_vel_ = 0.0f;
+      still_running = true;
+    } else if (target_bh > 0.5f) {
+      active_bar_full_h_ = target_bh;
+      bar_h_ = 1.0f;
+      bar_vel_ = 0.0f;
+      still_running = true;
+    }
+  }
+
+  if (!still_running) {
+    sidebar_w_ = target_sw;
+    sidebar_vel_ = 0.0f;
+    bar_h_ = target_bh;
+    bar_vel_ = 0.0f;
+    spring_timer_.Stop();
+    if (content_anchor_) {
+      content_anchor_->InvalidateLayout();
+    }
+    if (space_glass_) {
+      InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
+    }
+  }
   SyncWebChromeMode();
   PreferredSizeChanged();
   InvalidateLayout();
@@ -1631,9 +1962,24 @@ void AssSidebarView::OnFullscreenChanged() {
     agent_overlay_->SetSuppressed(content_fs);
   }
   RefreshPalette();
-  SyncWebChromeMode();
+  SyncWebChromeMode(/*force=*/true);
   PreferredSizeChanged();
   InvalidateLayout();
+}
+
+void AssSidebarView::OnBoundsChanged(const gfx::Rect &previous_bounds) {
+  views::View::OnBoundsChanged(previous_bounds);
+  if (window_user_resizing_) {
+    return;
+  }
+  if (space_glass_ && bounds() != previous_bounds) {
+    const bool resync =
+        !IsModeAnimating() && !bounds().IsEmpty() && previous_bounds.IsEmpty();
+    InvalidateSpaceGlassSurface(resync);
+  }
+  if (space_glass_ && !bounds().IsEmpty() && !IsModeAnimating()) {
+    EnsureSpaceGlassSynced();
+  }
 }
 
 void AssSidebarView::OnThemeChanged() {
@@ -1643,8 +1989,19 @@ void AssSidebarView::OnThemeChanged() {
 
 void AssSidebarView::AddedToWidget() {
   views::View::AddedToWidget();
+  main_window_glass_synced_ = false;
+  last_glass_widget_bounds_ = gfx::Rect();
+  widget_observation_.Reset();
+  if (views::Widget *w = GetWidget()) {
+    widget_observation_.Observe(w);
+  }
   web_delegate_.set_focus_manager(GetFocusManager());
   RefreshPalette();
+  if (space_glass_) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&AssSidebarView::EnsureSpaceGlassSynced,
+                                  weak_factory_.GetWeakPtr()));
+  }
   UpdateHoverMonitor();
   if (agent_overlay_) {
     agent_overlay_->SyncNow();
@@ -1656,6 +2013,9 @@ void AssSidebarView::AddedToWidget() {
   }
   wheel_monitor_->Attach();
   MaybeShowWelcomeModal();
+  if (views::Widget *w = GetWidget(); w && w->IsVisible()) {
+    MaybeStartLaunchContentFade();
+  }
 }
 
 void AssSidebarView::MaybeShowWelcomeModal() {
@@ -1679,6 +2039,11 @@ void AssSidebarView::MaybeShowWelcomeModal() {
 }
 
 void AssSidebarView::RemovedFromWidget() {
+  window_user_resizing_ = false;
+  EnsureLaunchContentOpacityRestored();
+  widget_observation_.Reset();
+  main_window_glass_synced_ = false;
+  last_glass_widget_bounds_ = gfx::Rect();
   if (wheel_monitor_) {
     wheel_monitor_->Detach();
   }
@@ -1695,6 +2060,17 @@ void AssSidebarView::RemovedFromWidget() {
   views::View::RemovedFromWidget();
 }
 
+void AssSidebarView::VisibilityChanged(views::View *starting_from,
+                                       bool is_visible) {
+  views::View::VisibilityChanged(starting_from, is_visible);
+  if (space_glass_ && is_visible) {
+    InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&AssSidebarView::InvalidateSpaceGlassSurface,
+                                  weak_factory_.GetWeakPtr(), true));
+  }
+}
+
 void AssSidebarView::OnMouseEntered(const ui::MouseEvent &event) {
   views::View::OnMouseEntered(event);
 }
@@ -1704,6 +2080,118 @@ void AssSidebarView::OnMouseExited(const ui::MouseEvent &event) {
   if (compact_hover_ && hover_expanded_) {
     ScheduleHoverHide();
   }
+}
+
+void AssSidebarView::MaybeStartLaunchContentFade() {
+  if (did_launch_fade_ || !content_anchor_) {
+    return;
+  }
+  views::Widget *w = GetWidget();
+  if (!w || !w->IsVisible()) {
+    return;
+  }
+  did_launch_fade_ = true;
+  const char *test_env = std::getenv("ASS_TEST_WINDOW");
+  if ((test_env && std::string_view(test_env) == "invisible") ||
+      !gfx::Animation::ShouldRenderRichAnimation()) {
+    return;
+  }
+  if (!content_anchor_->layer()) {
+    content_anchor_->SetPaintToLayer();
+    content_anchor_->layer()->SetFillsBoundsOpaquely(false);
+  }
+  ui::Layer *layer = content_anchor_->layer();
+  if (!layer) {
+    return;
+  }
+  layer->GetAnimator()->StopAnimatingProperty(
+      ui::LayerAnimationElement::OPACITY);
+  layer->SetOpacity(0.0f);
+  {
+    ui::ScopedLayerAnimationSettings settings(layer->GetAnimator());
+    settings.SetTransitionDuration(base::Milliseconds(300));
+    settings.SetTweenType(gfx::Tween::EASE_OUT_2);
+    layer->SetOpacity(1.0f);
+  }
+  launch_fade_active_ = true;
+  launch_fade_guard_timer_.Start(
+      FROM_HERE, base::Milliseconds(380),
+      base::BindOnce(&AssSidebarView::EnsureLaunchContentOpacityRestored,
+                     weak_factory_.GetWeakPtr()));
+}
+
+void AssSidebarView::EnsureLaunchContentOpacityRestored() {
+  launch_fade_guard_timer_.Stop();
+  if (!launch_fade_active_) {
+    return;
+  }
+  launch_fade_active_ = false;
+  if (content_anchor_ && content_anchor_->layer()) {
+    ui::Layer *layer = content_anchor_->layer();
+    if (layer->opacity() < 1.0f ||
+        layer->GetAnimator()->IsAnimatingProperty(
+            ui::LayerAnimationElement::OPACITY)) {
+      layer->GetAnimator()->StopAnimatingProperty(
+          ui::LayerAnimationElement::OPACITY);
+      layer->SetOpacity(1.0f);
+    }
+  }
+}
+
+void AssSidebarView::OnWidgetVisibilityChanged(views::Widget *widget,
+                                               bool visible) {
+  if (widget != GetWidget()) {
+    return;
+  }
+  if (visible) {
+    MaybeStartLaunchContentFade();
+    if (space_glass_) {
+      InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
+    }
+  } else {
+    window_user_resizing_ = false;
+    EnsureLaunchContentOpacityRestored();
+  }
+}
+
+void AssSidebarView::OnWidgetBoundsChanged(views::Widget *widget,
+                                           const gfx::Rect &new_bounds) {
+  if (widget == GetWidget() && !window_user_resizing_ && space_glass_ &&
+      !new_bounds.IsEmpty() &&
+      (!main_window_glass_synced_ ||
+       last_glass_widget_bounds_ != new_bounds)) {
+    SyncBackdropAndWindowColor(EffectiveChromeColor());
+  }
+}
+
+void AssSidebarView::OnWidgetUserResizeStarted(views::Widget *widget) {
+  if (widget == GetWidget()) {
+    window_user_resizing_ = true;
+  }
+}
+
+void AssSidebarView::OnWidgetUserResizeEnded(views::Widget *widget) {
+  if (widget != GetWidget()) {
+    return;
+  }
+  window_user_resizing_ = false;
+  if (space_glass_) {
+    main_window_glass_synced_ = false;
+    EnsureSpaceGlassSynced();
+    if (!bounds().IsEmpty()) {
+      InvalidateSpaceGlassSurface(/*resync_mac_glass=*/false);
+    }
+  }
+}
+
+void AssSidebarView::OnWidgetDestroying(views::Widget *widget) {
+  window_user_resizing_ = false;
+  EnsureLaunchContentOpacityRestored();
+  if (widget_observation_.IsObservingSource(widget)) {
+    widget_observation_.Reset();
+  }
+  main_window_glass_synced_ = false;
+  last_glass_widget_bounds_ = gfx::Rect();
 }
 
 void AssSidebarView::UpdateHoverMonitor() {
@@ -1755,6 +2243,9 @@ gfx::Rect AssSidebarView::ComputeHoverCardBounds() const {
 
 void AssSidebarView::SetHoverOverlayVisible(bool show) {
   if (!compact_hover_ || horizontal_layout_ || !GetWidget()) {
+    return;
+  }
+  if (show && IsModeAnimating()) {
     return;
   }
   if (show) {
@@ -1848,6 +2339,9 @@ void AssSidebarView::SetExtensionMenuOpen(bool open) {
 }
 
 void AssSidebarView::OnBlockingOverlayClosed() {
+  if (space_glass_) {
+    InvalidateSpaceGlassSurface(/*resync_mac_glass=*/true);
+  }
   if (!compact_hover_ || !hover_expanded_) {
     return;
   }
@@ -1950,7 +2444,7 @@ bool AssSidebarView::AcceleratorPressed(const ui::Accelerator &accelerator) {
         !prefs->GetBoolean(ass_webui::kPrefShortcutCommandBar)) {
       return false;
     }
-    OpenCommandBar("navigate", /*prefill_url=*/false);
+    OpenCommandBar("new_tab", /*prefill_url=*/false);
     return true;
   }
   if (code == ui::VKEY_N && accelerator.IsAltDown()) {
@@ -1964,15 +2458,11 @@ bool AssSidebarView::AcceleratorPressed(const ui::Accelerator &accelerator) {
     return true;
   }
   if (code == ui::VKEY_C && accelerator.IsShiftDown()) {
-    if (ass_webui::CopyActiveTabCleanUrl(browser_)) {
-      ShowToast("Clean URL copied");
-    }
+    ass_webui::CopyActiveTabCleanUrl(browser_);
     return true;
   }
   if (code == ui::VKEY_A && accelerator.IsShiftDown()) {
-    if (ass_webui::CopyActiveTabForAi(browser_)) {
-      ShowToast("Copied page for AI");
-    }
+    ass_webui::CopyActiveTabForAi(browser_);
     return true;
   }
   if (accelerator.IsCtrlDown() &&
@@ -2017,6 +2507,11 @@ void AssSidebarView::BuildLayout() {
     content::WebContents *wc = web_view_->GetWebContents();
     wc->SetDelegate(&web_delegate_);
     AssChromeWebDelegate::LockZoom(wc);
+    web_observer_ = std::make_unique<SidebarWebObserver>(
+        wc, weak_factory_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC)
+    ApplyWebContentsBackground(wc, SK_ColorTRANSPARENT);
+#endif
     ass_webui::AttachBrowserToChromeWebContents(wc, browser_);
     ass_webui::SetOpenCommandBarCallback(
         wc, base::BindRepeating(&AssSidebarView::OpenCommandBar,
@@ -2036,6 +2531,20 @@ void AssSidebarView::BuildLayout() {
     ass_webui::RegisterOpenPopoverCallback(
         browser_, base::BindRepeating(&AssSidebarView::OpenPopover,
                                       weak_factory_.GetWeakPtr()));
+    ass_webui::RegisterOpenScreenMenuCallback(
+        browser_,
+        base::BindRepeating(
+            [](base::WeakPtr<AssSidebarView> self, const std::string &spec_json,
+               int screen_x, int screen_y) {
+              if (!self || !self->browser_) {
+                return;
+              }
+              views::View *anchor = self->parent() ? self->parent() : self.get();
+              AssPopoverWidget::ShowForBrowser(
+                  self->browser_, anchor, gfx::Point(screen_x, screen_y),
+                  self->right_side_, "menu", spec_json, /*from_top_bar=*/false);
+            },
+            weak_factory_.GetWeakPtr()));
     ass_webui::RegisterOpenPeekCallback(
         browser_, base::BindRepeating(&AssSidebarView::OpenPeek,
                                       weak_factory_.GetWeakPtr()));
@@ -2060,6 +2569,104 @@ void AssSidebarView::BuildLayout() {
   resize_handle_ = AddChildView(std::make_unique<ResizeHandleView>(this));
 }
 
+SkColor AssSidebarView::EffectiveChromeColor() const {
+  const SkColor base = blend_chrome_color_.value_or(palette_.chrome);
+#if BUILDFLAG(IS_MAC)
+  if (space_glass_) {
+    // Soft translucent veil across BrowserFrameViewMac + BrowserView +
+    // chrome_backdrop_ over macOS NSGlassEffectView / NSVisualEffectView.
+    return SkColorSetA(base, 44);
+  }
+#endif
+  return base;
+}
+
+void AssSidebarView::EnsureSpaceGlassSynced() {
+  if (!space_glass_ || window_user_resizing_) {
+    return;
+  }
+  views::Widget *w = GetWidget();
+  if (!w) {
+    return;
+  }
+  const gfx::Rect win_bounds = w->GetWindowBoundsInScreen();
+  if (!main_window_glass_synced_ ||
+      (!win_bounds.IsEmpty() && last_glass_widget_bounds_ != win_bounds)) {
+    SyncBackdropAndWindowColor(EffectiveChromeColor());
+  }
+}
+
+void AssSidebarView::OnSidebarFirstVisuallyNonEmptyPaint() {
+  if (!space_glass_) {
+    return;
+  }
+  main_window_glass_synced_ = false;
+  EnsureSpaceGlassSynced();
+}
+
+void AssSidebarView::InvalidateSpaceGlassSurface(bool resync_mac_glass) {
+  if (!space_glass_) {
+    return;
+  }
+  if (resync_mac_glass) {
+    main_window_glass_synced_ = false;
+    SyncBackdropAndWindowColor(EffectiveChromeColor());
+  }
+  if (views::View *p = parent()) {
+    p->SchedulePaint();
+  }
+  if (views::Widget *w = GetWidget()) {
+    if (w->non_client_view() && w->non_client_view()->frame_view()) {
+      w->non_client_view()->frame_view()->SchedulePaint();
+    }
+    if (views::View *root = w->GetRootView()) {
+      root->SchedulePaint();
+    }
+  }
+  SchedulePaint();
+  if (web_view_) {
+    web_view_->SchedulePaint();
+  }
+}
+
+void AssSidebarView::SyncBackdropAndWindowColor(SkColor chrome) {
+  if (chrome_backdrop_ && chrome_backdrop_->layer() &&
+      chrome_backdrop_->layer()->AsSolidColor()) {
+    chrome_backdrop_->layer()->AsSolidColor()->SetColor(
+        SkColor4f::FromColor(space_glass_ ? SK_ColorTRANSPARENT : chrome));
+  }
+#if BUILDFLAG(IS_MAC)
+  if (views::Widget *w = GetWidget()) {
+    if (space_glass_) {
+      const gfx::Rect win_bounds = w->GetWindowBoundsInScreen();
+      if (!win_bounds.IsEmpty()) {
+        const SkColor base_chrome =
+            blend_chrome_color_.value_or(palette_.chrome);
+        const bool is_dark =
+            blend_chrome_color_.has_value()
+                ? (RelativeLuminance(*blend_chrome_color_) <= 0.4)
+                : palette_.dark;
+        SetMainWindowSpaceGlassMac(w->GetNativeWindow(), true, base_chrome,
+                                   is_dark);
+        if (w->IsVisible()) {
+          main_window_glass_synced_ = true;
+          last_glass_widget_bounds_ = win_bounds;
+        } else {
+          main_window_glass_synced_ = false;
+        }
+      } else {
+        main_window_glass_synced_ = false;
+      }
+    } else {
+      SetMainWindowSpaceGlassMac(w->GetNativeWindow(), false, chrome,
+                                 palette_.dark);
+      main_window_glass_synced_ = false;
+      last_glass_widget_bounds_ = gfx::Rect();
+    }
+  }
+#endif
+}
+
 void AssSidebarView::SetBlendChromeColor(std::optional<SkColor> blended) {
   if (blended.has_value()) {
     blend_active_ = true;
@@ -2075,15 +2682,17 @@ void AssSidebarView::SetBlendChromeColor(std::optional<SkColor> blended) {
     return;
   }
   blend_chrome_color_ = blended;
-  const SkColor chrome = blend_chrome_color_.value_or(palette_.chrome);
-  SetBackground(views::CreateSolidBackground(chrome));
+  const SkColor chrome = EffectiveChromeColor();
+  SetBackground(views::CreateSolidBackground(
+      space_glass_ ? SK_ColorTRANSPARENT : chrome));
+  SyncBackdropAndWindowColor(chrome);
   if (web_view_) {
-    web_view_->SetBackground(views::CreateSolidBackground(chrome));
-    if (!blended.has_value()) {
-      if (content::WebContents *wc = web_view_->GetWebContents()) {
-        ApplyWebContentsBackground(wc, chrome);
-      }
+    web_view_->SetBackground(views::CreateSolidBackground(SK_ColorTRANSPARENT));
+#if BUILDFLAG(IS_MAC)
+    if (content::WebContents *wc = web_view_->GetWebContents()) {
+      ApplyWebContentsBackground(wc, SK_ColorTRANSPARENT);
     }
+#endif
   }
   if (hover_overlay_) {
     hover_overlay_->ApplyBlendColor(blended);
@@ -2236,28 +2845,34 @@ void AssSidebarView::RefreshPalette() {
   const SidebarPalette next =
       SidebarPalette::FromPrefsAndTheme(prefs, system_dark, is_otr);
   const bool same_palette =
-      (!had_blend || blend_active_) && palette_.ink == next.ink &&
+      (!had_blend || blend_active_) &&
+      applied_space_glass_ == space_glass_ &&
+      palette_.ink == next.ink &&
       palette_.ground == next.ground && palette_.chrome == next.chrome &&
       palette_.page == next.page && palette_.raised == next.raised &&
       palette_.line == next.line && palette_.radius == next.radius &&
       palette_.dark == next.dark;
-  if (same_palette && GetBackground()) {
+  if (same_palette && GetBackground() &&
+      (!space_glass_ || main_window_glass_synced_)) {
     return;
   }
   const bool color_pair_changed =
       palette_.ink != next.ink || palette_.ground != next.ground ||
-      palette_.dark != next.dark;
+      palette_.dark != next.dark || applied_space_glass_ != space_glass_;
   palette_ = next;
+  applied_space_glass_ = space_glass_;
 
   const SkColor chrome = EffectiveChromeColor();
-  SetBackground(views::CreateSolidBackground(chrome));
+  SetBackground(views::CreateSolidBackground(
+      space_glass_ ? SK_ColorTRANSPARENT : chrome));
+  SyncBackdropAndWindowColor(chrome);
   if (web_view_) {
-    web_view_->SetBackground(views::CreateSolidBackground(chrome));
-    if (!blend_active_) {
-      if (content::WebContents *wc = web_view_->GetWebContents()) {
-        ApplyWebContentsBackground(wc, palette_.chrome);
-      }
+    web_view_->SetBackground(views::CreateSolidBackground(SK_ColorTRANSPARENT));
+#if BUILDFLAG(IS_MAC)
+    if (content::WebContents *wc = web_view_->GetWebContents()) {
+      ApplyWebContentsBackground(wc, SK_ColorTRANSPARENT);
     }
+#endif
   }
   if (hover_overlay_) {
     hover_overlay_->ApplyPalette(palette_);
@@ -2277,6 +2892,9 @@ void AssSidebarView::RefreshPalette() {
       base::AutoReset<bool> theme_guard(&refreshing_widget_theme_, true);
       w->ThemeChanged();
     }
+    if (contents_bg_sync_cb_) {
+      contents_bg_sync_cb_.Run();
+    }
     if (views::View *root = w->GetRootView()) {
       root->SchedulePaint();
     }
@@ -2284,21 +2902,41 @@ void AssSidebarView::RefreshPalette() {
   SchedulePaint();
 }
 
-void AssSidebarView::SyncWebChromeMode() {
+void AssSidebarView::SyncWebChromeMode(bool force) {
+  const ChromeMode effective_mode =
+      (sidebar_w_ > 0.5f)
+          ? ChromeMode::kSidebar
+          : (bar_h_ > 0.5f
+                 ? (horizontal_layout_ ? ChromeMode::kTop
+                                       : ChromeMode::kCollapsed)
+                 : GetChromeMode());
   if (resize_handle_) {
-    resize_handle_->SetVisible(GetChromeMode() == ChromeMode::kSidebar &&
-                               !collapse_anim_.is_animating());
+    const bool show_handle =
+        effective_mode == ChromeMode::kSidebar && !IsModeAnimating();
+    if (resize_handle_->GetVisible() != show_handle) {
+      resize_handle_->SetVisible(show_handle);
+    }
     ReorderChildView(resize_handle_, right_side_ ? 0 : 1);
   }
+  if (!force && last_synced_web_mode_.has_value() &&
+      *last_synced_web_mode_ == effective_mode) {
+    return;
+  }
+  last_synced_web_mode_ = effective_mode;
   if (web_view_ && web_view_->GetWebContents()) {
-    const ChromeMode mode =
-        collapse_anim_.is_animating() ? ChromeMode::kSidebar : GetChromeMode();
     ass_webui::SetChromeModeOverride(
         web_view_->GetWebContents(),
-        mode == ChromeMode::kTop
+        effective_mode == ChromeMode::kTop
             ? "top"
-            : (mode == ChromeMode::kCollapsed ? "collapsed" : "sidebar"));
+            : (effective_mode == ChromeMode::kCollapsed ? "collapsed"
+                                                        : "sidebar"));
     ass_webui::NotifyChromeStateChanged(web_view_->GetWebContents());
+  }
+}
+
+void AssSidebarView::SettleModeSpringsImmediate() {
+  if (IsModeAnimating()) {
+    ApplyCollapsedState(/*animate=*/false);
   }
 }
 
@@ -2312,45 +2950,42 @@ void AssSidebarView::ApplyCollapsedState(bool animate) {
   if (agent_overlay_) {
     agent_overlay_->SetSuppressed(content_fs);
   }
-  UpdateHoverMonitor();
-  const bool rich = animate && gfx::Animation::ShouldRenderRichAnimation();
-  const bool prev_horizontal = was_horizontal_layout_;
-  const bool prev_collapsed = was_collapsed_;
-  was_horizontal_layout_ = horizontal_layout_;
-  was_collapsed_ = collapsed_;
-
-  const bool want_expanded =
-      !horizontal_layout_ && !collapsed_ && !compact_hover_;
-  if (horizontal_layout_) {
-    collapse_anim_.Reset(0.0);
-    if (!rich) {
-      layout_anim_.Reset(1.0);
-    } else if (!prev_horizontal) {
-      layout_anim_.Reset(prev_collapsed ? static_cast<double>(kCollapsedBarHeight) /
-                                              static_cast<double>(kTopChromeHeight)
-                                        : 0.0);
-      layout_anim_.Show();
-    } else {
-      layout_anim_.Reset(1.0);
-    }
-  } else {
-    layout_anim_.Reset(0.0);
-    if (!rich || compact_hover_) {
-      collapse_anim_.Reset(want_expanded ? 1.0 : 0.0);
-    } else {
-      if (prev_horizontal && want_expanded) {
-        collapse_anim_.Reset(0.0);
-      }
-      if (want_expanded) {
-        collapse_anim_.Show();
-      } else {
-        collapse_anim_.Hide();
-      }
-    }
+  if (!compact_hover_ || horizontal_layout_) {
+    DismissHoverOverlayImmediate();
   }
-  SyncWebChromeMode();
+  UpdateHoverMonitor();
+  const bool rich =
+      animate && !content_fs && gfx::Animation::ShouldRenderRichAnimation();
+
+  const float target_sw = TargetSidebarW();
+  const float target_bh = TargetBarH();
+  if (!rich) {
+    sidebar_w_ = target_sw;
+    sidebar_vel_ = 0.0f;
+    bar_h_ = target_bh;
+    bar_vel_ = 0.0f;
+    if (target_bh > 0.5f) {
+      active_bar_full_h_ = target_bh;
+    }
+    spring_timer_.Stop();
+  } else {
+    if (target_bh > 0.5f && sidebar_w_ <= 0.5f) {
+      active_bar_full_h_ = target_bh;
+      if (bar_h_ <= 0.5f) {
+        bar_h_ = 1.0f;
+      }
+    } else if (target_sw > 0.5f && bar_h_ <= 0.5f) {
+      if (sidebar_w_ <= 0.5f) {
+        sidebar_w_ = 1.0f;
+      }
+    }
+    StartSpringIfNeeded();
+  }
+  SyncWebChromeMode(/*force=*/true);
+  const SkColor chrome = EffectiveChromeColor();
+  SyncBackdropAndWindowColor(chrome);
   if (views::View *p = parent()) {
-    p->SetBackground(views::CreateSolidBackground(palette_.chrome));
+    p->SetBackground(views::CreateSolidBackground(chrome));
   }
   PreferredSizeChanged();
   InvalidateLayout();

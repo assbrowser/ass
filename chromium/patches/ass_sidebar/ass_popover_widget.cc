@@ -4,10 +4,15 @@
 #include "chrome/browser/ass_sidebar/ass_popover_widget.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
+#include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 #include "base/task/single_thread_task_runner.h"
@@ -15,12 +20,15 @@
 #include "build/build_config.h"
 #include "chrome/browser/ass_sidebar/ass_peek_mac.h"
 #include "chrome/browser/ass_sidebar/ass_sidebar_view.h"
+#include "chrome/browser/ass_webui/ass_chrome_handler.h"
 #include "chrome/browser/ass_webui/ass_spaces_store.h"
 #include "chrome/browser/ass_webui/ass_webui_controller.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/compositor/layer.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
@@ -72,6 +80,11 @@ LastBlurDismiss &RecentBlurDismiss() {
   return *last;
 }
 
+bool IsInvisibleTestWindowMode() {
+  const char *env_val = std::getenv("ASS_TEST_WINDOW");
+  return env_val && std::string_view(env_val) == "invisible";
+}
+
 } // namespace
 
 void AssPopoverWidget::ShowForBrowser(
@@ -85,7 +98,7 @@ void AssPopoverWidget::ShowForBrowser(
   if (auto it = map.find(browser);
       it != map.end() && it->second && !it->second->closing_ &&
       it->second->kind_ == "space-new" && kind == "space-new") {
-    if (it->second->widget_) {
+    if (it->second->widget_ && !IsInvisibleTestWindowMode()) {
       it->second->widget_->Activate();
     }
     return;
@@ -127,8 +140,26 @@ AssPopoverWidget::AssPopoverWidget(BrowserWindowInterface *browser,
   InitWidget(anchor_screen_pt, sidebar_is_right, kind, param);
 }
 
+AssPopoverWidget::AssPopoverWidget(AssPopoverWidget *parent_popover,
+                                   BrowserWindowInterface *browser,
+                                   views::View *window_anchor,
+                                   const gfx::Point &anchor_screen_pt,
+                                   bool sidebar_is_right,
+                                   const std::string &kind,
+                                   const std::string &param, bool from_top_bar)
+    : browser_(browser), window_anchor_(window_anchor),
+      parent_popover_(parent_popover), from_top_bar_(from_top_bar),
+      is_child_menu_(true) {
+  if (window_anchor_) {
+    anchor_observation_.Observe(window_anchor_);
+  }
+  InitWidget(anchor_screen_pt, sidebar_is_right, kind, param);
+}
+
 AssPopoverWidget::~AssPopoverWidget() {
   closing_ = true;
+  parent_popover_ = nullptr;
+  child_menu_.reset();
   if (kind_ == "space-new" && browser_ && browser_->GetProfile() &&
       browser_->GetProfile()->GetPrefs() &&
       ass_webui::HasDraftSpace(browser_->GetProfile()->GetPrefs())) {
@@ -139,6 +170,8 @@ AssPopoverWidget::~AssPopoverWidget() {
   card_shadow_.reset();
   if (web_view_) {
     if (content::WebContents *wc = web_view_->GetWebContents()) {
+      ass_webui::SetPopoverSiteMenuCallback(wc, {});
+      ass_webui::SetPopoverDismissAllCallback(wc, {});
       wc->SetDelegate(nullptr);
     }
     web_view_->SetWebContents(nullptr);
@@ -153,15 +186,169 @@ AssPopoverWidget::~AssPopoverWidget() {
     widget_->CloseNow();
     widget_.reset();
   }
-  if (AssSidebarView *sidebar = AssSidebarView::FromBrowser(browser_)) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&AssSidebarView::OnBlockingOverlayClosed,
-                       sidebar->GetWeakPtr()));
+  if (!is_child_menu_) {
+    if (AssSidebarView *sidebar = AssSidebarView::FromBrowser(browser_)) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(&AssSidebarView::OnBlockingOverlayClosed,
+                         sidebar->GetWeakPtr()));
+    }
+  }
+}
+
+bool AssPopoverWidget::IsMenuOpen() const {
+  return opening_child_menu_ || (child_menu_ && !child_menu_->closing_);
+}
+
+void AssPopoverWidget::OpenSiteMenu(int rel_x, int rel_y, bool can_clear_data,
+                                    bool focus_first) {
+  if (closing_ || is_child_menu_ || !browser_ || !window_anchor_ || !widget_) {
+    return;
+  }
+  if (IsMenuOpen()) {
+    child_menu_.reset();
+    if (!IsInvisibleTestWindowMode() && widget_) {
+      widget_->Activate();
+    }
+    return;
+  }
+  if (!child_menu_closed_from_parent_at_.is_null() &&
+      (base::TimeTicks::Now() - child_menu_closed_from_parent_at_) <
+          base::Milliseconds(250)) {
+    child_menu_closed_from_parent_at_ = base::TimeTicks();
+    return;
+  }
+  child_menu_closed_from_parent_at_ = base::TimeTicks();
+
+  gfx::Point screen_pt;
+  if (rel_x >= 0 && rel_y >= 0 && web_view_) {
+    screen_pt = gfx::Point(rel_x, rel_y);
+    views::View::ConvertPointToScreen(web_view_, &screen_pt);
+  } else if (display::Screen *screen = display::Screen::Get()) {
+    screen_pt = screen->GetCursorScreenPoint();
+  } else {
+    screen_pt = anchor_screen_pt_;
+  }
+
+  base::DictValue spec;
+  base::ListValue items;
+  auto add_item = [&](const char *label, const char *method, bool disabled,
+                      base::DictValue payload) {
+    base::DictValue item;
+    item.Set("type", "item");
+    item.Set("label", label);
+    item.Set("method", method);
+    if (disabled) {
+      item.Set("disabled", true);
+    }
+    if (!payload.empty()) {
+      item.Set("payload", std::move(payload));
+    }
+    items.Append(std::move(item));
+  };
+  auto add_sep = [&]() {
+    base::DictValue sep;
+    sep.Set("type", "sep");
+    items.Append(std::move(sep));
+  };
+
+  add_item("Clear cookies and site data\xE2\x80\xA6",
+           "ass.chrome.clearSiteData", !can_clear_data, base::DictValue());
+  add_sep();
+  add_item("Manage Extensions", "ass.chrome.openExtensions", false,
+           base::DictValue());
+  add_item("Add Extensions", "ass.chrome.openWebStore", false,
+           base::DictValue());
+  add_sep();
+  base::DictValue settings_payload;
+  settings_payload.Set("page", "settings");
+  settings_payload.Set("query", "#privacy");
+  add_item("All Site Settings", "ass.chrome.openPage", false,
+           std::move(settings_payload));
+
+  spec.Set("items", std::move(items));
+  spec.Set("childMenu", true);
+  if (focus_first) {
+    spec.Set("focusFirst", true);
+  }
+  std::string spec_json;
+  if (!base::JSONWriter::Write(spec, &spec_json)) {
+    return;
+  }
+
+  base::AutoReset<bool> opening_guard(&opening_child_menu_, true);
+  child_menu_ = base::WrapUnique(new AssPopoverWidget(
+      this, browser_, window_anchor_, screen_pt, sidebar_is_right_, "menu",
+      spec_json, from_top_bar_));
+}
+
+void AssPopoverWidget::DismissAll() {
+  if (closing_) {
+    return;
+  }
+  if (is_child_menu_) {
+    dismiss_parent_ = true;
+  } else {
+    child_menu_.reset();
+  }
+  PostDismiss();
+}
+
+void AssPopoverWidget::OnChildMenuClosed(bool dismiss_parent,
+                                           bool restore_parent_focus,
+                                           bool was_blur,
+                                           bool parent_was_active) {
+  if (was_blur && parent_was_active) {
+    child_menu_closed_from_parent_at_ = base::TimeTicks::Now();
+  }
+  child_menu_.reset();
+  if (closing_) {
+    return;
+  }
+  if (dismiss_parent || (was_blur && !parent_was_active)) {
+    dismiss_from_blur_ = !dismiss_parent;
+    PostDismiss();
+    return;
+  }
+  if (restore_parent_focus && widget_ && !IsInvisibleTestWindowMode()) {
+    widget_->Activate();
   }
 }
 
 gfx::Rect AssPopoverWidget::ComputeBoundsForSize(int width, int height) const {
+  if (is_child_menu_) {
+    gfx::Rect bounds_limit;
+    if (display::Screen *screen = display::Screen::Get()) {
+      bounds_limit =
+          screen->GetDisplayNearestPoint(anchor_screen_pt_).work_area();
+    }
+    if (bounds_limit.IsEmpty() && window_anchor_) {
+      bounds_limit = window_anchor_->GetBoundsInScreen();
+    }
+    if (bounds_limit.IsEmpty()) {
+      return gfx::Rect(anchor_screen_pt_.x(), anchor_screen_pt_.y(), width,
+                       height);
+    }
+    const int pop_w =
+        std::min(width, std::max(180, bounds_limit.width() - 16));
+    const int pop_h =
+        std::min(height, std::max(80, bounds_limit.height() - 16));
+    int x = anchor_screen_pt_.x();
+    int y = anchor_screen_pt_.y();
+    if (x + pop_w > bounds_limit.right() - 8) {
+      x = anchor_screen_pt_.x() - pop_w;
+    }
+    if (y + pop_h > bounds_limit.bottom() - 8) {
+      y = anchor_screen_pt_.y() - pop_h;
+    }
+    x = std::clamp(
+        x, bounds_limit.x() + 8,
+        std::max(bounds_limit.x() + 8, bounds_limit.right() - pop_w - 8));
+    y = std::clamp(
+        y, bounds_limit.y() + 8,
+        std::max(bounds_limit.y() + 8, bounds_limit.bottom() - pop_h - 8));
+    return gfx::Rect(x, y, pop_w, pop_h);
+  }
   if (!window_anchor_) {
     return gfx::Rect(anchor_screen_pt_.x(), anchor_screen_pt_.y(), width,
                      height);
@@ -277,14 +464,17 @@ void AssPopoverWidget::InitWidget(const gfx::Point &anchor_screen_pt,
     pop_h = 360;
   } else if (kind == "menu") {
     pop_w = 228;
-    pop_h = 280;
+    pop_h = is_child_menu_ ? 140 : 280;
   }
 
   widget_ = std::make_unique<views::Widget>();
   views::Widget::InitParams params(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET,
       views::Widget::InitParams::TYPE_POPUP);
-  params.parent = window_anchor_->GetWidget()->GetNativeView();
+  params.parent =
+      (is_child_menu_ && parent_popover_ && parent_popover_->widget_)
+          ? parent_popover_->widget_->GetNativeView()
+          : window_anchor_->GetWidget()->GetNativeView();
   params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
   params.activatable = views::Widget::InitParams::Activatable::kYes;
   params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
@@ -347,6 +537,16 @@ void AssPopoverWidget::InitWidget(const gfx::Point &anchor_screen_pt,
   ass_webui::SetPopoverResizeCallback(
       wc, base::BindRepeating(&AssPopoverWidget::ResizeTo,
                               weak_factory_.GetWeakPtr()));
+  if (kind == "site" && !is_child_menu_) {
+    ass_webui::SetPopoverSiteMenuCallback(
+        wc, base::BindRepeating(&AssPopoverWidget::OpenSiteMenu,
+                                weak_factory_.GetWeakPtr()));
+  }
+  if (is_child_menu_) {
+    ass_webui::SetPopoverDismissAllCallback(
+        wc, base::BindRepeating(&AssPopoverWidget::DismissAll,
+                                weak_factory_.GetWeakPtr()));
+  }
 
   views::View *root_ptr = widget_->SetContentsView(std::move(outer));
   if (web_view_->holder()) {
@@ -363,8 +563,12 @@ void AssPopoverWidget::InitWidget(const gfx::Point &anchor_screen_pt,
       r, palette.dark);
 #endif
   RevealConfig reveal_cfg;
-  reveal_cfg.duration = base::Milliseconds(150);
-  reveal_helper_.Prepare(root_ptr, window_anchor_->GetWidget(), reveal_cfg);
+  reveal_cfg.duration = base::Milliseconds(is_child_menu_ ? 120 : 150);
+  views::Widget *lock_parent =
+      (is_child_menu_ && parent_popover_ && parent_popover_->widget_)
+          ? parent_popover_->widget_.get()
+          : window_anchor_->GetWidget();
+  reveal_helper_.Prepare(root_ptr, lock_parent, reveal_cfg);
 
   std::string clean_param = param;
   std::string focus_param;
@@ -391,8 +595,12 @@ void AssPopoverWidget::InitWidget(const gfx::Point &anchor_screen_pt,
   }
 
   shown_at_ = base::TimeTicks::Now();
-  widget_->Show();
-  widget_->Activate();
+  if (IsInvisibleTestWindowMode()) {
+    widget_->ShowInactive();
+  } else {
+    widget_->Show();
+    widget_->Activate();
+  }
   web_view_->RequestFocus();
   wc->Focus();
 }
@@ -432,6 +640,9 @@ void AssPopoverWidget::PostDismiss() {
   if (closing_) {
     return;
   }
+  if (is_child_menu_ && !dismiss_from_blur_ && !dismiss_parent_) {
+    restore_parent_focus_ = true;
+  }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&AssPopoverWidget::Dismiss, weak_factory_.GetWeakPtr()));
@@ -442,6 +653,21 @@ void AssPopoverWidget::Dismiss() {
     return;
   }
   closing_ = true;
+  if (is_child_menu_) {
+    const bool parent_was_active = parent_popover_ && parent_popover_->widget_ &&
+                                   parent_popover_->widget_->IsActive();
+    AssPopoverWidget *parent = parent_popover_;
+    const bool dismiss_parent = dismiss_parent_;
+    const bool restore_focus = restore_parent_focus_;
+    const bool was_blur = dismiss_from_blur_ && activated_once_;
+    parent_popover_ = nullptr;
+    if (parent && !parent->closing_) {
+      parent->OnChildMenuClosed(dismiss_parent, restore_focus, was_blur,
+                                parent_was_active);
+    }
+    return;
+  }
+  child_menu_.reset();
   if (dismiss_from_blur_) {
     LastBlurDismiss &recent = RecentBlurDismiss();
     recent.browser_addr = reinterpret_cast<uintptr_t>(browser_.get());
@@ -461,9 +687,12 @@ void AssPopoverWidget::OnViewIsDeleting(views::View *) {
 void AssPopoverWidget::OnWidgetDestroying(views::Widget *) {
   widget_observation_.Reset();
   reveal_helper_.Reset();
+  child_menu_.reset();
   card_shadow_.reset();
   if (web_view_) {
     if (content::WebContents *wc = web_view_->GetWebContents()) {
+      ass_webui::SetPopoverSiteMenuCallback(wc, {});
+      ass_webui::SetPopoverDismissAllCallback(wc, {});
       wc->SetDelegate(nullptr);
     }
     web_view_->SetWebContents(nullptr);
@@ -486,6 +715,9 @@ void AssPopoverWidget::OnWidgetActivationChanged(views::Widget *, bool active) {
     return;
   }
 #endif
+  if (IsMenuOpen()) {
+    return;
+  }
   if (activated_once_ && !closing_) {
     // When triggered from macOS top menu bar (`Spaces -> Create Space`),
     // NSMenu teardown can bounce focus back to the main window within ~150ms.
@@ -493,7 +725,7 @@ void AssPopoverWidget::OnWidgetActivationChanged(views::Widget *, bool active) {
     // cancelling the live draft Space.
     if (kind_ == "space-new" &&
         (base::TimeTicks::Now() - shown_at_) < base::Milliseconds(260)) {
-      if (widget_) {
+      if (widget_ && !IsInvisibleTestWindowMode()) {
         widget_->Activate();
       }
       return;
@@ -505,6 +737,9 @@ void AssPopoverWidget::OnWidgetActivationChanged(views::Widget *, bool active) {
 
 bool AssPopoverWidget::AcceleratorPressed(const ui::Accelerator &accelerator) {
   if (accelerator.key_code() == ui::VKEY_ESCAPE) {
+    if (is_child_menu_) {
+      restore_parent_focus_ = true;
+    }
     PostDismiss();
     return true;
   }

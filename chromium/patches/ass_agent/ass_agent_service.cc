@@ -682,13 +682,18 @@ const KeySpec* LookupKeySpec(std::string_view name) {
   return nullptr;
 }
 
-std::pair<double, double> ParseViewportDimensions(
-    const std::string& metrics_json) {
+struct ViewportClickMetrics {
   double width = 1280.0;
   double height = 800.0;
+  double doc_offset_x = 0.0;
+  double doc_offset_y = 0.0;
+};
+
+ViewportClickMetrics ParseViewportMetrics(const std::string& metrics_json) {
+  ViewportClickMetrics out;
   auto parsed = base::JSONReader::Read(metrics_json, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_dict()) {
-    return {width, height};
+    return out;
   }
   const base::DictValue& dict = parsed->GetDict();
   for (const char* key :
@@ -698,11 +703,28 @@ std::pair<double, double> ParseViewportDimensions(
       std::optional<double> w = vp->FindDouble("clientWidth");
       std::optional<double> h = vp->FindDouble("clientHeight");
       if (w && h && *w > 0.0 && *h > 0.0) {
-        return {*w, *h};
+        out.width = *w;
+        out.height = *h;
+        break;
       }
     }
   }
-  return {width, height};
+  if (const base::DictValue* vv = dict.FindDict("cssVisualViewport")) {
+    out.doc_offset_x = vv->FindDouble("pageX").value_or(0.0) +
+                       vv->FindDouble("offsetX").value_or(0.0);
+    out.doc_offset_y = vv->FindDouble("pageY").value_or(0.0) +
+                       vv->FindDouble("offsetY").value_or(0.0);
+  } else if (const base::DictValue* lv = dict.FindDict("cssLayoutViewport")) {
+    out.doc_offset_x = lv->FindDouble("pageX").value_or(0.0);
+    out.doc_offset_y = lv->FindDouble("pageY").value_or(0.0);
+  }
+  return out;
+}
+
+std::pair<double, double> ParseViewportDimensions(
+    const std::string& metrics_json) {
+  const ViewportClickMetrics m = ParseViewportMetrics(metrics_json);
+  return {m.width, m.height};
 }
 
 // Ref-counted collector for parallel async `DOM.describeNode` security checks
@@ -815,12 +837,18 @@ void AgentTabTag::TagTab(content::WebContents* web_contents,
                        std::move(on_doc_changed));
 }
 
-void AgentTabTag::ClearAgent(bool keep_owner_program) {
+void AgentTabTag::ClearAgent(bool keep_owner_program, bool keep_shared) {
   agent_id_ = 0;
   if (!keep_owner_program) {
     owner_program_.clear();
+  }
+  if (!keep_shared) {
     explicitly_shared_ = false;
+    shared_with_any_agent_ = false;
+    space_accessible_ = false;
     pinned_origin_.reset();
+  }
+  if (!keep_owner_program && !keep_shared) {
     capturer_handle_.RunAndReset();
   }
 }
@@ -830,6 +858,8 @@ void AgentTabTag::MarkTakenOver() {
   agent_id_ = 0;
   owner_program_.clear();
   explicitly_shared_ = false;
+  shared_with_any_agent_ = false;
+  space_accessible_ = false;
   pinned_origin_.reset();
   capturer_handle_.RunAndReset();
 }
@@ -1576,7 +1606,7 @@ class AssAgentService::AsyncTabWaiter final
 AssAgentService::AssAgentService(Profile* profile)
     : profile_(profile),
       log_task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (profile_) {
@@ -1633,6 +1663,15 @@ bool AssAgentService::IsAgentTab(content::WebContents* web_contents) {
   const auto* tag = AgentTabTag::FromWebContents(web_contents);
   return tag != nullptr && !tag->taken_over() &&
          (tag->agent_id() != 0 || !tag->owner_program().empty());
+}
+
+// static
+bool AssAgentService::IsSharedTab(content::WebContents* web_contents) {
+  if (!web_contents) {
+    return false;
+  }
+  const auto* tag = AgentTabTag::FromWebContents(web_contents);
+  return tag != nullptr && !tag->taken_over() && tag->explicitly_shared();
 }
 
 // static
@@ -1868,6 +1907,68 @@ base::WeakPtr<AssAgentService> AssAgentService::GetWeakPtr() {
   return weak_factory_.GetWeakPtr();
 }
 
+bool AssAgentService::HasActiveConnection(uint64_t agent_id) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return agent_id != 0 && connections_.contains(agent_id);
+}
+
+bool AssAgentService::CanAgentAccessTab(uint64_t agent_id,
+                                        content::WebContents* wc,
+                                        const AgentTabTag* tag) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto it = connections_.find(agent_id);
+  if (it == connections_.end() || !it->second->approved || it->second->paused) {
+    return false;
+  }
+  if (!it->second->is_internal_replay && !IsEnabled()) {
+    return false;
+  }
+  if (!wc || !tag || tag->taken_over() ||
+      taken_over_tabs_.contains(tag->tab_id())) {
+    return false;
+  }
+  if (tag->agent_id() == agent_id) {
+    if (!tag->explicitly_shared() && !IsIsolatedHeadlessWorker()) {
+      const auto& hooks = GetAgentSpaceHooks();
+      if (profile_ && hooks.get_tab_space_id &&
+          hooks.is_space_allowed_for_agents) {
+        const std::string sp = hooks.get_tab_space_id.Run(wc);
+        if (!sp.empty() && !hooks.is_space_allowed_for_agents.Run(profile_, sp)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  if (tag->agent_id() != 0 && connections_.contains(tag->agent_id())) {
+    return false;
+  }
+  const GURL committed = wc->GetLastCommittedURL();
+  const GURL effective =
+      (committed.is_valid() && !committed.is_empty()) ? committed
+                                                      : wc->GetVisibleURL();
+  if (!IsAllowedWebUrl(effective) || !IsUrlAllowedForAgent(agent_id, effective)) {
+    return false;
+  }
+  if (tag->explicitly_shared()) {
+    if (tag->pinned_origin().has_value() &&
+        url::Origin::Create(effective) != *tag->pinned_origin()) {
+      return false;
+    }
+    return tag->shared_with_any_agent() || tag->owner_program().empty() ||
+           tag->owner_program() == it->second->peer_program;
+  }
+  if (tag->space_accessible() && !IsIsolatedHeadlessWorker()) {
+    const auto& hooks = GetAgentSpaceHooks();
+    if (profile_ && !profile_->IsOffTheRecord() && hooks.get_tab_space_id &&
+        hooks.is_space_allowed_for_agents) {
+      const std::string sp = hooks.get_tab_space_id.Run(wc);
+      return !sp.empty() && hooks.is_space_allowed_for_agents.Run(profile_, sp);
+    }
+  }
+  return false;
+}
+
 bool AssAgentService::CheckAccess(uint64_t agent_id,
                                   std::optional<uint32_t> tab_id) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1887,19 +1988,7 @@ bool AssAgentService::CheckAccess(uint64_t agent_id,
       return false;
     }
     const auto* tag = AgentTabTag::FromWebContents(wc);
-    if (!tag || tag->agent_id() != agent_id || tag->taken_over()) {
-      return false;
-    }
-    if (!tag->explicitly_shared() && !IsIsolatedHeadlessWorker()) {
-      const auto& hooks = GetAgentSpaceHooks();
-      if (profile_ && hooks.get_tab_space_id &&
-          hooks.is_space_allowed_for_agents) {
-        const std::string sp = hooks.get_tab_space_id.Run(wc);
-        if (!sp.empty() && !hooks.is_space_allowed_for_agents.Run(profile_, sp)) {
-          return false;
-        }
-      }
-    }
+    return CanAgentAccessTab(agent_id, wc, tag);
   }
   return true;
 }
@@ -2467,18 +2556,36 @@ void AssAgentService::ReattachTabsForProgram(uint64_t agent_id,
     return;
   }
   const auto& hooks = GetAgentSpaceHooks();
+  bool reattached_any = false;
   for (auto& [tab_id, weak_wc] : tab_index_) {
     if (!weak_wc || taken_over_tabs_.contains(tab_id)) {
       continue;
     }
     auto* tag = AgentTabTag::FromWebContents(weak_wc.get());
-    if (!tag || tag->taken_over() || tag->owner_program() != peer_program) {
+    if (!tag || tag->taken_over()) {
+      continue;
+    }
+    const bool matches_prog =
+        !tag->owner_program().empty() && tag->owner_program() == peer_program;
+    const bool matches_shared =
+        tag->explicitly_shared() &&
+        (tag->shared_with_any_agent() || matches_prog ||
+         tag->owner_program().empty());
+    if (!matches_prog && !matches_shared) {
       continue;
     }
     const uint64_t old_agent_id = tag->agent_id();
     // Never steal a tab that is currently owned by a live connection!
     if (old_agent_id != 0 && old_agent_id != agent_id &&
         connections_.contains(old_agent_id)) {
+      continue;
+    }
+    const GURL committed = weak_wc->GetLastCommittedURL();
+    const GURL effective =
+        (committed.is_valid() && !committed.is_empty())
+            ? committed
+            : weak_wc->GetVisibleURL();
+    if (!effective.is_empty() && !IsUrlAllowedForAgent(agent_id, effective)) {
       continue;
     }
     // Do not re-attach non-explicitly-shared tabs in Spaces that no longer
@@ -2490,7 +2597,7 @@ void AssAgentService::ReattachTabsForProgram(uint64_t agent_id,
         continue;
       }
     }
-    tag->RebindAgent(agent_id);
+    tag->RebindAgent(agent_id, peer_program);
     // Re-key cached snapshots from old_agent_id (or 0 when disconnected) to
     // the reconnected agent_id so `@eN` refs survive across CLI commands!
     for (uint64_t prev_key : {old_agent_id, static_cast<uint64_t>(0)}) {
@@ -2505,6 +2612,10 @@ void AssAgentService::ReattachTabsForProgram(uint64_t agent_id,
       }
     }
     EnsureCdpSessionForTab(tab_id);
+    reattached_any = true;
+  }
+  if (reattached_any) {
+    NotifyTabsChanged();
   }
 }
 
@@ -2538,19 +2649,30 @@ uint32_t AssAgentService::TagTabForAgent(content::WebContents* web_contents,
 uint32_t AssAgentService::ShareTabWithAgent(content::WebContents* web_contents,
                                             uint64_t agent_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!web_contents || !CheckAccess(agent_id, std::nullopt)) {
+  if (!web_contents || !IsEnabled()) {
     return 0;
   }
-  const GURL url = web_contents->GetLastCommittedURL();
-  if (!IsAllowedWebUrl(url) || !IsUrlAllowedForAgent(agent_id, url)) {
+  if (agent_id != 0 && !CheckAccess(agent_id, std::nullopt)) {
     return 0;
   }
-  if (CountAgentTabs(agent_id) >= MaxTabsForScope()) {
+  const GURL committed = web_contents->GetLastCommittedURL();
+  const GURL url =
+      (committed.is_valid() && !committed.is_empty())
+          ? committed
+          : web_contents->GetVisibleURL();
+  if (!IsAllowedWebUrl(url) ||
+      (agent_id != 0 ? !IsUrlAllowedForAgent(agent_id, url)
+                     : !IsUrlAllowedForScope(url))) {
     return 0;
   }
-  // Never steal a tab that is already actively owned by another agent.
+  if (agent_id != 0 && CountAgentTabs(agent_id) >= kMaxTabsPerAgent) {
+    return 0;
+  }
+  // Never steal a tab that is already actively owned by another live agent.
   if (auto* existing = AgentTabTag::FromWebContents(web_contents)) {
-    if (existing->agent_id() != 0 && !existing->taken_over()) {
+    if (existing->agent_id() != 0 && !existing->taken_over() &&
+        connections_.contains(existing->agent_id()) &&
+        existing->agent_id() != agent_id) {
       return 0;
     }
     const uint32_t old_tab_id = existing->tab_id();
@@ -2559,27 +2681,129 @@ uint32_t AssAgentService::ShareTabWithAgent(content::WebContents* web_contents,
     InvalidateSnapshotsForTab(old_tab_id);
     web_contents->RemoveUserData(AgentTabTag::UserDataKey());
   }
-  uint32_t tab_id = TagTabForAgent(web_contents, agent_id);
-  if (tab_id != 0) {
-    // If this tab lives in a Space where agents are NOT generally allowed (e.g.
-    // Personal Space), mark it explicitly shared and pin it strictly to the
-    // shared origin so the agent cannot pivot to other logged-in origins in the
-    // human's Personal StoragePartition.
-    const auto& hooks = GetAgentSpaceHooks();
-    bool space_allows = false;
-    if (profile_ && hooks.get_tab_space_id && hooks.is_space_allowed_for_agents) {
-      const std::string sp = hooks.get_tab_space_id.Run(web_contents);
-      space_allows = !sp.empty() && hooks.is_space_allowed_for_agents.Run(profile_, sp);
-    }
-    if (!space_allows) {
-      if (auto* tag = AgentTabTag::FromWebContents(web_contents)) {
-        tag->SetExplicitlyShared(url::Origin::Create(url));
+  std::string owner_prog;
+  bool share_with_any = false;
+  if (agent_id == 0) {
+    std::string sole_prog;
+    size_t approved_grants = 0;
+    for (const auto& [prog, grant] : client_grants_) {
+      if (grant.approved && !grant.paused) {
+        sole_prog = prog;
+        ++approved_grants;
       }
     }
-    EnsureCdpSessionForTab(tab_id);
+    if (approved_grants == 1) {
+      owner_prog = sole_prog;
+    }
+    // Explicit user share in the tab menu works immediately with transient
+    // `ass` CLI commands and future approved MCP clients without waiting on an
+    // open socket at click time.
+    share_with_any = true;
+  }
+  uint32_t tab_id = TagTabForAgent(web_contents, agent_id);
+  if (tab_id != 0) {
+    if (auto* tag = AgentTabTag::FromWebContents(web_contents)) {
+      if (!owner_prog.empty()) {
+        tag->RebindAgent(agent_id, owner_prog);
+      }
+      tag->SetSharedWithAnyAgent(share_with_any);
+      // If this tab lives in a Space where agents are NOT generally allowed
+      // (e.g. Personal Space), pin it strictly to the shared origin so the
+      // agent cannot pivot across the human's Personal StoragePartition.
+      const auto& hooks = GetAgentSpaceHooks();
+      bool space_allows = false;
+      if (profile_ && hooks.get_tab_space_id &&
+          hooks.is_space_allowed_for_agents) {
+        const std::string sp = hooks.get_tab_space_id.Run(web_contents);
+        space_allows =
+            !sp.empty() && hooks.is_space_allowed_for_agents.Run(profile_, sp);
+      }
+      tag->SetExplicitlyShared(
+          space_allows ? std::nullopt
+                       : std::optional<url::Origin>(url::Origin::Create(url)));
+    }
+    if (agent_id != 0) {
+      EnsureCdpSessionForTab(tab_id);
+    }
+    NotifyTabsChanged();
     AppendAuditLog(agent_id, "share_tab", tab_id, url.spec(), "shared");
   }
   return tab_id;
+}
+
+void AssAgentService::UnshareTabWithAgent(content::WebContents* web_contents) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!web_contents) {
+    return;
+  }
+  if (auto tid = GetTabId(web_contents)) {
+    TakeOverTab(*tid);
+  }
+}
+
+uint32_t AssAgentService::EnsureSpaceAccessibleTab(
+    content::WebContents* web_contents) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!web_contents || !IsEnabled()) {
+    return 0;
+  }
+  if (auto* existing = AgentTabTag::FromWebContents(web_contents)) {
+    if (existing->taken_over() || taken_over_tabs_.contains(existing->tab_id())) {
+      return 0;
+    }
+    existing->SetSpaceAccessible(true);
+    tab_index_[existing->tab_id()] = web_contents->GetWeakPtr();
+    return existing->tab_id();
+  }
+  uint32_t tab_id = next_tab_id_++;
+  if (tab_id == 0) {
+    tab_id = next_tab_id_++;
+  }
+  AgentTabTag::TagTab(
+      web_contents, tab_id, 0, std::string(),
+      base::BindRepeating(&AssAgentService::OnTabDocumentChanged,
+                          weak_factory_.GetWeakPtr(), tab_id));
+  if (auto* tag = AgentTabTag::FromWebContents(web_contents)) {
+    tag->SetSpaceAccessible(true);
+  }
+  tab_index_[tab_id] = web_contents->GetWeakPtr();
+  return tab_id;
+}
+
+bool AssAgentService::EnsureTabBoundForAgent(uint64_t agent_id,
+                                             uint32_t tab_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CheckAccess(agent_id, tab_id)) {
+    return false;
+  }
+  content::WebContents* wc = FindWebContentsByTabId(tab_id);
+  auto* tag = wc ? AgentTabTag::FromWebContents(wc) : nullptr;
+  if (!wc || !tag) {
+    return false;
+  }
+  if (tag->agent_id() != agent_id) {
+    const uint64_t old_agent_id = tag->agent_id();
+    std::string prog;
+    if (auto it = connections_.find(agent_id); it != connections_.end()) {
+      prog = it->second->peer_program;
+    }
+    tag->RebindAgent(agent_id, prog);
+    for (uint64_t prev_key : {old_agent_id, static_cast<uint64_t>(0)}) {
+      if (prev_key == agent_id) {
+        continue;
+      }
+      auto sit = snapshots_.find({prev_key, tab_id});
+      if (sit != snapshots_.end() &&
+          !snapshots_.contains({agent_id, tab_id})) {
+        CachedTabSnapshot moved = std::move(sit->second);
+        snapshots_.erase(sit);
+        snapshots_[{agent_id, tab_id}] = std::move(moved);
+      }
+    }
+    EnsureCdpSessionForTab(tab_id);
+    NotifyTabsChanged();
+  }
+  return true;
 }
 
 content::WebContents* AssAgentService::FindWebContentsByTabId(
@@ -3739,7 +3963,7 @@ void AssAgentService::DispatchToolCall(uint64_t agent_id,
         "a consequential action approval is pending on this tab; wait for the person");
     return;
   }
-  if (!CheckAccess(agent_id, tab_id)) {
+  if (!CheckAccess(agent_id, tab_id) || !EnsureTabBoundForAgent(agent_id, tab_id)) {
     AppendAuditLog(agent_id, tool, tab_id, std::string(), "no_such_tab");
     SendFailedReply(agent_id, id_json, "no such tab");
     return;
@@ -4949,13 +5173,13 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                       "that element is not shown where it can be clicked");
                                   return;
                                 }
-                                auto [vp_w, vp_h] =
-                                    ParseViewportDimensions(metrics_json);
+                                const ViewportClickMetrics metrics =
+                                    ParseViewportMetrics(metrics_json);
                                 double x = 0.0;
                                 double y = 0.0;
                                 if (!ass_agent_compute_click_point(
                                         quads_json.data(), quads_json.size(),
-                                        vp_w, vp_h, &x, &y)) {
+                                        metrics.width, metrics.height, &x, &y)) {
                                   self->AppendAuditLog(agent_id, "tab_click",
                                                        tab_id, snap_url,
                                                        "not_shown");
@@ -4964,15 +5188,21 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                       "that element is not shown where it can be clicked");
                                   return;
                                 }
-                                // Use identical rounded integer coordinates for
-                                // hit-testing and mouse dispatch.
+                                // `DOM.getContentQuads` and `Input.dispatchMouseEvent`
+                                // operate in visual viewport coordinates, whereas
+                                // `DOM.getNodeForLocation` expects document coords
+                                // (`viewport + scroll/visual offset`).
                                 const int click_x =
                                     static_cast<int>(std::lround(x));
                                 const int click_y =
                                     static_cast<int>(std::lround(y));
+                                const int loc_x = static_cast<int>(std::lround(
+                                    x + metrics.doc_offset_x));
+                                const int loc_y = static_cast<int>(std::lround(
+                                    y + metrics.doc_offset_y));
                                 base::DictValue loc_params;
-                                loc_params.Set("x", click_x);
-                                loc_params.Set("y", click_y);
+                                loc_params.Set("x", loc_x);
+                                loc_params.Set("y", loc_y);
                                 loc_params.Set("includeUserAgentShadowDOM",
                                                false);
                                 loc_params.Set("ignorePointerEventsNone", true);
@@ -5258,6 +5488,7 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                      uint64_t snap_doc_gen,
                                                      std::string snap_url,
                                                      bool hitl_approved,
+                                                     int click_x, int click_y,
                                                      base::OnceClosure proceed,
                                                      bool desc_ok,
                                                      std::string desc_json) {
@@ -5285,6 +5516,20 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                           agent_id, id_json,
                                                           "that element could not be classified; agents cannot click it");
                                                       return;
+                                                    }
+                                                    bool hit_is_pseudo = false;
+                                                    if (auto dp = base::JSONReader::Read(
+                                                            desc_json,
+                                                            base::JSON_PARSE_RFC);
+                                                        dp && dp->is_dict()) {
+                                                      if (const auto* n =
+                                                              dp->GetDict().FindDict(
+                                                                  "node")) {
+                                                        hit_is_pseudo =
+                                                            n->FindString(
+                                                                "pseudoType") !=
+                                                            nullptr;
+                                                      }
                                                     }
                                                     ScopedAgentBytes refusal;
                                                     if (ass_agent_classify_hit_node(
@@ -5325,6 +5570,9 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                int32_t
                                                                    element_ref,
                                                                int hit_backend_id,
+                                                               bool hit_is_pseudo,
+                                                               int click_x,
+                                                               int click_y,
                                                                uint64_t
                                                                    snap_doc_gen,
                                                                std::string
@@ -5379,6 +5627,9 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                          int32_t
                                                                              element_ref,
                                                                          int hit_backend_id,
+                                                                         bool hit_is_pseudo,
+                                                                         int click_x,
+                                                                         int click_y,
                                                                          int iso_ctx_id,
                                                                          uint64_t
                                                                              snap_doc_gen,
@@ -5461,6 +5712,9 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                                        snap_url,
                                                                                    int32_t element_ref,
                                                                                    bool hitl_approved,
+                                                                                   bool hit_is_pseudo,
+                                                                                   int click_x,
+                                                                                   int click_y,
                                                                                    std::string
                                                                                        target_oid,
                                                                                    base::OnceClosure
@@ -5516,7 +5770,8 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                                     }
                                                                                   }
                                                                                   if (hit_oid
-                                                                                          .empty()) {
+                                                                                          .empty() &&
+                                                                                      !hit_is_pseudo) {
                                                                                     self->SendFailedReply(
                                                                                         agent_id,
                                                                                         id_json,
@@ -5532,12 +5787,27 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                                       args;
                                                                                   base::DictValue
                                                                                       arg0;
-                                                                                  arg0.Set(
-                                                                                      "objectId",
-                                                                                      hit_oid);
+                                                                                  if (!hit_oid.empty()) {
+                                                                                    arg0.Set(
+                                                                                        "objectId",
+                                                                                        hit_oid);
+                                                                                  } else {
+                                                                                    arg0.Set(
+                                                                                        "value",
+                                                                                        base::Value());
+                                                                                  }
                                                                                   args.Append(
                                                                                       std::move(
                                                                                           arg0));
+                                                                                  base::DictValue arg1;
+                                                                                  arg1.Set("value", click_x);
+                                                                                  args.Append(std::move(arg1));
+                                                                                  base::DictValue arg2;
+                                                                                  arg2.Set("value", click_y);
+                                                                                  args.Append(std::move(arg2));
+                                                                                  base::DictValue arg3;
+                                                                                  arg3.Set("value", hit_is_pseudo);
+                                                                                  args.Append(std::move(arg3));
                                                                                   call_params.Set(
                                                                                       "arguments",
                                                                                       std::move(
@@ -5547,9 +5817,40 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                                       true);
                                                                                   call_params.Set(
                                                                                       "functionDeclaration",
-                                                                                      "function(hit) {"
+                                                                                      "function(hitArg, cx, cy, allowPseudoFallback) {"
+                                                                                      " const containsInTree = (root, node) => {"
+                                                                                      "   if (!root || !node) return false;"
+                                                                                      "   if (root === node || Node.prototype.contains.call(root, node)) return true;"
+                                                                                      "   let cur = node;"
+                                                                                      "   while (cur) {"
+                                                                                      "     const r = Node.prototype.getRootNode.call(cur);"
+                                                                                      "     if (r && r.host) {"
+                                                                                      "       cur = r.host;"
+                                                                                      "       if (cur === root || Node.prototype.contains.call(root, cur)) return true;"
+                                                                                      "     } else { break; }"
+                                                                                      "   }"
+                                                                                      "   return false;"
+                                                                                      " };"
+                                                                                      " const isInvisiblePointerNone = (node) => {"
+                                                                                      "   if (!node || node.nodeType !== 1) return false;"
+                                                                                      "   const cs = getComputedStyle(node);"
+                                                                                      "   if (!cs || cs.pointerEvents !== 'none') return false;"
+                                                                                      "   if (parseFloat(cs.opacity || '1') === 0 || cs.visibility !== 'visible') return true;"
+                                                                                      "   const bg = cs.backgroundColor || '';"
+                                                                                      "   const transparentBg = !bg || bg === 'transparent' || /rgba\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0(?:\\.0+)?\\s*\\)/.test(bg);"
+                                                                                      "   const hasBorder = (parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderRightWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.borderLeftWidth)||0) > 0;"
+                                                                                      "   const hasContent = (node.innerText || '').trim().length > 0 || Boolean(node.querySelector && node.querySelector('img,svg,canvas,video,input,textarea,select'));"
+                                                                                      "   return transparentBg && (!cs.backgroundImage || cs.backgroundImage === 'none') && !hasBorder && !hasContent;"
+                                                                                      " };"
+                                                                                      " const ptHit = document.elementFromPoint(cx, cy);"
+                                                                                      " let hit = hitArg;"
+                                                                                      " if (!hit && allowPseudoFallback) hit = ptHit;"
                                                                                       " if (!hit) return JSON.stringify({covered:true});"
-                                                                                      " const ok = (this === hit) || (Node.prototype.contains.call(this, hit));"
+                                                                                      " let ok = containsInTree(this, hit);"
+                                                                                      " if (!ok && isInvisiblePointerNone(hit) && ptHit && containsInTree(this, ptHit)) {"
+                                                                                      "   hit = ptHit;"
+                                                                                      "   ok = true;"
+                                                                                      " }"
                                                                                       " if (!ok) return JSON.stringify({covered:true});"
                                                                                       " const lbl = (hit.closest ? hit.closest('label') : null) || (this.closest ? this.closest('label') : null);"
                                                                                       " const ctrl = lbl && lbl.control ? lbl.control : null;"
@@ -5769,6 +6070,9 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                                 snap_url,
                                                                                 element_ref,
                                                                                 hitl_approved,
+                                                                                hit_is_pseudo,
+                                                                                click_x,
+                                                                                click_y,
                                                                                 target_oid,
                                                                                 std::move(
                                                                                     proceed));
@@ -5779,6 +6083,13 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                               verify_with_hit)
                                                                               .Run(true,
                                                                                    t_json);
+                                                                          return;
+                                                                        }
+                                                                        if (hit_is_pseudo) {
+                                                                          std::move(
+                                                                              verify_with_hit)
+                                                                              .Run(false,
+                                                                                   std::string());
                                                                           return;
                                                                         }
                                                                         base::DictValue
@@ -5804,6 +6115,9 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                                       tab_id,
                                                                       element_ref,
                                                                       hit_backend_id,
+                                                                      hit_is_pseudo,
+                                                                      click_x,
+                                                                      click_y,
                                                                       iso_ctx_id,
                                                                       snap_doc_gen,
                                                                       snap_url,
@@ -5815,6 +6129,8 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                             id_json, tab_id,
                                                             element_ref,
                                                             hit_backend_id,
+                                                            hit_is_pseudo,
+                                                            click_x, click_y,
                                                             snap_doc_gen,
                                                             snap_url,
                                                             hitl_approved,
@@ -5825,6 +6141,7 @@ void AssAgentService::HandleToolClick(uint64_t agent_id,
                                                   tab_id, element_ref,
                                                   hit_backend_id, snap_doc_gen,
                                                   snap_url, hitl_approved,
+                                                  click_x, click_y,
                                                   std::move(dispatch_click)));
                                         },
                                         self, agent_id, id_json, tab_id,
@@ -7736,7 +8053,10 @@ void AssAgentService::CloseConnection(uint64_t agent_id, bool keep_tabs) {
       if (!preserve_session) {
         recorded_actions_.erase(tab_id);
       }
-      tag->ClearAgent(/*keep_owner_program=*/preserve_session);
+      const bool keep_shared_or_space =
+          keep_tabs && (tag->explicitly_shared() || tag->space_accessible());
+      tag->ClearAgent(/*keep_owner_program=*/preserve_session,
+                      /*keep_shared=*/keep_shared_or_space);
     }
   }
   if (removed_handoffs > 0 || removed_actions > 0) {

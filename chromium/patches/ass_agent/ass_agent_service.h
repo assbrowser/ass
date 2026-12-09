@@ -170,18 +170,28 @@ class AgentTabTag : public content::WebContentsUserData<AgentTabTag>,
   uint32_t tab_id() const { return tab_id_; }
   uint64_t agent_id() const { return agent_id_; }
   const std::string& owner_program() const { return owner_program_; }
-  void RebindAgent(uint64_t agent_id) { agent_id_ = agent_id; }
+  void RebindAgent(uint64_t agent_id,
+                   const std::string& owner_program = std::string()) {
+    agent_id_ = agent_id;
+    if (!owner_program.empty() && owner_program_.empty()) {
+      owner_program_ = owner_program;
+    }
+  }
   uint64_t doc_generation() const { return doc_generation_; }
   bool taken_over() const { return taken_over_; }
   bool seen_on_screen() const { return seen_on_screen_; }
   bool explicitly_shared() const { return explicitly_shared_; }
+  bool shared_with_any_agent() const { return shared_with_any_agent_; }
+  bool space_accessible() const { return space_accessible_; }
   const std::optional<url::Origin>& pinned_origin() const {
     return pinned_origin_;
   }
-  void SetExplicitlyShared(const url::Origin& origin) {
+  void SetExplicitlyShared(std::optional<url::Origin> origin) {
     explicitly_shared_ = true;
-    pinned_origin_ = origin;
+    pinned_origin_ = std::move(origin);
   }
+  void SetSharedWithAnyAgent(bool shared) { shared_with_any_agent_ = shared; }
+  void SetSpaceAccessible(bool accessible) { space_accessible_ = accessible; }
   void MarkRefusedNewTab() { refused_new_tab_ = true; }
   bool ConsumeRefusedNewTab() {
     bool was = refused_new_tab_;
@@ -189,7 +199,7 @@ class AgentTabTag : public content::WebContentsUserData<AgentTabTag>,
     return was;
   }
 
-  void ClearAgent(bool keep_owner_program = false);
+  void ClearAgent(bool keep_owner_program = false, bool keep_shared = false);
   void MarkTakenOver();
 
   // content::WebContentsObserver:
@@ -216,6 +226,8 @@ class AgentTabTag : public content::WebContentsUserData<AgentTabTag>,
   bool seen_on_screen_ = false;
   bool refused_new_tab_ = false;
   bool explicitly_shared_ = false;
+  bool shared_with_any_agent_ = false;
+  bool space_accessible_ = false;
   std::optional<url::Origin> pinned_origin_;
   base::RepeatingClosure on_doc_changed_;
   base::ScopedClosureRunner capturer_handle_;
@@ -332,6 +344,7 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
   static bool IsAllowedWebUrl(const GURL& url);
   static bool IsLoopbackWebUrl(const GURL& url);
   static bool IsAgentTab(content::WebContents* web_contents);
+  static bool IsSharedTab(content::WebContents* web_contents);
   static std::optional<uint32_t> GetTabId(content::WebContents* web_contents);
 
   void AddObserver(Observer* observer);
@@ -389,6 +402,13 @@ class AssAgentService : public KeyedService, public BrowserCollectionObserver {
                           uint64_t agent_id);
   uint32_t ShareTabWithAgent(content::WebContents* web_contents,
                              uint64_t agent_id);
+  void UnshareTabWithAgent(content::WebContents* web_contents);
+  bool HasActiveConnection(uint64_t agent_id) const;
+  bool CanAgentAccessTab(uint64_t agent_id,
+                         content::WebContents* web_contents,
+                         const AgentTabTag* tag) const;
+  uint32_t EnsureSpaceAccessibleTab(content::WebContents* web_contents);
+  bool EnsureTabBoundForAgent(uint64_t agent_id, uint32_t tab_id);
   content::WebContents* FindWebContentsByTabId(uint32_t tab_id) const;
   size_t CountAgentTabs(uint64_t agent_id) const;
   void TakeOverTab(uint32_t tab_id);

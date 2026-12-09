@@ -198,10 +198,26 @@ inline constexpr char kPrefProfilePasswordsJson[] =
 inline constexpr char kPrefPinnedItems[] = "ass.tabs.pinned";
 inline constexpr char kPrefArchivedTabs[] = "ass.tabs.archived";
 inline constexpr char kPrefAirTrafficRules[] = "ass.spaces.air_traffic_rules";
+inline constexpr char kPrefAirTrafficDefaultTarget[] =
+    "ass.spaces.air_traffic_default_target";
+inline constexpr char kPrefDismissedDownloads[] =
+    "ass.downloads.dismissed_ids";
+inline constexpr char kPrefLittleAssBounds[] = "ass.peek.little_bounds";
 inline constexpr char kPrefExtensionsAllowMv2[] = "ass.extensions.allow_mv2";
 inline constexpr char kPrefSessionSnapshot[] = "ass.session.snapshot";
 inline constexpr char kPrefSessionCrashTimestamps[] =
     "ass.session.crash_timestamps";
+
+// Resolves a specific Space's 2-color pair (`ink`, `ground`) and optional
+// accent overrides (`art_ink`, `button`), falling back to profile defaults
+// when the Space inherits theme.
+bool ResolveEffectiveThemeColorsForSpace(const PrefService *prefs,
+                                         std::string_view space_id,
+                                         std::string *ink_out,
+                                         std::string *ground_out,
+                                         bool is_off_the_record = false,
+                                         std::string *art_ink_out = nullptr,
+                                         std::string *button_out = nullptr);
 
 // Resolves the effective active Space's 2-color pair (`ink`, `ground`) and
 // optional accent overrides (`art_ink`, `button`), falling back to base
@@ -280,6 +296,12 @@ void RegisterOpenPopoverCallback(
     base::RepeatingCallback<void(const std::string &, const std::string &, int,
                                  int)>
         cb);
+void RegisterOpenScreenMenuCallback(
+    BrowserWindowInterface *browser,
+    base::RepeatingCallback<void(const std::string &, int, int)> cb);
+void OpenScreenMenuForBrowser(BrowserWindowInterface *browser,
+                              const std::string &spec_json, int screen_x,
+                              int screen_y);
 void RegisterOpenPeekCallback(BrowserWindowInterface *browser,
                               base::RepeatingCallback<void(const GURL &)> cb);
 void RegisterOpenMruCallback(BrowserWindowInterface *browser,

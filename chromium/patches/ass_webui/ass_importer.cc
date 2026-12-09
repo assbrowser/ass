@@ -35,8 +35,8 @@ namespace {
 // Existing Chromium DB tag accepted by sql/histograms.xml consteval check.
 inline constexpr sql::Database::Tag kImporterDbTag{"FirefoxImporter"};
 constexpr size_t kMaxImportBytes = 16 * 1024 * 1024;
-constexpr size_t kMaxBookmarksPerImport = 2000;
-constexpr size_t kMaxHistoryPerImport = 500;
+constexpr size_t kMaxBookmarksPerImport = 10000;
+constexpr size_t kMaxHistoryPerImport = 2000;
 constexpr double kCoreDataEpochOffsetSeconds = 978307200.0;
 
 base::FilePath ResolveHomeDir() {

@@ -466,6 +466,87 @@ fn parse_cli_args(args: &[String]) -> Result<UpdaterCliArgs, String> {
     })
 }
 
+fn posix_shell_quote(s: &str) -> Result<String, String> {
+    if s.is_empty() || s.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r') {
+        return Err("refusing control character in privileged swap path".to_string());
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    Ok(out)
+}
+
+fn can_prompt_admin_for_applications(parent: &Path) -> bool {
+    parent == Path::new("/Applications")
+        && env::var("ASS_TEST_WINDOW").as_deref() != Ok("invisible")
+}
+
+fn run_privileged_shell(script: &str) -> Result<(), String> {
+    let apple_escaped = script.replace('\\', "\\\\").replace('"', "\\\"");
+    let expr = format!("do shell script \"{apple_escaped}\" with administrator privileges");
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-e", &expr])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("failed spawning osascript for admin authorization: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "administrator authorization failed: {}",
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+fn elevated_applications_swap(
+    staged_app: &Path,
+    target_app: &Path,
+    work_dir: &Path,
+    new_app: &Path,
+    backup_app: &Path,
+) -> Result<(), String> {
+    let q_staged = posix_shell_quote(&staged_app.to_string_lossy())?;
+    let q_target = posix_shell_quote(&target_app.to_string_lossy())?;
+    let q_work = posix_shell_quote(&work_dir.to_string_lossy())?;
+    let q_new = posix_shell_quote(&new_app.to_string_lossy())?;
+    let q_backup = posix_shell_quote(&backup_app.to_string_lossy())?;
+    let script = format!(
+        "set -e; rm -rf {q_work} {q_backup}; mkdir -m 700 {q_work}; \
+         /usr/bin/ditto {q_staged} {q_new}; \
+         /usr/bin/codesign --verify --deep --strict {q_new}; \
+         mv {q_target} {q_backup}; \
+         if ! mv {q_new} {q_target}; then mv {q_backup} {q_target} || true; rm -rf {q_work}; exit 1; fi; \
+         rm -rf {q_work}"
+    );
+    run_privileged_shell(&script)
+}
+
+fn elevated_applications_rollback(
+    target_app: &Path,
+    backup_app: &Path,
+    failed_tmp: &Path,
+) -> Result<(), String> {
+    let q_target = posix_shell_quote(&target_app.to_string_lossy())?;
+    let q_backup = posix_shell_quote(&backup_app.to_string_lossy())?;
+    let q_failed = posix_shell_quote(&failed_tmp.to_string_lossy())?;
+    let script = format!(
+        "set -e; rm -rf {q_failed}; \
+         if [ -e {q_target} ]; then mv {q_target} {q_failed}; fi; \
+         if ! mv {q_backup} {q_target}; then if [ -e {q_failed} ]; then mv {q_failed} {q_target} || true; fi; exit 1; fi; \
+         rm -rf {q_failed}"
+    );
+    run_privileged_shell(&script)
+}
+
 fn rollback_from_state(
     state_path: &Path,
     reason: &str,
@@ -499,9 +580,28 @@ fn rollback_from_state(
 
     let moved_target = if target_app.exists() {
         ensure_not_symlink(&target_app)?;
-        fs::rename(&target_app, &failed_tmp)
-            .map_err(|e| format!("failed moving failed bundle aside: {e}"))?;
-        true
+        match fs::rename(&target_app, &failed_tmp) {
+            Ok(()) => true,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && can_prompt_admin_for_applications(parent) =>
+            {
+                elevated_applications_rollback(&target_app, &backup_app, &failed_tmp)?;
+                map.insert("state".to_string(), JsonVal::Str("rolled_back".to_string()));
+                map.insert(
+                    "rollback_reason".to_string(),
+                    JsonVal::Str(reason.to_string()),
+                );
+                map.insert("launch_attempts".to_string(), JsonVal::Int(0));
+                map.remove("backup_app");
+                write_state_atomically(state_path, &map)?;
+                if relaunch {
+                    let _ = relaunch_app_exe(&target_app, launch_args)?;
+                }
+                return Ok(());
+            }
+            Err(e) => return Err(format!("failed moving failed bundle aside: {e}")),
+        }
     } else {
         false
     };
@@ -588,40 +688,50 @@ fn execute_apply(cli: &UpdaterCliArgs, verify_window: Duration) -> Result<(), St
 
     let pid = std::process::id();
     let work_dir = parent.join(format!(".ass-update-work-{pid}.noindex"));
-    let _ = fs::remove_dir_all(&work_dir);
-    fs::create_dir(&work_dir).map_err(|e| {
-        format!(
-            "failed creating update work dir in {}: {e}",
-            parent.display()
-        )
-    })?;
-    let _ = fs::set_permissions(&work_dir, fs::Permissions::from_mode(0o700));
-
-    let new_app = work_dir.join("new.app");
-    if let Err(e) = copy_bundle_via_ditto(&staged_app, &new_app) {
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(e);
-    }
-    if !cli.skip_codesign_for_test
-        && let Err(e) = verify_bundle_signature(&new_app, target_team.as_deref())
-    {
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(e);
-    }
-
     let backup_app = parent.join(format!(".ass-update-backup-{pid}.noindex"));
-    let _ = fs::remove_dir_all(&backup_app);
-
-    if let Err(e) = fs::rename(&target_app, &backup_app) {
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(format!("failed moving current bundle to backup: {e}"));
-    }
-    if let Err(e) = fs::rename(&new_app, &target_app) {
-        let _ = fs::rename(&backup_app, &target_app);
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(format!("failed swapping staged bundle into place: {e}"));
-    }
+    let new_app = work_dir.join("new.app");
     let _ = fs::remove_dir_all(&work_dir);
+
+    match fs::create_dir(&work_dir) {
+        Ok(()) => {
+            let _ = fs::set_permissions(&work_dir, fs::Permissions::from_mode(0o700));
+            if let Err(e) = copy_bundle_via_ditto(&staged_app, &new_app) {
+                let _ = fs::remove_dir_all(&work_dir);
+                return Err(e);
+            }
+            if !cli.skip_codesign_for_test
+                && let Err(e) = verify_bundle_signature(&new_app, target_team.as_deref())
+            {
+                let _ = fs::remove_dir_all(&work_dir);
+                return Err(e);
+            }
+            let _ = fs::remove_dir_all(&backup_app);
+            if let Err(e) = fs::rename(&target_app, &backup_app) {
+                let _ = fs::remove_dir_all(&work_dir);
+                return Err(format!("failed moving current bundle to backup: {e}"));
+            }
+            if let Err(e) = fs::rename(&new_app, &target_app) {
+                let _ = fs::rename(&backup_app, &target_app);
+                let _ = fs::remove_dir_all(&work_dir);
+                return Err(format!("failed swapping staged bundle into place: {e}"));
+            }
+            let _ = fs::remove_dir_all(&work_dir);
+        }
+        Err(e)
+            if e.kind() == std::io::ErrorKind::PermissionDenied
+                && !cli.skip_codesign_for_test
+                && can_prompt_admin_for_applications(parent) =>
+        {
+            elevated_applications_swap(&staged_app, &target_app, &work_dir, &new_app, &backup_app)?;
+            verify_bundle_signature(&target_app, target_team.as_deref())?;
+        }
+        Err(e) => {
+            return Err(format!(
+                "failed creating update work dir in {}: {e}",
+                parent.display()
+            ));
+        }
+    }
 
     map.insert(
         "state".to_string(),
@@ -693,10 +803,42 @@ fn execute_apply(cli: &UpdaterCliArgs, verify_window: Duration) -> Result<(), St
     }
 }
 
+fn append_updater_log(state_path: &Path, line: &str) {
+    let Some(parent) = state_path.parent() else {
+        return;
+    };
+    if ensure_not_symlink(parent).is_err() {
+        return;
+    }
+    let log_path = parent.join("updater.log");
+    if let Ok(meta) = fs::symlink_metadata(&log_path)
+        && meta.file_type().is_symlink()
+    {
+        return;
+    }
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&log_path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 pub fn run_update_apply(args: &[String]) -> ExitCode {
-    match parse_cli_args(args).and_then(|cli| execute_apply(&cli, verify_window_duration())) {
+    let cli = match parse_cli_args(args) {
+        Ok(c) => c,
+        Err(msg) => {
+            eprintln!("ass update-apply: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match execute_apply(&cli, verify_window_duration()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
+            append_updater_log(&cli.state_path, &format!("update-apply error: {msg}"));
             eprintln!("ass update-apply: {msg}");
             ExitCode::FAILURE
         }
@@ -714,6 +856,10 @@ pub fn run_update_rollback(args: &[String]) -> ExitCode {
     if let Some(pid) = cli.wait_pid
         && let Err(msg) = wait_for_pid_exit(pid, 25_000)
     {
+        append_updater_log(
+            &cli.state_path,
+            &format!("update-rollback wait error: {msg}"),
+        );
         eprintln!("ass update-rollback: {msg}");
         return ExitCode::FAILURE;
     }
@@ -734,6 +880,7 @@ pub fn run_update_rollback(args: &[String]) -> ExitCode {
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
+            append_updater_log(&cli.state_path, &format!("update-rollback error: {msg}"));
             eprintln!("ass update-rollback: {msg}");
             ExitCode::FAILURE
         }
@@ -952,5 +1099,22 @@ mod tests {
             Some("Launch failed twice")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn admin_elevation_guards_and_shell_quoting() {
+        assert_eq!(
+            posix_shell_quote("/Applications/ass.app").unwrap(),
+            "'/Applications/ass.app'"
+        );
+        assert_eq!(
+            posix_shell_quote("/tmp/a'b/ass.app").unwrap(),
+            "'/tmp/a'\\''b/ass.app'"
+        );
+        assert!(posix_shell_quote("/Applications/bad\nname").is_err());
+        assert!(!can_prompt_admin_for_applications(Path::new("/tmp")));
+        assert!(!can_prompt_admin_for_applications(Path::new(
+            "/Users/test/Applications"
+        )));
     }
 }

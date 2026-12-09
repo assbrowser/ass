@@ -349,6 +349,39 @@ void RegisterOpenPopoverCallback(
   }
 }
 
+namespace {
+std::unordered_map<
+    BrowserWindowInterface *,
+    base::RepeatingCallback<void(const std::string &, int, int)>> &
+ScreenMenuCallbacks() {
+  static base::NoDestructor<std::unordered_map<
+      BrowserWindowInterface *,
+      base::RepeatingCallback<void(const std::string &, int, int)>>>
+      callbacks;
+  return *callbacks;
+}
+}  // namespace
+
+void RegisterOpenScreenMenuCallback(
+    BrowserWindowInterface *browser,
+    base::RepeatingCallback<void(const std::string &, int, int)> cb) {
+  if (browser) {
+    ScreenMenuCallbacks()[browser] = std::move(cb);
+  }
+}
+
+void OpenScreenMenuForBrowser(BrowserWindowInterface *browser,
+                              const std::string &spec_json, int screen_x,
+                              int screen_y) {
+  if (!browser) {
+    return;
+  }
+  auto &map = ScreenMenuCallbacks();
+  if (auto it = map.find(browser); it != map.end() && it->second) {
+    it->second.Run(spec_json, screen_x, screen_y);
+  }
+}
+
 void RegisterOpenPeekCallback(BrowserWindowInterface *browser,
                               base::RepeatingCallback<void(const GURL &)> cb) {
   if (browser) {
@@ -403,6 +436,7 @@ void UnregisterBrowserChromeCallbacks(BrowserWindowInterface *browser) {
   }
   ModalCallbacks().erase(browser);
   PopoverCallbacks().erase(browser);
+  ScreenMenuCallbacks().erase(browser);
   PeekCallbacks().erase(browser);
   MruCallbacks().erase(browser);
   OpenExtensionCallbacks().erase(browser);
@@ -702,6 +736,9 @@ void AssWebUIController::RegisterProfilePrefs(
   registry->RegisterListPref(kPrefPinnedItems);
   registry->RegisterListPref(kPrefArchivedTabs);
   registry->RegisterListPref(kPrefAirTrafficRules);
+  registry->RegisterStringPref(kPrefAirTrafficDefaultTarget, "little_ass");
+  registry->RegisterListPref(kPrefDismissedDownloads);
+  registry->RegisterDictionaryPref(kPrefLittleAssBounds);
   registry->RegisterBooleanPref(kPrefExtensionsAllowMv2, false);
   extensions::ManifestV2Handler::SetAssAllowMv2ForContextFn(
       [](content::BrowserContext *context) -> bool {

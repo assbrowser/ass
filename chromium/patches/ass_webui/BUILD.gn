@@ -188,6 +188,7 @@ source_set("ass_webui") {
     "//third_party/boringssl",
     "//ui/base",
     "//ui/base/clipboard",
+    "//ui/display",
     "//ui/gfx",
     "//ui/shell_dialogs",
     "//ui/gfx/codec",

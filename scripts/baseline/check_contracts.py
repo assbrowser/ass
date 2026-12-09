@@ -96,10 +96,15 @@ SURFACE_CONTRACTS: dict[str, list[str]] = {
         'data-tab="history"',
         'data-tab="bookmarks"',
         'data-tab="downloads"',
+        'data-tab="routing"',
         'data-tab="extensions"',
+        'id="tab-routing"',
         'id="history-tools-open"',
         'id="history-views"',
+        'id="history-sort"',
+        'id="history-scope"',
         'id="history-clear-open"',
+        'id="routing-default-target"',
         'id="space-new"',
         'id="space-create"',
         'id="extensions-store"',
@@ -232,6 +237,8 @@ KNOWN_DOWNLOAD_OPS = (
     "cancel",
     "remove",
     "clearCompleted",
+    "deleteFile",
+    "removeMissing",
 )
 
 

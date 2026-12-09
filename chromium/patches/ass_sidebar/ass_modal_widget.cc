@@ -58,7 +58,8 @@ SidebarPalette ComputeModalPalette(Profile* profile, const std::string& host) {
   const bool system_dark =
       ui::NativeTheme::GetInstanceForNativeUi()->preferred_color_scheme() ==
       ui::NativeTheme::PreferredColorScheme::kDark;
-  const bool use_space_theme = (host == "extensions" || host == "theme");
+  const bool use_space_theme =
+      (host == "extensions" || host == "theme" || host == "welcome");
   const PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
   const bool is_otr = profile && profile->IsOffTheRecord();
   return (use_space_theme && !is_otr)
@@ -76,29 +77,37 @@ class AssModalWidget::ModalScrimView : public views::View {
                  int max_card_h,
                  float card_radius,
                  bool dark,
-                 bool dismiss_on_scrim)
+                 bool dismiss_on_scrim,
+                 bool full_bleed)
       : owner_(owner),
         scrim_color_(scrim_color),
         max_card_w_(max_card_w),
         max_card_h_(max_card_h),
         card_radius_(card_radius),
         dark_(dark),
-        dismiss_on_scrim_(dismiss_on_scrim) {}
+        dismiss_on_scrim_(dismiss_on_scrim),
+        full_bleed_(full_bleed) {}
 
   void UpdateAppearance(SkColor scrim_color, float card_radius, bool dark) {
     scrim_color_ = scrim_color;
     card_radius_ = card_radius;
     dark_ = dark;
 #if BUILDFLAG(IS_MAC)
-    if (views::Widget* w = GetWidget(); w && !children().empty()) {
-      InstallMacLiquidGlass(w->GetNativeWindow(), children().front()->bounds(),
-                            card_radius_, dark_);
+    if (!full_bleed_) {
+      if (views::Widget* w = GetWidget(); w && !children().empty()) {
+        InstallMacLiquidGlass(w->GetNativeWindow(),
+                              children().front()->bounds(), card_radius_,
+                              dark_);
+      }
     }
 #endif
     SchedulePaint();
   }
 
   void OnPaint(gfx::Canvas* canvas) override {
+    if (full_bleed_) {
+      return;
+    }
     canvas->Save();
     if (!children().empty()) {
       const gfx::Rect cb = children().front()->bounds();
@@ -118,6 +127,10 @@ class AssModalWidget::ModalScrimView : public views::View {
       return;
     }
     views::View* card = children().front();
+    if (full_bleed_) {
+      card->SetBounds(0, 0, width(), height());
+      return;
+    }
     const int avail_w = std::max(360, width() - 64);
     const int avail_h = std::max(320, height() - 64);
     const int card_w = std::min(max_card_w_, avail_w);
@@ -154,6 +167,7 @@ class AssModalWidget::ModalScrimView : public views::View {
   float card_radius_;
   bool dark_;
   bool dismiss_on_scrim_;
+  bool full_bleed_;
 };
 
 void AssModalWidget::ShowForBrowser(BrowserWindowInterface* browser,
@@ -260,36 +274,45 @@ void AssModalWidget::InitWidget(const std::string& host,
   const int max_w =
       is_about ? 440 : (is_welcome ? 880 : (is_library ? 1060 : 1040));
   const int max_h = is_about ? 480 : (is_welcome ? 640 : 720);
-  const float card_r = static_cast<float>(std::max(14, palette.radius + 4));
+  const float card_r =
+      is_welcome ? 12.0f : static_cast<float>(std::max(14, palette.radius + 4));
   const SkColor scrim_color = SkColorSetA(palette.ground, 118);
   auto root = std::make_unique<ModalScrimView>(
       this, scrim_color, max_w, max_h, card_r, palette.dark,
-      /*dismiss_on_scrim=*/!is_welcome);
+      /*dismiss_on_scrim=*/!is_welcome, /*full_bleed=*/is_welcome);
 
   auto card = std::make_unique<views::View>();
   card->SetPaintToLayer();
   card->layer()->SetFillsBoundsOpaquely(false);
   card->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(card_r));
   card->layer()->SetIsFastRoundedCorner(true);
+  if (is_welcome) {
+    card->SetBackground(
+        views::CreateRoundedRectBackground(palette.ground, card_r));
+  } else {
 #if BUILDFLAG(IS_MAC)
-  card->SetBackground(views::CreateRoundedRectBackground(
-      SkColorSetA(palette.page, palette.dark ? 22 : 34), card_r));
+    card->SetBackground(views::CreateRoundedRectBackground(
+        SkColorSetA(palette.page, palette.dark ? 22 : 34), card_r));
 #else
-  card->SetBackground(views::CreateRoundedRectBackground(palette.page, card_r));
-  card->SetBorder(views::CreateRoundedRectBorder(1, card_r, palette.line));
+    card->SetBackground(
+        views::CreateRoundedRectBackground(palette.page, card_r));
+    card->SetBorder(views::CreateRoundedRectBorder(1, card_r, palette.line));
 #endif
+  }
 
   auto wv = std::make_unique<views::WebView>(profile);
+  const float inner_r = is_welcome ? card_r : std::max(1.0f, card_r - 1.0f);
   if (wv->holder()) {
-    const float inner_r = std::max(1.0f, card_r - 1.0f);
     wv->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF(inner_r));
   }
   web_view_ = card->AddChildView(std::move(wv));
   card->SetLayoutManager(std::make_unique<views::FillLayout>());
   card_view_ = root->AddChildView(std::move(card));
-  card_shadow_ = std::make_unique<views::ViewDecoration>(card_view_);
-  card_shadow_->SetShadow(/*elevation=*/16);
-  card_shadow_->SetRoundedCornerRadius(static_cast<int>(card_r));
+  if (!is_welcome) {
+    card_shadow_ = std::make_unique<views::ViewDecoration>(card_view_);
+    card_shadow_->SetShadow(/*elevation=*/16);
+    card_shadow_->SetRoundedCornerRadius(static_cast<int>(card_r));
+  }
 
   content::WebContents* wc = web_view_->GetWebContents();
   web_delegate_.set_focus_manager(widget_->GetFocusManager());
@@ -335,7 +358,6 @@ void AssModalWidget::InitWidget(const std::string& host,
   // Widget; set corner radii here so the WebContents CALayer clips cleanly
   // inside card's 1px RoundedRectBorder without overpainting the curved arc.
   if (web_view_->holder()) {
-    const float inner_r = std::max(1.0f, card_r - 1.0f);
     web_view_->holder()->SetNativeViewCornerRadii(
         gfx::RoundedCornersF(inner_r));
   }
@@ -379,26 +401,33 @@ void AssModalWidget::RefreshPalette() {
     return;
   }
   const SidebarPalette palette = ComputeModalPalette(profile, host_);
-  const float card_r = static_cast<float>(std::max(14, palette.radius + 4));
+  const bool is_welcome = (host_ == "welcome");
+  const float card_r =
+      is_welcome ? 12.0f : static_cast<float>(std::max(14, palette.radius + 4));
   const SkColor scrim_color = SkColorSetA(palette.ground, 118);
 
   if (card_view_->layer()) {
     card_view_->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(card_r));
   }
+  if (is_welcome) {
+    card_view_->SetBackground(
+        views::CreateRoundedRectBackground(palette.ground, card_r));
+  } else {
 #if BUILDFLAG(IS_MAC)
-  card_view_->SetBackground(views::CreateRoundedRectBackground(
-      SkColorSetA(palette.page, palette.dark ? 22 : 34), card_r));
+    card_view_->SetBackground(views::CreateRoundedRectBackground(
+        SkColorSetA(palette.page, palette.dark ? 22 : 34), card_r));
 #else
-  card_view_->SetBackground(
-      views::CreateRoundedRectBackground(palette.page, card_r));
-  card_view_->SetBorder(
-      views::CreateRoundedRectBorder(1, card_r, palette.line));
+    card_view_->SetBackground(
+        views::CreateRoundedRectBackground(palette.page, card_r));
+    card_view_->SetBorder(
+        views::CreateRoundedRectBorder(1, card_r, palette.line));
 #endif
+  }
   if (card_shadow_) {
     card_shadow_->SetRoundedCornerRadius(static_cast<int>(card_r));
   }
   if (web_view_ && web_view_->holder()) {
-    const float inner_r = std::max(1.0f, card_r - 1.0f);
+    const float inner_r = is_welcome ? card_r : std::max(1.0f, card_r - 1.0f);
     web_view_->holder()->SetNativeViewCornerRadii(
         gfx::RoundedCornersF(inner_r));
   }
@@ -446,6 +475,9 @@ void AssModalWidget::SyncBoundsToAnchor() {
   const gfx::Rect bounds = anchor_view_->GetBoundsInScreen();
   if (!bounds.IsEmpty()) {
     widget_->SetBounds(bounds);
+    if (scrim_view_) {
+      widget_->LayoutRootViewIfNecessary();
+    }
   }
 }
 

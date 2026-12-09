@@ -30,6 +30,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -474,6 +475,13 @@ def main() -> int:
         recipe_doc = json.loads(open(recipe_path).read())
         actions_recorded = [st["action"] for st in recipe_doc["steps"]]
         assert "type" in actions_recorded, f"ass record did not capture real `type` action: {recipe_doc}"
+        rt_doc = json.loads(open(manifest_path).read())
+        replays_dir = rt_doc.get("replays_dir")
+        assert replays_dir and os.path.isdir(replays_dir), f"runtime.json missing replays_dir: {rt_doc}"
+        mirrored = os.path.join(replays_dir, "recorded.json")
+        assert os.path.isfile(mirrored), f"ass record did not mirror recipe into {mirrored}"
+        assert stat.S_IMODE(os.lstat(mirrored).st_mode) == 0o600, "mirrored replay must be mode 0600"
+        assert json.loads(open(mirrored).read()) == recipe_doc, "mirrored replay content mismatch"
         r_rep = run_cli("replay", recipe_path)
         assert r_rep.get("ok") is True and r_rep.get("llm_tokens_used") == 0, f"replay failed: {r_rep}"
 

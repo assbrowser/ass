@@ -1537,8 +1537,92 @@ base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {""",
     )
     patch_variants(
         bfv_mac,
-        "const SkColor bg = ass_sidebar->EffectiveChromeColor();",
+        "host->SetLayerAndCompositorOpaque(false);",
         [
+            (
+                """  // Ass: paint frame and NSWindow background with active Ass chrome token.
+  if (auto* ass_sidebar = GetBrowserView()->ass_sidebar_view()) {
+    if (ass_sidebar->SpaceGlass()) {
+      canvas->DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+      if (GetWidget()) {
+        if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+          window.opaque = NO;
+          window.backgroundColor = [NSColor clearColor];
+          window.titlebarAppearsTransparent = YES;
+          window.titleVisibility = NSWindowTitleHidden;
+          if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+          }
+        }
+      }
+      return;
+    }
+    const SkColor bg = ass_sidebar->EffectiveChromeColor();
+    canvas->DrawColor(bg);
+    if (GetWidget()) {
+      if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+        window.backgroundColor = [NSColor colorWithSRGBRed:SkColorGetR(bg) / 255.0
+                                                     green:SkColorGetG(bg) / 255.0
+                                                      blue:SkColorGetB(bg) / 255.0
+                                                     alpha:1.0];
+        window.titlebarAppearsTransparent = YES;
+        window.titleVisibility = NSWindowTitleHidden;
+        if (@available(macOS 11.0, *)) {
+          window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+      }
+    }
+    return;
+  }""",
+                """  // Ass: paint frame and NSWindow background with active Ass chrome token.
+  if (auto* ass_sidebar = GetBrowserView()->ass_sidebar_view()) {
+    if (ass_sidebar->SpaceGlass()) {
+      canvas->DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+      if (GetWidget()) {
+        if (auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+                GetWidget()->GetNativeWindow())) {
+          if (!host->layer() || host->layer()->fills_bounds_opaquely()) {
+            host->SetLayerAndCompositorOpaque(false);
+          }
+        }
+        if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+          window.opaque = NO;
+          window.backgroundColor = [[NSColor windowBackgroundColor]
+              colorWithAlphaComponent:0.001];
+          window.titlebarAppearsTransparent = YES;
+          window.titleVisibility = NSWindowTitleHidden;
+          if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+          }
+        }
+      }
+      return;
+    }
+    const SkColor bg = ass_sidebar->EffectiveChromeColor();
+    canvas->DrawColor(bg);
+    if (GetWidget()) {
+      if (auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+              GetWidget()->GetNativeWindow())) {
+        if (host->layer() && !host->layer()->fills_bounds_opaquely()) {
+          host->SetLayerAndCompositorOpaque(true);
+        }
+      }
+      if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+        window.opaque = YES;
+        window.backgroundColor = [NSColor colorWithSRGBRed:SkColorGetR(bg) / 255.0
+                                                     green:SkColorGetG(bg) / 255.0
+                                                      blue:SkColorGetB(bg) / 255.0
+                                                     alpha:1.0];
+        window.titlebarAppearsTransparent = YES;
+        window.titleVisibility = NSWindowTitleHidden;
+        if (@available(macOS 11.0, *)) {
+          window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+      }
+    }
+    return;
+  }""",
+            ),
             (
                 """void BrowserFrameViewMac::OnPaint(gfx::Canvas* canvas) {
   if (!GetBrowserView()->GetIsNormalType() &&
@@ -1557,6 +1641,28 @@ base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {""",
 
   // Ass: paint frame and NSWindow background with active Ass chrome token.
   if (auto* ass_sidebar = GetBrowserView()->ass_sidebar_view()) {
+    if (ass_sidebar->SpaceGlass()) {
+      canvas->DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+      if (GetWidget()) {
+        if (auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+                GetWidget()->GetNativeWindow())) {
+          if (!host->layer() || host->layer()->fills_bounds_opaquely()) {
+            host->SetLayerAndCompositorOpaque(false);
+          }
+        }
+        if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+          window.opaque = NO;
+          window.backgroundColor = [[NSColor windowBackgroundColor]
+              colorWithAlphaComponent:0.001];
+          window.titlebarAppearsTransparent = YES;
+          window.titleVisibility = NSWindowTitleHidden;
+          if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+          }
+        }
+      }
+      return;
+    }
     const SkColor bg = ass_sidebar->EffectiveChromeColor();""",
             ),
             (
@@ -1573,10 +1679,39 @@ base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {""",
 
   // Ass: paint frame and NSWindow background with active Ass chrome token.
   if (auto* ass_sidebar = GetBrowserView()->ass_sidebar_view()) {
+    if (ass_sidebar->SpaceGlass()) {
+      canvas->DrawColor(SK_ColorTRANSPARENT, SkBlendMode::kSrc);
+      if (GetWidget()) {
+        if (auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+                GetWidget()->GetNativeWindow())) {
+          if (!host->layer() || host->layer()->fills_bounds_opaquely()) {
+            host->SetLayerAndCompositorOpaque(false);
+          }
+        }
+        if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+          window.opaque = NO;
+          window.backgroundColor = [[NSColor windowBackgroundColor]
+              colorWithAlphaComponent:0.001];
+          window.titlebarAppearsTransparent = YES;
+          window.titleVisibility = NSWindowTitleHidden;
+          if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+          }
+        }
+      }
+      return;
+    }
     const SkColor bg = ass_sidebar->EffectiveChromeColor();
     canvas->DrawColor(bg);
     if (GetWidget()) {
+      if (auto* host = views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+              GetWidget()->GetNativeWindow())) {
+        if (host->layer() && !host->layer()->fills_bounds_opaquely()) {
+          host->SetLayerAndCompositorOpaque(true);
+        }
+      }
       if (NSWindow* window = GetWidget()->GetNativeWindow().GetNativeNSWindow()) {
+        window.opaque = YES;
         window.backgroundColor = [NSColor colorWithSRGBRed:SkColorGetR(bg) / 255.0
                                                      green:SkColorGetG(bg) / 255.0
                                                       blue:SkColorGetB(bg) / 255.0
@@ -1811,6 +1946,18 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
     )
     patch_once(
         app_controller_mm,
+        '#include "chrome/browser/ass_sidebar/ass_peek_mac.h"',
+        '#include "chrome/browser/ass_sidebar/ass_peek_widget.h"',
+        '#include "chrome/browser/ass_sidebar/ass_peek_widget.h"\n#include "chrome/browser/ass_sidebar/ass_peek_mac.h"',
+    )
+    patch_once(
+        app_controller_mm,
+        "ass_sidebar::InstallFloatingPeekAppKitHooksMac();",
+        "  [self updateHandoffManager:activeWebContents];\n  [self openStartupUrls];",
+        "  ass_sidebar::InstallFloatingPeekAppKitHooksMac();\n  [self updateHandoffManager:activeWebContents];\n  [self openStartupUrls];",
+    )
+    patch_once(
+        app_controller_mm,
         '#include "chrome/browser/ass_webui/ass_spaces_menu_mac.h"',
         '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
         '#include "chrome/browser/ass_webui/ass_spaces_menu_mac.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
@@ -1820,6 +1967,12 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
         '#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
         '#include "chrome/browser/ass_webui/ass_webui_controller.h"',
         '#include "chrome/browser/ass_webui/ass_session_snapshot.h"\n#include "chrome/browser/ass_webui/ass_webui_controller.h"',
+    )
+    patch_once(
+        app_controller_mm,
+        '#include "chrome/browser/ass_webui/ass_spaces_store.h"',
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"',
+        '#include "chrome/browser/ass_webui/ass_session_snapshot.h"\n#include "chrome/browser/ass_webui/ass_spaces_store.h"',
     )
     patch_once(
         app_controller_mm,
@@ -1933,14 +2086,72 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
   ass_webui::RefreshSpacesMenu();
 }""",
     )
-    patch_once(
+    patch_variants(
         app_controller_mm,
-        "// Ass: open external app HTTP/HTTPS links in floating Peek window over active app",
-        """  if (!startupTabs.empty()) {
+        "ass_sidebar::BeginExternalFloatingUrlOpenMac();",
+        [
+            (
+                """  // Ass: route external app HTTP/HTTPS links via Air Traffic Control or default target.
+  if (_startupComplete && startupTabs.size() == 1 &&
+      startupTabs[0].url.is_valid() &&
+      startupTabs[0].url.SchemeIsHTTPOrHTTPS()) {
+    Profile* profile = [self safeProfileForNewWindows:[self lastProfile]];
+    if (profile && !profile->IsOffTheRecord()) {
+      const auto route =
+          ass_webui::ResolveExternalLinkRoute(profile, startupTabs[0].url);
+      if (route.kind == ass_webui::ExternalLinkRoute::Kind::kLittleAss) {
+        if (profile->GetPrefs() &&
+            profile->GetPrefs()->GetBoolean(ass_webui::kPrefPeekEnabled)) {
+          ass_sidebar::AssPeekWidget::ShowFloatingExternalUrl(
+              profile, startupTabs[0].url);
+          return;
+        }
+      } else if (ass_webui::OpenExternalUrlInTargetSpace(
+                     profile, startupTabs[0].url, route.space_id)) {
+        return;
+      }
+    }
+  }
+  if (!startupTabs.empty()) {
     [self openStartupTabsReplacingNTP:std::move(startupTabs)];
   }
 }""",
-        """  // Ass: open external app HTTP/HTTPS links in floating Peek window over active app
+                """  // Ass: route external app HTTP/HTTPS links via Air Traffic Control or default target.
+  if (_startupComplete && startupTabs.size() == 1 &&
+      startupTabs[0].url.is_valid() &&
+      startupTabs[0].url.SchemeIsHTTPOrHTTPS()) {
+    Profile* profile = [self safeProfileForNewWindows:[self lastProfile]];
+    if (profile && !profile->IsOffTheRecord()) {
+      const bool peek_enabled =
+          profile->GetPrefs() &&
+          profile->GetPrefs()->GetBoolean(ass_webui::kPrefPeekEnabled);
+      ass_sidebar::SetFloatingPeekHooksEnabledMac(peek_enabled);
+      const auto route =
+          ass_webui::ResolveExternalLinkRoute(profile, startupTabs[0].url);
+      if (route.kind == ass_webui::ExternalLinkRoute::Kind::kLittleAss) {
+        if (peek_enabled) {
+          ass_sidebar::BeginExternalFloatingUrlOpenMac();
+          ass_sidebar::AssPeekWidget::ShowFloatingExternalUrl(
+              profile, startupTabs[0].url);
+          return;
+        }
+      } else {
+        ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+        if (ass_webui::OpenExternalUrlInTargetSpace(
+                profile, startupTabs[0].url, route.space_id)) {
+          return;
+        }
+      }
+    }
+  }
+  ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+  if (!startupTabs.empty()) {
+    [self openStartupTabsReplacingNTP:std::move(startupTabs)];
+  }
+}""",
+            ),
+            (
+                """  // Ass: open external app HTTP/HTTPS links in floating Peek window over active app
   if (_startupComplete && startupTabs.size() == 1 &&
       startupTabs[0].url.is_valid() &&
       startupTabs[0].url.SchemeIsHTTPOrHTTPS()) {
@@ -1956,6 +2167,80 @@ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
     [self openStartupTabsReplacingNTP:std::move(startupTabs)];
   }
 }""",
+                """  // Ass: route external app HTTP/HTTPS links via Air Traffic Control or default target.
+  if (_startupComplete && startupTabs.size() == 1 &&
+      startupTabs[0].url.is_valid() &&
+      startupTabs[0].url.SchemeIsHTTPOrHTTPS()) {
+    Profile* profile = [self safeProfileForNewWindows:[self lastProfile]];
+    if (profile && !profile->IsOffTheRecord()) {
+      const bool peek_enabled =
+          profile->GetPrefs() &&
+          profile->GetPrefs()->GetBoolean(ass_webui::kPrefPeekEnabled);
+      ass_sidebar::SetFloatingPeekHooksEnabledMac(peek_enabled);
+      const auto route =
+          ass_webui::ResolveExternalLinkRoute(profile, startupTabs[0].url);
+      if (route.kind == ass_webui::ExternalLinkRoute::Kind::kLittleAss) {
+        if (peek_enabled) {
+          ass_sidebar::BeginExternalFloatingUrlOpenMac();
+          ass_sidebar::AssPeekWidget::ShowFloatingExternalUrl(
+              profile, startupTabs[0].url);
+          return;
+        }
+      } else {
+        ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+        if (ass_webui::OpenExternalUrlInTargetSpace(
+                profile, startupTabs[0].url, route.space_id)) {
+          return;
+        }
+      }
+    }
+  }
+  ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+  if (!startupTabs.empty()) {
+    [self openStartupTabsReplacingNTP:std::move(startupTabs)];
+  }
+}""",
+            ),
+            (
+                """  if (!startupTabs.empty()) {
+    [self openStartupTabsReplacingNTP:std::move(startupTabs)];
+  }
+}""",
+                """  // Ass: route external app HTTP/HTTPS links via Air Traffic Control or default target.
+  if (_startupComplete && startupTabs.size() == 1 &&
+      startupTabs[0].url.is_valid() &&
+      startupTabs[0].url.SchemeIsHTTPOrHTTPS()) {
+    Profile* profile = [self safeProfileForNewWindows:[self lastProfile]];
+    if (profile && !profile->IsOffTheRecord()) {
+      const bool peek_enabled =
+          profile->GetPrefs() &&
+          profile->GetPrefs()->GetBoolean(ass_webui::kPrefPeekEnabled);
+      ass_sidebar::SetFloatingPeekHooksEnabledMac(peek_enabled);
+      const auto route =
+          ass_webui::ResolveExternalLinkRoute(profile, startupTabs[0].url);
+      if (route.kind == ass_webui::ExternalLinkRoute::Kind::kLittleAss) {
+        if (peek_enabled) {
+          ass_sidebar::BeginExternalFloatingUrlOpenMac();
+          ass_sidebar::AssPeekWidget::ShowFloatingExternalUrl(
+              profile, startupTabs[0].url);
+          return;
+        }
+      } else {
+        ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+        if (ass_webui::OpenExternalUrlInTargetSpace(
+                profile, startupTabs[0].url, route.space_id)) {
+          return;
+        }
+      }
+    }
+  }
+  ass_sidebar::ClearFloatingExternalOrderingSuppressionMac();
+  if (!startupTabs.empty()) {
+    [self openStartupTabsReplacingNTP:std::move(startupTabs)];
+  }
+}""",
+            ),
+        ],
     )
     patch_once(
         app_controller_mm,
@@ -3424,6 +3709,12 @@ constexpr int kAnimationDurationMs = 150;""",
         "  raw_ptr<views::View> ass_sidebar_view = nullptr;\n  raw_ptr<views::View> ass_library_view = nullptr;",
     )
     patch_once(
+        layout_h,
+        "raw_ptr<views::View> ass_chrome_backdrop = nullptr;",
+        "  raw_ptr<views::View> ass_library_view = nullptr;",
+        "  raw_ptr<views::View> ass_library_view = nullptr;\n  raw_ptr<views::View> ass_chrome_backdrop = nullptr;",
+    )
+    patch_once(
         bv_h,
         "class AssLibraryView;",
         "namespace ass_sidebar {\nclass AssSidebarView;\n}",
@@ -3437,15 +3728,47 @@ constexpr int kAnimationDurationMs = 150;""",
     )
     patch_once(
         bv_h,
+        "void SyncAssWebContentsBackgrounds();",
+        "  void FrameColorsChanged();",
+        "  void FrameColorsChanged();\n  void SyncAssWebContentsBackgrounds();",
+    )
+    patch_once(
+        bv_h,
         "raw_ptr<ass_sidebar::AssLibraryView> ass_library_view_ = nullptr;",
         "  raw_ptr<ass_sidebar::AssSidebarView> ass_sidebar_view_ = nullptr;",
         "  raw_ptr<ass_sidebar::AssSidebarView> ass_sidebar_view_ = nullptr;\n  raw_ptr<ass_sidebar::AssLibraryView> ass_library_view_ = nullptr;",
+    )
+    patch_once(
+        bv_h,
+        "raw_ptr<views::View> ass_chrome_backdrop_ = nullptr;",
+        "  raw_ptr<ass_sidebar::AssLibraryView> ass_library_view_ = nullptr;",
+        "  raw_ptr<ass_sidebar::AssLibraryView> ass_library_view_ = nullptr;\n  raw_ptr<views::View> ass_chrome_backdrop_ = nullptr;",
     )
     patch_once(
         bv_cc,
         '#include "chrome/browser/ass_sidebar/ass_library_view.h"',
         '#include "chrome/browser/ass_sidebar/ass_sidebar_view.h"',
         '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "chrome/browser/ass_sidebar/ass_sidebar_view.h"',
+    )
+    patch_once(
+        bv_cc,
+        '#include "ui/compositor/layer_solid_color.h"',
+        '#include "chrome/browser/ass_sidebar/ass_library_view.h"',
+        '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "ui/compositor/layer_solid_color.h"\n#if BUILDFLAG(IS_MAC)\n#include "chrome/browser/ass_sidebar/ass_peek_mac.h"\n#endif',
+    )
+    patch_variants(
+        bv_cc,
+        '#include "chrome/browser/ass_sidebar/ass_peek_mac.h"',
+        [
+            (
+                '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "ui/compositor/layer.h"\n#include "ui/compositor/layer_solid_color.h"\n#if BUILDFLAG(IS_MAC)\n#include "ui/views/cocoa/native_widget_mac_ns_window_host.h"\n#endif',
+                '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "ui/compositor/layer_solid_color.h"\n#if BUILDFLAG(IS_MAC)\n#include "chrome/browser/ass_sidebar/ass_peek_mac.h"\n#endif',
+            ),
+            (
+                '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "ui/compositor/layer_solid_color.h"',
+                '#include "chrome/browser/ass_sidebar/ass_library_view.h"\n#include "ui/compositor/layer_solid_color.h"\n#if BUILDFLAG(IS_MAC)\n#include "chrome/browser/ass_sidebar/ass_peek_mac.h"\n#endif',
+            ),
+        ],
     )
     patch_variants(
         bv_cc,
@@ -3489,15 +3812,44 @@ constexpr int kAnimationDurationMs = 150;""",
     )
     patch_once(
         bv_cc,
+        "ass_chrome_backdrop_ = AddChildViewAt(",
+        """    ass_library_view_ = AddChildView(
+        std::make_unique<ass_sidebar::AssLibraryView>(browser_.get()));
+    ass_sidebar_view_->SetLibraryView(ass_library_view_);""",
+        """    ass_chrome_backdrop_ = AddChildViewAt(std::make_unique<views::View>(), 0);
+    ass_chrome_backdrop_->SetCanProcessEventsWithinSubtree(false);
+    ass_chrome_backdrop_->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
+    ass_sidebar_view_->SetChromeBackdropView(ass_chrome_backdrop_);
+    ass_sidebar_view_->SetContentsBackgroundSyncCallback(
+        base::BindRepeating(&BrowserView::SyncAssWebContentsBackgrounds,
+                            weak_ptr_factory_.GetWeakPtr()));
+    ass_library_view_ = AddChildView(
+        std::make_unique<ass_sidebar::AssLibraryView>(browser_.get()));
+    ass_sidebar_view_->SetLibraryView(ass_library_view_);""",
+    )
+    patch_once(
+        bv_cc,
         "ass_library_view_ = nullptr;",
         "  ass_sidebar_view_ = nullptr;",
         "  ass_library_view_ = nullptr;\n  ass_sidebar_view_ = nullptr;",
     )
     patch_once(
         bv_cc,
+        "ass_chrome_backdrop_ = nullptr;",
+        "  ass_sidebar_view_ = nullptr;",
+        "  ass_chrome_backdrop_ = nullptr;\n  ass_sidebar_view_ = nullptr;",
+    )
+    patch_once(
+        bv_cc,
         "layout_views.ass_library_view = ass_library_view_;",
         "  layout_views.ass_sidebar_view = ass_sidebar_view_;",
         "  layout_views.ass_sidebar_view = ass_sidebar_view_;\n  layout_views.ass_library_view = ass_library_view_;",
+    )
+    patch_once(
+        bv_cc,
+        "layout_views.ass_chrome_backdrop = ass_chrome_backdrop_;",
+        "  layout_views.ass_library_view = ass_library_view_;",
+        "  layout_views.ass_library_view = ass_library_view_;\n  layout_views.ass_chrome_backdrop = ass_chrome_backdrop_;",
     )
     patch_once(
         bv_cc,
@@ -3618,12 +3970,340 @@ constexpr int kAnimationDurationMs = 150;""",
             ),
         ],
     )
+    patch_variants(
+        bv_cc,
+        "ass_sidebar::SyncMainWindowCompositorOpacityMac(",
+        [
+            (
+                """  if (ass_chrome_backdrop_ && ass_sidebar_view_ &&
+      ass_chrome_backdrop_->layer() &&
+      ass_chrome_backdrop_->layer()->AsSolidColor()) {
+    ass_chrome_backdrop_->layer()->AsSolidColor()->SetColor(
+        SkColor4f::FromColor(ass_sidebar_view_->EffectiveChromeColor()));
+  }
+  if (ass_library_view_) {
+    ass_library_view_->RefreshPalette();
+  }
+  SyncAssWebContentsBackgrounds();
+}""",
+                """  if (ass_chrome_backdrop_ && ass_sidebar_view_ &&
+      ass_chrome_backdrop_->layer() &&
+      ass_chrome_backdrop_->layer()->AsSolidColor()) {
+    ass_chrome_backdrop_->layer()->AsSolidColor()->SetColor(
+        SkColor4f::FromColor(ass_sidebar_view_->SpaceGlass()
+                                 ? SK_ColorTRANSPARENT
+                                 : ass_sidebar_view_->EffectiveChromeColor()));
+  }
+#if BUILDFLAG(IS_MAC)
+  if (ass_sidebar_view_ && GetWidget()) {
+    ass_sidebar::SyncMainWindowCompositorOpacityMac(
+        GetWidget()->GetNativeWindow(), !ass_sidebar_view_->SpaceGlass());
+  }
+#endif
+  if (ass_library_view_) {
+    ass_library_view_->RefreshPalette();
+  }
+  SyncAssWebContentsBackgrounds();
+}""",
+            ),
+            (
+                """  if (ass_library_view_) {
+    ass_library_view_->RefreshPalette();
+  }
+}""",
+                """  if (ass_chrome_backdrop_ && ass_sidebar_view_ &&
+      ass_chrome_backdrop_->layer() &&
+      ass_chrome_backdrop_->layer()->AsSolidColor()) {
+    ass_chrome_backdrop_->layer()->AsSolidColor()->SetColor(
+        SkColor4f::FromColor(ass_sidebar_view_->SpaceGlass()
+                                 ? SK_ColorTRANSPARENT
+                                 : ass_sidebar_view_->EffectiveChromeColor()));
+  }
+#if BUILDFLAG(IS_MAC)
+  if (ass_sidebar_view_ && GetWidget()) {
+    ass_sidebar::SyncMainWindowCompositorOpacityMac(
+        GetWidget()->GetNativeWindow(), !ass_sidebar_view_->SpaceGlass());
+  }
+#endif
+  if (ass_library_view_) {
+    ass_library_view_->RefreshPalette();
+  }
+  SyncAssWebContentsBackgrounds();
+}""",
+            ),
+        ],
+    )
+    patch_once(
+        bv_cc,
+        "void BrowserView::SyncAssWebContentsBackgrounds()",
+        """  SyncAssWebContentsBackgrounds();
+}""",
+        """  SyncAssWebContentsBackgrounds();
+}
 
-    # Upgrade BrowserViewTabbedLayoutImpl to Push Library layout v5:
-    # Library slides in from the sidebar edge and pushes
-    # `multi_contents_view` to the opposite side at constant width (no
-    # overlay, no Blink reflow, 120 Hz Drawer <-> Full-width morph),
-    # while narrow windows clamp sidebar width and keep stock chrome hidden.
+void BrowserView::SyncAssWebContentsBackgrounds() {
+  if (!multi_contents_view_) {
+    return;
+  }
+  for (ContentsContainerView* container :
+       multi_contents_view_->contents_container_views()) {
+    if (container && container->contents_view()) {
+      container->contents_view()->SyncAssBackgroundColor();
+    }
+  }
+}""",
+    )
+    contents_wv_h = os.path.join(
+        src, "chrome", "browser", "ui", "views", "frame", "contents_web_view.h"
+    )
+    patch_once(
+        contents_wv_h,
+        "void SyncAssBackgroundColor()",
+        """  // WebContentsCloseHandlerDelegate overrides:
+  void CloneWebContentsLayer() override;
+  void DestroyClonedLayer() override;""",
+        """  void SyncAssBackgroundColor() {
+    if (GetWidget()) {
+      UpdateBackgroundColor();
+    }
+  }
+
+  // WebContentsCloseHandlerDelegate overrides:
+  void CloneWebContentsLayer() override;
+  void DestroyClonedLayer() override;""",
+    )
+    contents_cv_cc = os.path.join(
+        src, "chrome", "browser", "ui", "views", "frame", "contents_container_view.cc"
+    )
+    patch_once(
+        contents_cv_cc,
+        "layer->SetMasksToBounds(!corner_radii.IsEmpty()",
+        """  contents_view_->SetBackgroundRadii(radii);
+  contents_view_->holder()->SetNativeViewCornerRadii(radii);
+  contents_scrim_view_->SetRoundedCorners(corner_radii);""",
+        """  contents_view_->SetBackgroundRadii(radii);
+  contents_view_->holder()->SetNativeViewCornerRadii(radii);
+  if (auto* const layer = contents_view_->layer()) {
+    layer->SetMasksToBounds(!corner_radii.IsEmpty() ||
+                            !contents_clip_rect_.IsEmpty());
+  }
+  contents_scrim_view_->SetRoundedCorners(corner_radii);""",
+    )
+    patch_once(
+        contents_cv_cc,
+        "layer->SetMasksToBounds(!rounded_corner_radii_.IsEmpty()",
+        """  if (auto* const layer = contents_view_->layer()) {
+    if (layer->clip_rect() != contents_clip_rect_) {
+      layer->SetClipRect(contents_clip_rect_);
+      changed = true;
+    }
+  }""",
+        """  if (auto* const layer = contents_view_->layer()) {
+    layer->SetMasksToBounds(!rounded_corner_radii_.IsEmpty() ||
+                            !contents_clip_rect_.IsEmpty());
+    if (layer->clip_rect() != contents_clip_rect_) {
+      layer->SetClipRect(contents_clip_rect_);
+      changed = true;
+    }
+  }""",
+    )
+
+    # Upgrade BrowserViewTabbedLayoutImpl to Push Library + Zero-Reflow Chrome v6:
+    # Library slides in from the sidebar edge and pushes `multi_contents_view`
+    # at constant width (no overlay, no Blink reflow, 120 Hz Drawer <->
+    # Full-width morph), while AssSidebarView mode springs push `multi_contents_view`
+    # smoothly at 120 Hz without resizing the live webpage on every tick.
+    _lib_layout_v6 = """  // Ass Chrome v6 (Zen Push + Zero-Reflow Springs): Library slides in from the
+  // sidebar edge and pushes `multi_contents_view` at constant width, while
+  // AssSidebarView mode springs push `multi_contents_view` cleanly at 120 Hz.
+  const bool ass_library_active =
+      IsParentedToAndVisible(views().ass_library_view, views().browser_view);
+  const gfx::Size ass_lib_pref =
+      ass_library_active ? views().ass_library_view->GetPreferredSize()
+                         : gfx::Size();
+  const gfx::Size ass_lib_min =
+      ass_library_active ? views().ass_library_view->GetMinimumSize()
+                         : gfx::Size();
+  const bool ass_lib_retract_tuck =
+      ass_library_active && ass_lib_min.height() == 1;
+  const int ass_lib_tuck_px =
+      ass_lib_retract_tuck ? std::clamp(ass_lib_min.width() - 100, -16, 16)
+                           : 0;
+  const int ass_lib_id =
+      ass_library_active ? views().ass_library_view->GetID() : 0;
+  const float ass_lib_width_mix =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.width() / 1000.0f, 0.0f, 1.0f)
+          : 0.0f;
+  const float ass_lib_p =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.height() / 1000.0f, 0.0f, 1.05f)
+          : 0.0f;
+  const bool ass_library_is_drawer =
+      ass_library_active && ass_lib_width_mix < 0.999f;
+  const bool ass_library_hide_contents =
+      ass_library_active && ass_lib_id == 2;
+
+  bool ass_sidebar_active = false;
+  bool ass_chrome_is_top = false;
+  bool ass_sidebar_is_right = false;
+  int ass_sidebar_w = 0;
+  int ass_bar_anim_h = 0;
+  gfx::Rect ass_sidebar_base_bounds;
+  if (IsParentedTo(views().ass_chrome_backdrop, views().browser_view)) {
+    layout.AddChild(views().ass_chrome_backdrop, params.visual_client_area,
+                    true);
+  }
+  if (IsParentedTo(views().ass_sidebar_view, views().browser_view)) {
+    const bool ass_sidebar_content_fs =
+        views().ass_sidebar_view->GetID() == 3;
+    const gfx::Size ass_pref =
+        ass_sidebar_content_fs ? gfx::Size()
+                               : views().ass_sidebar_view->GetPreferredSize();
+    const gfx::Size ass_min =
+        ass_sidebar_content_fs ? gfx::Size()
+                               : views().ass_sidebar_view->GetMinimumSize();
+    if (!ass_sidebar_content_fs && ass_pref.width() > 0 &&
+        params.visual_client_area.width() > 56 + 180) {
+      const int max_sidebar_w =
+          std::max(56, params.visual_client_area.width() - 180);
+      const bool anim_sidebar =
+          (ass_min.height() == 1 || ass_min.height() == 2) &&
+          ass_min.width() > 0;
+      const int full_sidebar_w = std::min(
+          anim_sidebar ? ass_min.width() : ass_pref.width(), max_sidebar_w);
+      const int vis_sidebar_w =
+          std::min(ass_pref.width(), max_sidebar_w + 14);
+      ass_sidebar_active = true;
+      ass_sidebar_is_right = views().ass_sidebar_view->GetID() == 2;
+      if (anim_sidebar) {
+        ass_sidebar_w = vis_sidebar_w;
+        const int ass_x =
+            ass_sidebar_is_right
+                ? params.visual_client_area.right() - vis_sidebar_w
+                : params.visual_client_area.x() + vis_sidebar_w - full_sidebar_w;
+        ass_sidebar_base_bounds = gfx::Rect(ass_x,
+                                            params.visual_client_area.y(),
+                                            full_sidebar_w,
+                                            params.visual_client_area.height());
+        params.InsetHorizontal(vis_sidebar_w, /*leading=*/!ass_sidebar_is_right);
+      } else {
+        ass_sidebar_w = full_sidebar_w;
+        const int ass_x =
+            ass_sidebar_is_right
+                ? params.visual_client_area.right() - full_sidebar_w
+                : params.visual_client_area.x();
+        ass_sidebar_base_bounds = gfx::Rect(ass_x,
+                                            params.visual_client_area.y(),
+                                            full_sidebar_w,
+                                            params.visual_client_area.height());
+        // Always reserve sidebar_w so the webpage keeps its natural width;
+        // Library pushes it horizontally via `ass_library_push_x` with zero reflow.
+        params.InsetHorizontal(full_sidebar_w, /*leading=*/!ass_sidebar_is_right);
+      }
+      needs_exclusion = false;
+    } else if (!ass_sidebar_content_fs && ass_pref.height() > 0 &&
+               params.visual_client_area.height() > ass_pref.height() + 80) {
+      const bool anim_bar =
+          (ass_min.width() == 1 || ass_min.width() == 2) &&
+          ass_min.height() > 0;
+      const int full_bar_h = anim_bar ? ass_min.height() : ass_pref.height();
+      const int vis_bar_h = ass_pref.height();
+      ass_sidebar_active = true;
+      ass_chrome_is_top = true;
+      ass_bar_anim_h = vis_bar_h;
+      if (anim_bar) {
+        ass_sidebar_base_bounds = gfx::Rect(
+            params.visual_client_area.x(),
+            params.visual_client_area.y() + vis_bar_h - full_bar_h,
+            params.visual_client_area.width(),
+            full_bar_h);
+      } else {
+        ass_sidebar_base_bounds = gfx::Rect(params.visual_client_area.x(),
+                                            params.visual_client_area.y(),
+                                            params.visual_client_area.width(),
+                                            full_bar_h);
+      }
+      // Continuously reserve visible bar height (sliding & resting) so the
+      // webpage resizes in 1:1 lockstep with zero end-of-animation snap.
+      params.SetTop(ass_sidebar_base_bounds.bottom());
+      needs_exclusion = false;
+    } else {
+      layout.AddChild(views().ass_sidebar_view, gfx::Rect(), false);
+    }
+  }
+
+  int ass_library_push_x = 0;
+  bool ass_library_hide_sidebar = false;
+  if (IsParentedTo(views().ass_library_view, views().browser_view)) {
+    gfx::Rect lib_bounds;
+    if (ass_library_active) {
+      const int client_w = browser_params.visual_client_area.width();
+      const int drawer_w = std::min(384, std::max(280, client_w / 2));
+      const int lib_w = static_cast<int>(
+          std::lround(drawer_w + (client_w - drawer_w) * ass_lib_width_mix));
+      if (ass_lib_retract_tuck) {
+        const int lib_x =
+            ass_sidebar_is_right
+                ? browser_params.visual_client_area.right()
+                : browser_params.visual_client_area.x() - lib_w;
+        lib_bounds = gfx::Rect(lib_x, browser_params.visual_client_area.y(),
+                               lib_w, browser_params.visual_client_area.height());
+        ass_library_push_x = ass_lib_tuck_px;
+        ass_library_hide_sidebar = false;
+      } else {
+        const int lib_vis = std::clamp(
+            static_cast<int>(std::lround(lib_w * ass_lib_p)), 1,
+            ass_library_is_drawer ? std::min(client_w, lib_w + 18) : client_w);
+        const int lib_x =
+            ass_sidebar_is_right
+                ? browser_params.visual_client_area.right() - lib_vis
+                : browser_params.visual_client_area.x() + lib_vis - lib_w;
+        lib_bounds = gfx::Rect(lib_x, browser_params.visual_client_area.y(),
+                               lib_w, browser_params.visual_client_area.height());
+
+        const int base_inset = ass_chrome_is_top ? 0 : ass_sidebar_w;
+        const int blend_span =
+            (base_inset > 0)
+                ? std::max(base_inset + 1,
+                           std::min(drawer_w,
+                                    static_cast<int>(std::lround(base_inset * 1.35f))))
+                : 1;
+        const float sidebar_rem_frac =
+            (base_inset > 0)
+                ? std::clamp(1.0f - static_cast<float>(lib_vis) /
+                                        static_cast<float>(blend_span),
+                             0.0f, 1.0f)
+                : 0.0f;
+        const int target_contents_inset =
+            lib_vis + static_cast<int>(std::lround(base_inset * sidebar_rem_frac));
+        ass_library_push_x = std::max(0, target_contents_inset - base_inset);
+        ass_library_hide_sidebar =
+            (ass_chrome_is_top ? ass_library_hide_contents
+                               : sidebar_rem_frac <= 0.001f);
+      }
+      needs_exclusion = false;
+    }
+    layout.AddChild(views().ass_library_view, lib_bounds, ass_library_active);
+  }
+
+  if (ass_sidebar_active &&
+      IsParentedTo(views().ass_sidebar_view, views().browser_view)) {
+    gfx::Rect shifted_sidebar = ass_sidebar_base_bounds;
+    if (ass_library_push_x != 0 &&
+        (!ass_chrome_is_top || ass_library_push_x > 0)) {
+      shifted_sidebar.Offset(
+          ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+    }
+    // Keep full shifted bounds even when hidden so Top Bar WebUI never resizes
+    // to 0x0 and never jitters tabs when returning from Library.
+    layout.AddChild(views().ass_sidebar_view, shifted_sidebar,
+                    !ass_library_hide_sidebar);
+  }
+
+  const bool ass_suppress_stock =
+      IsParentedTo(views().ass_sidebar_view, views().browser_view) ||
+      ass_library_active;"""
     _lib_layout_v5 = """  // Ass Library layout v5 (Zen Push): Library slides in from the sidebar edge
   // and physically pushes `multi_contents_view` (the live webpage) to the
   // opposite side at constant width (zero Blink reflow, zero overlay).
@@ -4138,18 +4818,31 @@ constexpr int kAnimationDurationMs = 150;""",
       layout.AddChild(views().ass_sidebar_view, gfx::Rect(), false);
     }
   }"""
+    _lib_layout_v5_patched = _lib_layout_v5.replace(
+        "  if (IsParentedTo(views().ass_sidebar_view, views().browser_view)) {",
+        """  if (IsParentedTo(views().ass_chrome_backdrop, views().browser_view)) {
+    layout.AddChild(views().ass_chrome_backdrop, params.visual_client_area,
+                    true);
+  }
+  if (IsParentedTo(views().ass_sidebar_view, views().browser_view)) {""",
+        1,
+    )
     _tl_txt = read_text(tabbed_layout_cc)
-    if "// Ass Library layout v5 (Zen Push):" not in _tl_txt:
-        if _lib_layout_v4 in _tl_txt:
-            _tl_txt = _tl_txt.replace(_lib_layout_v4, _lib_layout_v5, 1)
+    if "// Ass Chrome v6 (Zen Push + Zero-Reflow Springs):" not in _tl_txt:
+        if _lib_layout_v5_patched in _tl_txt:
+            _tl_txt = _tl_txt.replace(_lib_layout_v5_patched, _lib_layout_v6, 1)
+        elif _lib_layout_v5 in _tl_txt:
+            _tl_txt = _tl_txt.replace(_lib_layout_v5, _lib_layout_v6, 1)
+        elif _lib_layout_v4 in _tl_txt:
+            _tl_txt = _tl_txt.replace(_lib_layout_v4, _lib_layout_v6, 1)
         elif _lib_layout_v3 in _tl_txt:
-            _tl_txt = _tl_txt.replace(_lib_layout_v3, _lib_layout_v5, 1)
+            _tl_txt = _tl_txt.replace(_lib_layout_v3, _lib_layout_v6, 1)
         elif _lib_layout_v2 in _tl_txt:
-            _tl_txt = _tl_txt.replace(_lib_layout_v2, _lib_layout_v5, 1)
+            _tl_txt = _tl_txt.replace(_lib_layout_v2, _lib_layout_v6, 1)
         elif _lib_layout_v1 in _tl_txt:
-            _tl_txt = _tl_txt.replace(_lib_layout_v1, _lib_layout_v5, 1)
+            _tl_txt = _tl_txt.replace(_lib_layout_v1, _lib_layout_v6, 1)
         elif _lib_layout_fresh in _tl_txt:
-            _tl_txt = _tl_txt.replace(_lib_layout_fresh, _lib_layout_v5, 1)
+            _tl_txt = _tl_txt.replace(_lib_layout_fresh, _lib_layout_v6, 1)
         else:
             raise RuntimeError(f"Cannot locate ass sidebar/library layout block in {tabbed_layout_cc}")
         if "#include <cmath>" not in _tl_txt:
@@ -4157,16 +4850,17 @@ constexpr int kAnimationDurationMs = 150;""",
         write_text(tabbed_layout_cc, _tl_txt)
     # Upgrade existing v5 layout in-place so Top Bar Library never resizes the
     # webpage height or collapses Top Bar WebUI to 0x0 (zero tab jitter).
-    patch_once(
-        tabbed_layout_cc,
-        "// Always reserve the Top Bar height so opening/closing Library never",
-        """      if (!ass_library_active) {
+    if "// Continuously reserve visible bar height" not in read_text(tabbed_layout_cc):
+        patch_once(
+            tabbed_layout_cc,
+            "// Always reserve the Top Bar height so opening/closing Library never",
+            """      if (!ass_library_active) {
         params.SetTop(ass_sidebar_base_bounds.bottom());
       }""",
-        """      // Always reserve the Top Bar height so opening/closing Library never
+            """      // Always reserve the Top Bar height so opening/closing Library never
       // jumps the webpage vertically or reflows Top Bar tabs.
       params.SetTop(ass_sidebar_base_bounds.bottom());""",
-    )
+        )
     patch_once(
         tabbed_layout_cc,
         "// Keep full shifted bounds even when hidden so Top Bar WebUI never resizes",
@@ -4208,6 +4902,18 @@ constexpr int kAnimationDurationMs = 150;""",
     layout.AddChild(views().ass_sidebar_view, shifted_sidebar,
                     !ass_library_hide_sidebar);
   }""",
+    )
+    patch_once(
+        tabbed_layout_cc,
+        "IsParentedTo(views().ass_chrome_backdrop, views().browser_view)",
+        """  if (IsParentedTo(views().ass_sidebar_view, views().browser_view)) {
+    const bool ass_sidebar_content_fs =""",
+        """  if (IsParentedTo(views().ass_chrome_backdrop, views().browser_view)) {
+    layout.AddChild(views().ass_chrome_backdrop, params.visual_client_area,
+                    true);
+  }
+  if (IsParentedTo(views().ass_sidebar_view, views().browser_view)) {
+    const bool ass_sidebar_content_fs =""",
     )
     patch_once(
         tabbed_layout_cc,
@@ -4321,7 +5027,7 @@ constexpr int kAnimationDurationMs = 150;""",
   }
   auto& contents_layout = layout.AddChild(
       views().multi_contents_view, ass_contents_bounds, !ass_library_hide_contents);"""
-    _new_mc = """  const bool ass_content_fs =
+    _old_mc_v5 = """  const bool ass_content_fs =
       views().ass_sidebar_view && views().ass_sidebar_view->GetID() == 3;
   if ((ass_sidebar_active || ass_library_is_drawer) && !ass_content_fs) {
     const bool ass_win_fs = is_fullscreen(layout_data_->window_state);
@@ -4338,8 +5044,66 @@ constexpr int kAnimationDurationMs = 150;""",
   }
   auto& contents_layout = layout.AddChild(
       views().multi_contents_view, ass_contents_bounds, !ass_library_hide_contents);"""
-    if "const bool ass_win_fs = is_fullscreen(layout_data_->window_state);" not in _tl_txt:
-        if _old_mc_v4 in _tl_txt:
+    _old_mc_v6 = """  const bool ass_content_fs =
+      views().ass_sidebar_view && views().ass_sidebar_view->GetID() == 3;
+  if ((ass_sidebar_active || ass_library_is_drawer) && !ass_content_fs) {
+    const bool ass_win_fs = is_fullscreen(layout_data_->window_state);
+    if (ass_mode_animating && !ass_library_active) {
+      const int top_gap =
+          (ass_sidebar_is_right && !ass_win_fs && ass_sidebar_anim_w > 0)
+              ? 38
+              : 8;
+      ass_contents_bounds.Inset(gfx::Insets::TLBR(top_gap, 8, 8, 8));
+      if (ass_sidebar_anim_w > 0) {
+        const int push = std::max(0, ass_sidebar_anim_w - 8);
+        ass_contents_bounds.Offset(ass_sidebar_is_right ? -push : push, 0);
+      } else if (ass_bar_anim_h > 0) {
+        const int push = std::max(0, ass_bar_anim_h - 8);
+        ass_contents_bounds.Offset(0, push);
+      }
+    } else {
+      ass_contents_bounds.Inset(
+          (ass_chrome_is_top && !ass_library_is_drawer)
+              ? gfx::Insets::TLBR(0, 8, 8, 8)
+              : (ass_sidebar_is_right
+                     ? gfx::Insets::TLBR(ass_win_fs ? 8 : 38, 8, 8, 0)
+                     : gfx::Insets::TLBR(8, 0, 8, 8)));
+    }
+  }
+  if (ass_library_push_x != 0 && !ass_library_hide_contents) {
+    ass_contents_bounds.Offset(
+        ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+  }
+  auto& contents_layout = layout.AddChild(
+      views().multi_contents_view, ass_contents_bounds, !ass_library_hide_contents);"""
+    _new_mc = """  const bool ass_content_fs =
+      views().ass_sidebar_view && views().ass_sidebar_view->GetID() == 3;
+  if ((ass_sidebar_active || ass_library_is_drawer) && !ass_content_fs) {
+    const bool ass_win_fs = is_fullscreen(layout_data_->window_state);
+    const int ass_sidebar_lead_gap =
+        ass_sidebar_active ? std::max(0, 8 - ass_sidebar_w) : 0;
+    const int ass_bar_top_gap =
+        ass_chrome_is_top ? std::max(0, 8 - ass_bar_anim_h) : 0;
+    ass_contents_bounds.Inset(
+        (ass_chrome_is_top && !ass_library_is_drawer)
+            ? gfx::Insets::TLBR(ass_bar_top_gap, 8, 8, 8)
+            : (ass_sidebar_is_right
+                   ? gfx::Insets::TLBR(ass_win_fs ? 8 : 38, 8, 8,
+                                       ass_sidebar_lead_gap)
+                   : gfx::Insets::TLBR(8, ass_sidebar_lead_gap, 8, 8)));
+  }
+  if (ass_library_push_x != 0 && !ass_library_hide_contents) {
+    ass_contents_bounds.Offset(
+        ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+  }
+  auto& contents_layout = layout.AddChild(
+      views().multi_contents_view, ass_contents_bounds, !ass_library_hide_contents);"""
+    if "const int ass_sidebar_lead_gap =" not in _tl_txt:
+        if _old_mc_v6 in _tl_txt:
+            _tl_txt = _tl_txt.replace(_old_mc_v6, _new_mc, 1)
+        elif _old_mc_v5 in _tl_txt:
+            _tl_txt = _tl_txt.replace(_old_mc_v5, _new_mc, 1)
+        elif _old_mc_v4 in _tl_txt:
             _tl_txt = _tl_txt.replace(_old_mc_v4, _new_mc, 1)
         elif _old_mc_v3 in _tl_txt:
             _tl_txt = _tl_txt.replace(_old_mc_v3, _new_mc, 1)
@@ -4350,6 +5114,233 @@ constexpr int kAnimationDurationMs = 150;""",
         else:
             raise RuntimeError(f"Cannot locate ass multi_contents_view block in {tabbed_layout_cc}")
         write_text(tabbed_layout_cc, _tl_txt)
+    patch_once(
+        tabbed_layout_cc,
+        "params.InsetHorizontal(vis_sidebar_w,",
+        """      if (anim_sidebar) {
+        ass_mode_animating = true;
+        ass_sidebar_anim_w = vis_sidebar_w;
+        ass_sidebar_w = vis_sidebar_w;
+        const int ass_x =
+            ass_sidebar_is_right
+                ? params.visual_client_area.right() - vis_sidebar_w
+                : params.visual_client_area.x() + vis_sidebar_w - full_sidebar_w;
+        ass_sidebar_base_bounds = gfx::Rect(ass_x,
+                                            params.visual_client_area.y(),
+                                            full_sidebar_w,
+                                            params.visual_client_area.height());
+      } else {""",
+        """      if (anim_sidebar) {
+        ass_sidebar_w = vis_sidebar_w;
+        const int ass_x =
+            ass_sidebar_is_right
+                ? params.visual_client_area.right() - vis_sidebar_w
+                : params.visual_client_area.x() + vis_sidebar_w - full_sidebar_w;
+        ass_sidebar_base_bounds = gfx::Rect(ass_x,
+                                            params.visual_client_area.y(),
+                                            full_sidebar_w,
+                                            params.visual_client_area.height());
+        params.InsetHorizontal(vis_sidebar_w, /*leading=*/!ass_sidebar_is_right);
+      } else {""",
+    )
+    patch_once(
+        tabbed_layout_cc,
+        "// Continuously reserve visible bar height",
+        """      ass_chrome_is_top = true;
+      if (anim_bar) {
+        ass_mode_animating = true;
+        ass_bar_anim_h = vis_bar_h;
+        ass_sidebar_base_bounds = gfx::Rect(
+            params.visual_client_area.x(),
+            params.visual_client_area.y() + vis_bar_h - full_bar_h,
+            params.visual_client_area.width(),
+            full_bar_h);
+      } else {
+        ass_sidebar_base_bounds = gfx::Rect(params.visual_client_area.x(),
+                                            params.visual_client_area.y(),
+                                            params.visual_client_area.width(),
+                                            full_bar_h);
+        // Always reserve the Top Bar height so opening/closing Library never
+        // jumps the webpage vertically or reflows Top Bar tabs.
+        params.SetTop(ass_sidebar_base_bounds.bottom());
+      }""",
+        """      ass_chrome_is_top = true;
+      ass_bar_anim_h = vis_bar_h;
+      if (anim_bar) {
+        ass_sidebar_base_bounds = gfx::Rect(
+            params.visual_client_area.x(),
+            params.visual_client_area.y() + vis_bar_h - full_bar_h,
+            params.visual_client_area.width(),
+            full_bar_h);
+      } else {
+        ass_sidebar_base_bounds = gfx::Rect(params.visual_client_area.x(),
+                                            params.visual_client_area.y(),
+                                            params.visual_client_area.width(),
+                                            full_bar_h);
+      }
+      // Continuously reserve visible bar height (sliding & resting) so the
+      // webpage resizes in 1:1 lockstep with zero end-of-animation snap.
+      params.SetTop(ass_sidebar_base_bounds.bottom());""",
+    )
+    # Strip legacy unused animation locals left on trees patched prior to continuous bounds.
+    _tl_clean = read_text(tabbed_layout_cc)
+    _tl_cleaned = (
+        _tl_clean.replace("  bool ass_mode_animating = false;\n", "")
+        .replace("  int ass_sidebar_anim_w = 0;\n", "")
+        .replace("        ass_mode_animating = true;\n", "")
+        .replace("        ass_sidebar_anim_w = vis_sidebar_w;\n", "")
+    )
+    if _tl_cleaned != _tl_clean:
+        write_text(tabbed_layout_cc, _tl_cleaned)
+    patch_once(
+        tabbed_layout_cc,
+        "const bool ass_lib_retract_tuck =",
+        """  const gfx::Size ass_lib_pref =
+      ass_library_active ? views().ass_library_view->GetPreferredSize()
+                         : gfx::Size();
+  const int ass_lib_id =
+      ass_library_active ? views().ass_library_view->GetID() : 0;
+  const float ass_lib_width_mix =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.width() / 1000.0f, 0.0f, 1.0f)
+          : 0.0f;
+  const float ass_lib_p =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.height() / 1000.0f, 0.0f, 1.04f)
+          : 0.0f;""",
+        """  const gfx::Size ass_lib_pref =
+      ass_library_active ? views().ass_library_view->GetPreferredSize()
+                         : gfx::Size();
+  const gfx::Size ass_lib_min =
+      ass_library_active ? views().ass_library_view->GetMinimumSize()
+                         : gfx::Size();
+  const bool ass_lib_retract_tuck =
+      ass_library_active && ass_lib_min.height() == 1;
+  const int ass_lib_tuck_px =
+      ass_lib_retract_tuck ? std::clamp(ass_lib_min.width() - 100, -16, 16)
+                           : 0;
+  const int ass_lib_id =
+      ass_library_active ? views().ass_library_view->GetID() : 0;
+  const float ass_lib_width_mix =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.width() / 1000.0f, 0.0f, 1.0f)
+          : 0.0f;
+  const float ass_lib_p =
+      ass_library_active
+          ? std::clamp(ass_lib_pref.height() / 1000.0f, 0.0f, 1.05f)
+          : 0.0f;""",
+    )
+    patch_once(
+        tabbed_layout_cc,
+        "if (ass_lib_retract_tuck) {",
+        """    if (ass_library_active) {
+      const int client_w = browser_params.visual_client_area.width();
+      const int drawer_w = std::min(384, std::max(280, client_w / 2));
+      const int lib_w = static_cast<int>(
+          std::lround(drawer_w + (client_w - drawer_w) * ass_lib_width_mix));
+      const int lib_vis = std::clamp(
+          static_cast<int>(std::lround(lib_w * ass_lib_p)), 1,
+          ass_library_is_drawer ? std::min(client_w, lib_w + 14) : client_w);
+      const int lib_x = ass_sidebar_is_right
+                            ? browser_params.visual_client_area.right() - lib_vis
+                            : browser_params.visual_client_area.x() + lib_vis - lib_w;
+      lib_bounds = gfx::Rect(lib_x, browser_params.visual_client_area.y(),
+                             lib_w, browser_params.visual_client_area.height());
+
+      const int base_inset = ass_chrome_is_top ? 0 : ass_sidebar_w;
+      const int blend_span =
+          (base_inset > 0)
+              ? std::max(base_inset + 1,
+                         std::min(drawer_w,
+                                  static_cast<int>(std::lround(base_inset * 1.35f))))
+              : 1;
+      const float sidebar_rem_frac =
+          (base_inset > 0)
+              ? std::clamp(1.0f - static_cast<float>(lib_vis) /
+                                      static_cast<float>(blend_span),
+                           0.0f, 1.0f)
+              : 0.0f;
+      const int target_contents_inset =
+          lib_vis + static_cast<int>(std::lround(base_inset * sidebar_rem_frac));
+      ass_library_push_x = std::max(0, target_contents_inset - base_inset);
+      ass_library_hide_sidebar =
+          (ass_chrome_is_top ? ass_library_hide_contents
+                             : sidebar_rem_frac <= 0.001f);
+      needs_exclusion = false;
+    }""",
+        """    if (ass_library_active) {
+      const int client_w = browser_params.visual_client_area.width();
+      const int drawer_w = std::min(384, std::max(280, client_w / 2));
+      const int lib_w = static_cast<int>(
+          std::lround(drawer_w + (client_w - drawer_w) * ass_lib_width_mix));
+      if (ass_lib_retract_tuck) {
+        const int lib_x =
+            ass_sidebar_is_right
+                ? browser_params.visual_client_area.right()
+                : browser_params.visual_client_area.x() - lib_w;
+        lib_bounds = gfx::Rect(lib_x, browser_params.visual_client_area.y(),
+                               lib_w, browser_params.visual_client_area.height());
+        ass_library_push_x = ass_lib_tuck_px;
+        ass_library_hide_sidebar = false;
+      } else {
+        const int lib_vis = std::clamp(
+            static_cast<int>(std::lround(lib_w * ass_lib_p)), 1,
+            ass_library_is_drawer ? std::min(client_w, lib_w + 18) : client_w);
+        const int lib_x =
+            ass_sidebar_is_right
+                ? browser_params.visual_client_area.right() - lib_vis
+                : browser_params.visual_client_area.x() + lib_vis - lib_w;
+        lib_bounds = gfx::Rect(lib_x, browser_params.visual_client_area.y(),
+                               lib_w, browser_params.visual_client_area.height());
+
+        const int base_inset = ass_chrome_is_top ? 0 : ass_sidebar_w;
+        const int blend_span =
+            (base_inset > 0)
+                ? std::max(base_inset + 1,
+                           std::min(drawer_w,
+                                    static_cast<int>(std::lround(base_inset * 1.35f))))
+                : 1;
+        const float sidebar_rem_frac =
+            (base_inset > 0)
+                ? std::clamp(1.0f - static_cast<float>(lib_vis) /
+                                        static_cast<float>(blend_span),
+                             0.0f, 1.0f)
+                : 0.0f;
+        const int target_contents_inset =
+            lib_vis + static_cast<int>(std::lround(base_inset * sidebar_rem_frac));
+        ass_library_push_x = std::max(0, target_contents_inset - base_inset);
+        ass_library_hide_sidebar =
+            (ass_chrome_is_top ? ass_library_hide_contents
+                               : sidebar_rem_frac <= 0.001f);
+      }
+      needs_exclusion = false;
+    }""",
+    )
+    patch_once(
+        tabbed_layout_cc,
+        "(!ass_chrome_is_top || ass_library_push_x > 0)",
+        """    if (ass_library_push_x > 0) {
+      shifted_sidebar.Offset(
+          ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+    }""",
+        """    if (ass_library_push_x != 0 &&
+        (!ass_chrome_is_top || ass_library_push_x > 0)) {
+      shifted_sidebar.Offset(
+          ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+    }""",
+    )
+    patch_once(
+        tabbed_layout_cc,
+        "if (ass_library_push_x != 0 && !ass_library_hide_contents)",
+        """  if (ass_library_push_x > 0 && !ass_library_hide_contents) {
+    ass_contents_bounds.Offset(
+        ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+  }""",
+        """  if (ass_library_push_x != 0 && !ass_library_hide_contents) {
+    ass_contents_bounds.Offset(
+        ass_sidebar_is_right ? -ass_library_push_x : ass_library_push_x, 0);
+  }""",
+    )
     patch_once(
         tabbed_layout_cc,
         """  if (IsParentedTo(views().horizontal_tab_strip_region_view,
@@ -7879,6 +8870,126 @@ void RenderViewContextMenu::AppendReadAnythingItem() {}""",
   }""",
     )
 
+    # 29b. Suppress Chromium's native Download Bubble popup & top-left started animation
+    #      (Ass renders active/recent downloads directly in the sidebar download card).
+    dl_toolbar_cc = os.path.join(
+        src,
+        "chrome",
+        "browser",
+        "ui",
+        "views",
+        "download",
+        "bubble",
+        "download_toolbar_ui_controller.cc",
+    )
+    patch_once(
+        dl_toolbar_cc,
+        "// Ass: downloads appear in Ass's sidebar download card, never a stock bubble.",
+        """void DownloadToolbarUIController::ShowDetails() {
+  if (bubble_delegate_ || pending_bubble_) {
+    return;
+  }
+  base::TimeDelta delay = GetAutoCloseDelay();
+  if (use_auto_close_bubble_timer_ && !delay.is_max()) {
+    auto_close_bubble_timer_.Start(
+        FROM_HERE, delay,
+        base::BindRepeating(&DownloadToolbarUIController::AutoClosePartialView,
+                            base::Unretained(this)));
+  }
+  ShowBubble(DownloadBubbleMode::kPartial);
+}""",
+        """void DownloadToolbarUIController::ShowDetails() {
+  // Ass: downloads appear in Ass's sidebar download card, never a stock bubble.
+}""",
+    )
+    patch_once(
+        dl_toolbar_cc,
+        "// Ass: open Ass Downloads view instead of the stock toolbar download bubble.",
+        """void DownloadToolbarUIController::InvokeUI() {
+  if (!bubble_delegate_ && !bubble_controller_->GetMainView().empty()) {
+    button_click_time_ = base::TimeTicks::Now();
+    ShowBubble(DownloadBubbleMode::kComplete);
+  } else {
+    chrome::ShowDownloads(browser_view_->browser());
+  }
+  controller_->OnButtonPressed();
+}""",
+        """void DownloadToolbarUIController::InvokeUI() {
+  // Ass: open Ass Downloads view instead of the stock toolbar download bubble.
+  chrome::ShowDownloads(browser_view_->browser());
+  controller_->OnButtonPressed();
+}""",
+    )
+    patch_once(
+        dl_toolbar_cc,
+        "// Ass: suppress Chromium's native top-left download-started animation.",
+        """void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+  if (!has_pending_download_started_animation_) {
+    return;
+  }
+  CHECK(show_download_started_animation_);
+  has_pending_download_started_animation_ = false;
+  if (!gfx::Animation::ShouldRenderRichAnimation()) {
+    return;
+  }
+  tabs::TabInterface* const tab =
+      browser_view_->browser()->GetActiveTabInterface();
+  content::WebContents* const web_contents = tab ? tab->GetContents() : nullptr;
+  if (!web_contents ||
+      !platform_util::IsVisible(web_contents->GetNativeView())) {
+    return;
+  }
+  // Animation cleans itself up after it's done.
+  if (auto* button = GetDownloadsButton(browser_view_)) {
+    new DownloadBubbleStartedAnimationViews(
+        web_contents, button->GetBoundsInScreen(),
+        button->GetColor(kColorDownloadToolbarButtonAnimationForeground),
+        button->GetColor(kColorDownloadToolbarButtonAnimationBackground));
+  }
+}""",
+        """void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+  // Ass: suppress Chromium's native top-left download-started animation.
+  has_pending_download_started_animation_ = false;
+}""",
+    )
+    patch_once(
+        dl_toolbar_cc,
+        "// Ass: suppress Chromium's native partial/complete download bubble popup.",
+        """void DownloadToolbarUIController::ShowBubble(
+    DownloadBubbleMode mode,
+    std::optional<ContentId> content_id) {
+  // Requests for a complete (i.e. non-partial) window override requests for a
+  // partial window.
+  if (!pending_bubble_ || mode == DownloadBubbleMode::kComplete) {
+    primary_view_mode_ = mode;
+  }
+  // Requests that show some security content override requests that don't.
+  if (!pending_bubble_ || content_id.has_value()) {
+    pending_security_content_ = content_id;
+  }
+  if (pending_bubble_) {
+    return;
+  }
+
+  auto* container = GetPinnedToolbarActions(browser_view_);
+  if (!container) {
+    return;
+  }
+
+  pending_bubble_ = true;
+  container->GetBubbleAnchorAsync(
+      kActionShowDownloads,
+      base::BindOnce(&DownloadToolbarUIController::OnBubbleAnchorAssembled,
+                     weak_factory_.GetWeakPtr()));
+}""",
+        """void DownloadToolbarUIController::ShowBubble(
+    DownloadBubbleMode mode,
+    std::optional<ContentId> content_id) {
+  // Ass: suppress Chromium's native partial/complete download bubble popup.
+  pending_bubble_ = false;
+}""",
+    )
+
     # 30. Opt-in Strict Post-Quantum Mode (post-handshake,
     #     pre-HTTP-request enforcement + monochrome interstitial) and user-
     #     controlled CNSA 2.0 preference. Uses unused net::ERR_SSL_OBSOLETE_CIPHER
@@ -8383,6 +9494,13 @@ void ApplyAssPaletteToColorProvider(ui::ColorProvider* provider,
   mixer[ui::kColorTooltipForeground] = {ink};
 
   // Chrome-level UI (Toolbar, Permission prompts, Status bubble, Infobars, Page Info).
+  const SkColor ass_page =
+      SkColorSetA(AssMix(ink, ground, light ? 2 : 5), SK_AlphaOPAQUE);
+  mixer[kColorNewTabPageBackground] = {ass_page};
+  mixer[kColorNewTabPageBackgroundOverride] = {ass_page};
+  mixer[kColorWebContentsBackground] = {ass_page};
+  mixer[kColorWebContentsBackgroundLetterboxing] = {
+      SkColorSetA(surface, SK_AlphaOPAQUE)};
   mixer[kColorToolbar] = {AssMix(ink, ground, light ? 4 : 7)};
   mixer[kColorPermissionPromptRequestText] = {muted};
   mixer[kColorStatusBubbleBackgroundFrameActive] = {raised};
@@ -8749,10 +9867,12 @@ bool AssMacReduceTransparencyEnabled();
   }
 }""",
     )
-    patch_once(
+    patch_variants(
         bubble_border_cc,
-        "// Ass: translucent Liquid Glass surface veil over NSGlassEffectView.",
-        """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+        "fill = SkColorSetA(fill, dark ? 0xAE : 0xBC);",
+        [
+            (
+                """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
   // Fill the contents with a round-rect region to match the border images.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
@@ -8764,7 +9884,32 @@ bool AssMacReduceTransparencyEnabled();
   canvas->sk_canvas()->drawRRect(
       SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
 }""",
-        """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+                """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+  // Fill the contents with a round-rect region to match the border images.
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kFill_Style);
+  SkColor fill = border_->color().ResolveToSkColor(view->GetColorProvider());
+#if BUILDFLAG(IS_MAC)
+  // Ass: frosted high-contrast Liquid Glass surface veil over NSGlassEffectView.
+  if (border_->shadow() == BubbleBorder::STANDARD_SHADOW &&
+      !AssMacReduceTransparencyEnabled() && SkColorGetA(fill) == 0xFF) {
+    const bool dark =
+        (SkColorGetR(fill) * 299 + SkColorGetG(fill) * 587 +
+         SkColorGetB(fill) * 114) < 128000;
+    fill = SkColorSetA(fill, dark ? 0xAE : 0xBC);
+  }
+#endif
+  flags.setColor(fill);
+  gfx::RectF bounds(view->GetLocalBounds());
+  bounds.Inset(gfx::InsetsF(border_->GetInsets()));
+
+  canvas->sk_canvas()->drawRRect(
+      SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
+}""",
+            ),
+            (
+                """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
   // Fill the contents with a round-rect region to match the border images.
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
@@ -8787,6 +9932,31 @@ bool AssMacReduceTransparencyEnabled();
   canvas->sk_canvas()->drawRRect(
       SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
 }""",
+                """void BubbleBackground::Paint(gfx::Canvas* canvas, views::View* view) const {
+  // Fill the contents with a round-rect region to match the border images.
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kFill_Style);
+  SkColor fill = border_->color().ResolveToSkColor(view->GetColorProvider());
+#if BUILDFLAG(IS_MAC)
+  // Ass: frosted high-contrast Liquid Glass surface veil over NSGlassEffectView.
+  if (border_->shadow() == BubbleBorder::STANDARD_SHADOW &&
+      !AssMacReduceTransparencyEnabled() && SkColorGetA(fill) == 0xFF) {
+    const bool dark =
+        (SkColorGetR(fill) * 299 + SkColorGetG(fill) * 587 +
+         SkColorGetB(fill) * 114) < 128000;
+    fill = SkColorSetA(fill, dark ? 0xAE : 0xBC);
+  }
+#endif
+  flags.setColor(fill);
+  gfx::RectF bounds(view->GetLocalBounds());
+  bounds.Inset(gfx::InsetsF(border_->GetInsets()));
+
+  canvas->sk_canvas()->drawRRect(
+      SkRRect(gfx::RRectF(bounds, border_->rounded_corners())), flags);
+}""",
+            ),
+        ],
     )
 
     # Permission prompt buttons: crisp Ass hierarchy (Allow = solid ink primary,
@@ -8860,10 +10030,12 @@ bool AssMacReduceTransparencyEnabled();
         '#include "ui/views/border.h"',
         '#include "components/vector_icons/vector_icons.h"\n#include "ui/views/background.h"\n#include "ui/views/border.h"',
     )
-    patch_once(
+    patch_variants(
         webauthn_sheet_cc,
-        "// Ass: monochrome passkey emblem instead of Google blue Lottie.",
-        """  constexpr int kImageHeight = 112;
+        "constexpr int kBadgeSize = 40;",
+        [
+            (
+                """  constexpr int kImageHeight = 112;
   constexpr int kHeaderHeight =
       kImageHeight + kImageMarginTop + kImageMarginBottom;
   const int dialog_width = ChromeLayoutProvider::Get()->GetDistanceMetric(
@@ -8903,7 +10075,42 @@ bool AssMacReduceTransparencyEnabled();
   }
 
   return header_view;""",
-        """  // Ass: monochrome passkey emblem instead of Google blue Lottie.
+                """  // Ass: refined circular monochrome passkey emblem instead of Google blue Lottie.
+  if (!model()->lottie_illustrations() && !model()->vector_illustrations()) {
+    return std::make_unique<views::View>();
+  }
+  const int dialog_width = ChromeLayoutProvider::Get()->GetDistanceMetric(
+      views::DISTANCE_MODAL_DIALOG_PREFERRED_WIDTH);
+  constexpr int kAssHeaderH = 60;
+  constexpr int kBadgeSize = 40;
+  auto header_view = std::make_unique<views::View>();
+  header_view->SetPreferredSize(gfx::Size(dialog_width, kAssHeaderH));
+  auto* box = header_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kHorizontal));
+  box->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+  box->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  auto badge = std::make_unique<views::View>();
+  badge->SetPreferredSize(gfx::Size(kBadgeSize, kBadgeSize));
+  badge->SetBackground(views::CreateRoundedRectBackground(
+      ui::kColorButtonBackground, kBadgeSize / 2));
+  badge->SetBorder(views::CreateRoundedRectBorder(1, kBadgeSize / 2,
+                                                  ui::kColorSeparator));
+  auto* badge_layout =
+      badge->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal));
+  badge_layout->set_main_axis_alignment(
+      views::BoxLayout::MainAxisAlignment::kCenter);
+  badge_layout->set_cross_axis_alignment(
+      views::BoxLayout::CrossAxisAlignment::kCenter);
+  auto icon = std::make_unique<NonAccessibleImageView>();
+  icon->SetImage(ui::ImageModel::FromVectorIcon(
+      vector_icons::kPasskeyIcon, ui::kColorDialogForeground, 20));
+  badge->AddChildView(std::move(icon));
+  header_view->AddChildView(std::move(badge));
+  return header_view;""",
+            ),
+            (
+                """  // Ass: monochrome passkey emblem instead of Google blue Lottie.
   if (!model()->lottie_illustrations() && !model()->vector_illustrations()) {
     return std::make_unique<views::View>();
   }
@@ -8936,6 +10143,41 @@ bool AssMacReduceTransparencyEnabled();
   badge->AddChildView(std::move(icon));
   header_view->AddChildView(std::move(badge));
   return header_view;""",
+                """  // Ass: refined circular monochrome passkey emblem instead of Google blue Lottie.
+  if (!model()->lottie_illustrations() && !model()->vector_illustrations()) {
+    return std::make_unique<views::View>();
+  }
+  const int dialog_width = ChromeLayoutProvider::Get()->GetDistanceMetric(
+      views::DISTANCE_MODAL_DIALOG_PREFERRED_WIDTH);
+  constexpr int kAssHeaderH = 60;
+  constexpr int kBadgeSize = 40;
+  auto header_view = std::make_unique<views::View>();
+  header_view->SetPreferredSize(gfx::Size(dialog_width, kAssHeaderH));
+  auto* box = header_view->SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kHorizontal));
+  box->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+  box->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  auto badge = std::make_unique<views::View>();
+  badge->SetPreferredSize(gfx::Size(kBadgeSize, kBadgeSize));
+  badge->SetBackground(views::CreateRoundedRectBackground(
+      ui::kColorButtonBackground, kBadgeSize / 2));
+  badge->SetBorder(views::CreateRoundedRectBorder(1, kBadgeSize / 2,
+                                                  ui::kColorSeparator));
+  auto* badge_layout =
+      badge->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal));
+  badge_layout->set_main_axis_alignment(
+      views::BoxLayout::MainAxisAlignment::kCenter);
+  badge_layout->set_cross_axis_alignment(
+      views::BoxLayout::CrossAxisAlignment::kCenter);
+  auto icon = std::make_unique<NonAccessibleImageView>();
+  icon->SetImage(ui::ImageModel::FromVectorIcon(
+      vector_icons::kPasskeyIcon, ui::kColorDialogForeground, 20));
+  badge->AddChildView(std::move(icon));
+  header_view->AddChildView(std::move(badge));
+  return header_view;""",
+            ),
+        ],
     )
 
     webauthn_ctrl_cc = os.path.join(
@@ -9304,12 +10546,288 @@ gfx::Rect LocationBarBubbleDelegateView::GetAnchorBoundsInScreen() const {""",
         "#import <Cocoa/Cocoa.h>",
         "#import <Cocoa/Cocoa.h>\n#import <QuartzCore/QuartzCore.h>",
     )
-    patch_once(
+    patch_variants(
         native_widget_mac_mm,
-        "void AssInstallBubbleLiquidGlassMac(",
-        """}  // namespace internal
+        "AssBubbleGlassView",
+        [
+            (
+                """}  // namespace internal
 }  // namespace views""",
-        """}  // namespace internal
+                """}  // namespace internal
+}  // namespace views
+
+API_AVAILABLE(macos(26.0))
+@interface AssBubbleGlassView : NSGlassEffectView
+@end
+
+@implementation AssBubbleGlassView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+@interface AssBubbleVisualEffectView : NSVisualEffectView
+@end
+
+@implementation AssBubbleVisualEffectView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+namespace views {
+
+// Ass: Native macOS Liquid Glass + 120Hz --ease-out motion for all Chromium
+// BubbleDialogDelegate & DialogDelegate bubbles/modals (Passwords, Biometric,
+// WebAuthn, Permissions, Autofill, Extensions, Translate, Choosers, etc.).
+namespace {
+NSString* const kAssBubbleGlassId = @"dev.ass.browser.BubbleLiquidGlass";
+}  // namespace
+
+bool AssMacReduceTransparencyEnabled() {
+  @autoreleasepool {
+    return [[NSWorkspace sharedWorkspace]
+        accessibilityDisplayShouldReduceTransparency];
+  }
+}
+
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw || [nsw isSheet]) {
+      return;
+    }
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [nsw setOpaque:NO];
+    [nsw setBackgroundColor:[[NSColor windowBackgroundColor]
+                                colorWithAlphaComponent:0.001]];
+    [nsw setHasShadow:NO];
+    [content setWantsLayer:YES];
+    if (CALayer* content_layer = [content layer]) {
+      content_layer.opaque = NO;
+    }
+
+    if (AssMacReduceTransparencyEnabled()) {
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          [sub removeFromSuperview];
+        }
+      }
+      [CATransaction commit];
+      [nsw invalidateShadow];
+      return;
+    }
+
+    const NSRect content_bounds = [content bounds];
+    if (content_bounds.size.width <= 0 || content_bounds.size.height <= 0) {
+      [CATransaction commit];
+      return;
+    }
+
+    NSRect target_frame = content_bounds;
+    if (dip_rect_in_window.width() > 0 && dip_rect_in_window.height() > 0) {
+      const CGFloat x = static_cast<CGFloat>(dip_rect_in_window.x());
+      const CGFloat w = static_cast<CGFloat>(dip_rect_in_window.width());
+      const CGFloat h = static_cast<CGFloat>(dip_rect_in_window.height());
+      const CGFloat y = [content isFlipped]
+                            ? static_cast<CGFloat>(dip_rect_in_window.y())
+                            : (content_bounds.size.height -
+                               static_cast<CGFloat>(dip_rect_in_window.y()) -
+                               h);
+      NSRect clamped =
+          NSIntersectionRect(NSMakeRect(x, y, w, h), content_bounds);
+      if (!NSIsEmptyRect(clamped)) {
+        target_frame = clamped;
+      }
+    }
+
+    if (@available(macOS 26.0, *)) {
+      AssBubbleGlassView* glass = nil;
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          if ([sub isKindOfClass:[AssBubbleGlassView class]]) {
+            glass = static_cast<AssBubbleGlassView*>(sub);
+          } else {
+            [sub removeFromSuperview];
+          }
+        }
+      }
+      const BOOL created = (glass == nil);
+      if (created) {
+        glass = [[AssBubbleGlassView alloc] initWithFrame:target_frame];
+        glass.identifier = kAssBubbleGlassId;
+        glass.wantsLayer = YES;
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+      } else if ([[content subviews] firstObject] != glass) {
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+      }
+      const BOOL frame_changed = created || !NSEqualRects(glass.frame, target_frame);
+      glass.wantsLayer = YES;
+      glass.frame = target_frame;
+      glass.autoresizingMask = NSViewNotSizable;
+      glass.style = NSGlassEffectViewStyleRegular;
+      glass.cornerRadius = static_cast<CGFloat>(corner_radius);
+      glass.appearance = [NSAppearance
+          appearanceNamed:(dark ? NSAppearanceNameDarkAqua
+                                : NSAppearanceNameAqua)];
+      glass.tintColor = [NSColor
+          colorWithSRGBRed:static_cast<CGFloat>((bg_color >> 16) & 0xFF) / 255.0
+                     green:static_cast<CGFloat>((bg_color >> 8) & 0xFF) / 255.0
+                      blue:static_cast<CGFloat>(bg_color & 0xFF) / 255.0
+                     alpha:(dark ? 0.42 : 0.48)];
+      if (@available(macOS 27.0, *)) {
+        glass.effectIsInteractive = NO;
+      }
+      if (frame_changed) {
+        [glass setNeedsLayout:YES];
+        [glass layoutSubtreeIfNeeded];
+        [glass setNeedsDisplay:YES];
+      }
+      [CATransaction commit];
+      if (created || frame_changed) {
+        [nsw invalidateShadow];
+      }
+      return;
+    }
+
+    AssBubbleVisualEffectView* glass = nil;
+    for (NSView* sub in [[content subviews] copy]) {
+      if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+        if ([sub isKindOfClass:[AssBubbleVisualEffectView class]]) {
+          glass = static_cast<AssBubbleVisualEffectView*>(sub);
+        } else {
+          [sub removeFromSuperview];
+        }
+      }
+    }
+    const BOOL created = (glass == nil);
+    if (created) {
+      glass = [[AssBubbleVisualEffectView alloc] initWithFrame:target_frame];
+      glass.identifier = kAssBubbleGlassId;
+      glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      glass.state = NSVisualEffectStateActive;
+      glass.wantsLayer = YES;
+      [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+    } else if ([[content subviews] firstObject] != glass) {
+      [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+    }
+    const BOOL frame_changed = created || !NSEqualRects(glass.frame, target_frame);
+    glass.wantsLayer = YES;
+    glass.frame = target_frame;
+    glass.autoresizingMask = NSViewNotSizable;
+    glass.material =
+        dark ? NSVisualEffectMaterialHUDWindow : NSVisualEffectMaterialPopover;
+    glass.appearance = [NSAppearance
+        appearanceNamed:(dark ? NSAppearanceNameVibrantDark
+                              : NSAppearanceNameVibrantLight)];
+    glass.state = NSVisualEffectStateActive;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    if (CALayer* layer = glass.layer) {
+      layer.cornerRadius = static_cast<CGFloat>(corner_radius);
+      layer.masksToBounds = YES;
+    }
+    if (frame_changed) {
+      [glass setNeedsLayout:YES];
+      [glass layoutSubtreeIfNeeded];
+      [glass setNeedsDisplay:YES];
+    }
+    [CATransaction commit];
+    if (created || frame_changed) {
+      [nsw invalidateShadow];
+    }
+  }
+}
+
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setAnimationBehavior:NSWindowAnimationBehaviorNone];
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    CAMediaTimingFunction* ease_out =
+        [CAMediaTimingFunction functionWithControlPoints:0.23f :1.0f :0.32f :1.0f];
+
+    [nsw setAlphaValue:0.0];
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* ctx) {
+          ctx.duration = reduce_motion ? 0.10 : 0.17;
+          ctx.timingFunction = ease_out;
+          [[nsw animator] setAlphaValue:1.0];
+        }
+        completionHandler:nil];
+
+    if (reduce_motion) {
+      return;
+    }
+
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    content.wantsLayer = YES;
+    CALayer* layer = content.layer;
+    if (!layer) {
+      return;
+    }
+    const CGRect lb = layer.bounds;
+    if (lb.size.width <= 0 || lb.size.height <= 0) {
+      return;
+    }
+    const BOOL flipped = [layer isGeometryFlipped];
+    const CGFloat top_y = flipped ? CGRectGetMinY(lb) : CGRectGetMaxY(lb);
+    const CGFloat dy = flipped ? -6.0 : 6.0;
+    const CGFloat px =
+        CGRectGetMinX(lb) + lb.size.width * (anchor_right ? 0.85 : 0.15);
+    const CGFloat ox = px - lb.size.width * layer.anchorPoint.x;
+    const CGFloat oy = top_y - lb.size.height * layer.anchorPoint.y;
+
+    CATransform3D start = CATransform3DIdentity;
+    start = CATransform3DTranslate(start, ox, oy + dy, 0.0);
+    start = CATransform3DScale(start, 0.96, 0.96, 1.0);
+    start = CATransform3DTranslate(start, -ox, -oy, 0.0);
+
+    CABasicAnimation* anim = [CABasicAnimation animationWithKeyPath:@"transform"];
+    anim.fromValue = [NSValue valueWithCATransform3D:start];
+    anim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    anim.duration = 0.17;
+    anim.timingFunction = ease_out;
+    anim.fillMode = kCAFillModeBackwards;
+    anim.removedOnCompletion = YES;
+    [layer removeAnimationForKey:@"assBubbleEnter"];
+    [layer addAnimation:anim forKey:@"assBubbleEnter"];
+  }
+}
+
+void AssPrepareBubbleExitMac(gfx::NativeWindow window) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    [nsw setAnimationBehavior:reduce_motion
+                                  ? NSWindowAnimationBehaviorNone
+                                  : NSWindowAnimationBehaviorUtilityWindow];
+  }
+}
+
+}  // namespace views""",
+            ),
+            (
+                """}  // namespace internal
 
 // Ass: Native macOS Liquid Glass + 120Hz --ease-out motion for all Chromium
 // BubbleDialogDelegate bubbles (Passwords, Biometric, Permissions, Autofill,
@@ -9502,6 +11020,280 @@ void AssPrepareBubbleExitMac(gfx::NativeWindow window) {
 }
 
 }  // namespace views""",
+                """}  // namespace internal
+}  // namespace views
+
+API_AVAILABLE(macos(26.0))
+@interface AssBubbleGlassView : NSGlassEffectView
+@end
+
+@implementation AssBubbleGlassView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+@interface AssBubbleVisualEffectView : NSVisualEffectView
+@end
+
+@implementation AssBubbleVisualEffectView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+namespace views {
+
+// Ass: Native macOS Liquid Glass + 120Hz --ease-out motion for all Chromium
+// BubbleDialogDelegate & DialogDelegate bubbles/modals (Passwords, Biometric,
+// WebAuthn, Permissions, Autofill, Extensions, Translate, Choosers, etc.).
+namespace {
+NSString* const kAssBubbleGlassId = @"dev.ass.browser.BubbleLiquidGlass";
+}  // namespace
+
+bool AssMacReduceTransparencyEnabled() {
+  @autoreleasepool {
+    return [[NSWorkspace sharedWorkspace]
+        accessibilityDisplayShouldReduceTransparency];
+  }
+}
+
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw || [nsw isSheet]) {
+      return;
+    }
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [nsw setOpaque:NO];
+    [nsw setBackgroundColor:[[NSColor windowBackgroundColor]
+                                colorWithAlphaComponent:0.001]];
+    [nsw setHasShadow:NO];
+    [content setWantsLayer:YES];
+    if (CALayer* content_layer = [content layer]) {
+      content_layer.opaque = NO;
+    }
+
+    if (AssMacReduceTransparencyEnabled()) {
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          [sub removeFromSuperview];
+        }
+      }
+      [CATransaction commit];
+      [nsw invalidateShadow];
+      return;
+    }
+
+    const NSRect content_bounds = [content bounds];
+    if (content_bounds.size.width <= 0 || content_bounds.size.height <= 0) {
+      [CATransaction commit];
+      return;
+    }
+
+    NSRect target_frame = content_bounds;
+    if (dip_rect_in_window.width() > 0 && dip_rect_in_window.height() > 0) {
+      const CGFloat x = static_cast<CGFloat>(dip_rect_in_window.x());
+      const CGFloat w = static_cast<CGFloat>(dip_rect_in_window.width());
+      const CGFloat h = static_cast<CGFloat>(dip_rect_in_window.height());
+      const CGFloat y = [content isFlipped]
+                            ? static_cast<CGFloat>(dip_rect_in_window.y())
+                            : (content_bounds.size.height -
+                               static_cast<CGFloat>(dip_rect_in_window.y()) -
+                               h);
+      NSRect clamped =
+          NSIntersectionRect(NSMakeRect(x, y, w, h), content_bounds);
+      if (!NSIsEmptyRect(clamped)) {
+        target_frame = clamped;
+      }
+    }
+
+    if (@available(macOS 26.0, *)) {
+      AssBubbleGlassView* glass = nil;
+      for (NSView* sub in [[content subviews] copy]) {
+        if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+          if ([sub isKindOfClass:[AssBubbleGlassView class]]) {
+            glass = static_cast<AssBubbleGlassView*>(sub);
+          } else {
+            [sub removeFromSuperview];
+          }
+        }
+      }
+      const BOOL created = (glass == nil);
+      if (created) {
+        glass = [[AssBubbleGlassView alloc] initWithFrame:target_frame];
+        glass.identifier = kAssBubbleGlassId;
+        glass.wantsLayer = YES;
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+      } else if ([[content subviews] firstObject] != glass) {
+        [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+      }
+      const BOOL frame_changed = created || !NSEqualRects(glass.frame, target_frame);
+      glass.wantsLayer = YES;
+      glass.frame = target_frame;
+      glass.autoresizingMask = NSViewNotSizable;
+      glass.style = NSGlassEffectViewStyleRegular;
+      glass.cornerRadius = static_cast<CGFloat>(corner_radius);
+      glass.appearance = [NSAppearance
+          appearanceNamed:(dark ? NSAppearanceNameDarkAqua
+                                : NSAppearanceNameAqua)];
+      glass.tintColor = [NSColor
+          colorWithSRGBRed:static_cast<CGFloat>((bg_color >> 16) & 0xFF) / 255.0
+                     green:static_cast<CGFloat>((bg_color >> 8) & 0xFF) / 255.0
+                      blue:static_cast<CGFloat>(bg_color & 0xFF) / 255.0
+                     alpha:(dark ? 0.42 : 0.48)];
+      if (@available(macOS 27.0, *)) {
+        glass.effectIsInteractive = NO;
+      }
+      if (frame_changed) {
+        [glass setNeedsLayout:YES];
+        [glass layoutSubtreeIfNeeded];
+        [glass setNeedsDisplay:YES];
+      }
+      [CATransaction commit];
+      if (created || frame_changed) {
+        [nsw invalidateShadow];
+      }
+      return;
+    }
+
+    AssBubbleVisualEffectView* glass = nil;
+    for (NSView* sub in [[content subviews] copy]) {
+      if ([sub.identifier isEqualToString:kAssBubbleGlassId]) {
+        if ([sub isKindOfClass:[AssBubbleVisualEffectView class]]) {
+          glass = static_cast<AssBubbleVisualEffectView*>(sub);
+        } else {
+          [sub removeFromSuperview];
+        }
+      }
+    }
+    const BOOL created = (glass == nil);
+    if (created) {
+      glass = [[AssBubbleVisualEffectView alloc] initWithFrame:target_frame];
+      glass.identifier = kAssBubbleGlassId;
+      glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      glass.state = NSVisualEffectStateActive;
+      glass.wantsLayer = YES;
+      [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+    } else if ([[content subviews] firstObject] != glass) {
+      [content addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+    }
+    const BOOL frame_changed = created || !NSEqualRects(glass.frame, target_frame);
+    glass.wantsLayer = YES;
+    glass.frame = target_frame;
+    glass.autoresizingMask = NSViewNotSizable;
+    glass.material =
+        dark ? NSVisualEffectMaterialHUDWindow : NSVisualEffectMaterialPopover;
+    glass.appearance = [NSAppearance
+        appearanceNamed:(dark ? NSAppearanceNameVibrantDark
+                              : NSAppearanceNameVibrantLight)];
+    glass.state = NSVisualEffectStateActive;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    if (CALayer* layer = glass.layer) {
+      layer.cornerRadius = static_cast<CGFloat>(corner_radius);
+      layer.masksToBounds = YES;
+    }
+    if (frame_changed) {
+      [glass setNeedsLayout:YES];
+      [glass layoutSubtreeIfNeeded];
+      [glass setNeedsDisplay:YES];
+    }
+    [CATransaction commit];
+    if (created || frame_changed) {
+      [nsw invalidateShadow];
+    }
+  }
+}
+
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    [nsw setAnimationBehavior:NSWindowAnimationBehaviorNone];
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    CAMediaTimingFunction* ease_out =
+        [CAMediaTimingFunction functionWithControlPoints:0.23f :1.0f :0.32f :1.0f];
+
+    [nsw setAlphaValue:0.0];
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* ctx) {
+          ctx.duration = reduce_motion ? 0.10 : 0.17;
+          ctx.timingFunction = ease_out;
+          [[nsw animator] setAlphaValue:1.0];
+        }
+        completionHandler:nil];
+
+    if (reduce_motion) {
+      return;
+    }
+
+    NSView* content = [nsw contentView];
+    if (!content) {
+      return;
+    }
+    content.wantsLayer = YES;
+    CALayer* layer = content.layer;
+    if (!layer) {
+      return;
+    }
+    const CGRect lb = layer.bounds;
+    if (lb.size.width <= 0 || lb.size.height <= 0) {
+      return;
+    }
+    const BOOL flipped = [layer isGeometryFlipped];
+    const CGFloat top_y = flipped ? CGRectGetMinY(lb) : CGRectGetMaxY(lb);
+    const CGFloat dy = flipped ? -6.0 : 6.0;
+    const CGFloat px =
+        CGRectGetMinX(lb) + lb.size.width * (anchor_right ? 0.85 : 0.15);
+    const CGFloat ox = px - lb.size.width * layer.anchorPoint.x;
+    const CGFloat oy = top_y - lb.size.height * layer.anchorPoint.y;
+
+    CATransform3D start = CATransform3DIdentity;
+    start = CATransform3DTranslate(start, ox, oy + dy, 0.0);
+    start = CATransform3DScale(start, 0.96, 0.96, 1.0);
+    start = CATransform3DTranslate(start, -ox, -oy, 0.0);
+
+    CABasicAnimation* anim = [CABasicAnimation animationWithKeyPath:@"transform"];
+    anim.fromValue = [NSValue valueWithCATransform3D:start];
+    anim.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    anim.duration = 0.17;
+    anim.timingFunction = ease_out;
+    anim.fillMode = kCAFillModeBackwards;
+    anim.removedOnCompletion = YES;
+    [layer removeAnimationForKey:@"assBubbleEnter"];
+    [layer addAnimation:anim forKey:@"assBubbleEnter"];
+  }
+}
+
+void AssPrepareBubbleExitMac(gfx::NativeWindow window) {
+  @autoreleasepool {
+    NSWindow* nsw = window.GetNativeNSWindow();
+    if (!nsw) {
+      return;
+    }
+    const BOOL reduce_motion =
+        [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+    [nsw setAnimationBehavior:reduce_motion
+                                  ? NSWindowAnimationBehaviorNone
+                                  : NSWindowAnimationBehaviorUtilityWindow];
+  }
+}
+
+}  // namespace views""",
+            ),
+        ],
     )
 
     bddv_h = os.path.join(
@@ -9524,14 +11316,72 @@ void AssPrepareBubbleExitMac(gfx::NativeWindow window) {
         "  bool autosize_ = false;\n  bool ass_enter_animated_ = false;",
     )
 
+    bfv_h = os.path.join(src, "ui", "views", "bubble", "bubble_frame_view.h")
+    patch_once(
+        bfv_h,
+        '#include "build/build_config.h"',
+        '#include "ui/views/window/frame_view.h"',
+        '#include "ui/views/window/frame_view.h"\n#include "build/build_config.h"',
+    )
+    patch_once(
+        bfv_h,
+        "void AssSyncLiquidGlass();",
+        """  void OnThemeChanged() override;
+  void ViewHierarchyChanged(
+      const ViewHierarchyChangedDetails& details) override;
+  void VisibilityChanged(View* starting_from, bool is_visible) override;""",
+        """  void OnThemeChanged() override;
+  void ViewHierarchyChanged(
+      const ViewHierarchyChangedDetails& details) override;
+  void VisibilityChanged(View* starting_from, bool is_visible) override;
+#if BUILDFLAG(IS_MAC)
+  void AddedToWidget() override;
+  void RemovedFromWidget() override;
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+#endif""",
+    )
+    patch_once(
+        bfv_h,
+        "ass_widget_observer_;",
+        """  InputEventActivationProtector input_protector_;
+};""",
+        """  InputEventActivationProtector input_protector_;
+#if BUILDFLAG(IS_MAC)
+  void AssSyncLiquidGlass();
+  class AssGlassWidgetObserver;
+  std::unique_ptr<AssGlassWidgetObserver> ass_widget_observer_;
+#endif
+};""",
+    )
+
     bfv_cc = os.path.join(
         src, "ui", "views", "bubble", "bubble_frame_view.cc"
     )
-    patch_once(
+    patch_variants(
         bfv_cc,
-        "// Ass: keep layer-backed client_view transparent over macOS Liquid Glass.",
-        '#include "ui/views/bubble/bubble_dialog_delegate_view.h"',
-        """#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+        "uint32_t bg_color);",
+        [
+            (
+                '#include "ui/views/bubble/bubble_dialog_delegate_view.h"',
+                """#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "base/scoped_observation.h"
+#include "ui/base/mojom/ui_base_types.mojom.h"
+#include "ui/views/widget/widget_observer.h"
+// Ass: keep layer-backed client_view transparent & synced over macOS Liquid Glass.
+namespace views {
+bool AssMacReduceTransparencyEnabled();
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color);
+}
+#endif""",
+            ),
+            (
+                """#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
 // Ass: keep layer-backed client_view transparent over macOS Liquid Glass.
@@ -9543,14 +11393,88 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
                                     bool dark);
 }
 #endif""",
+                """#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "base/scoped_observation.h"
+#include "ui/base/mojom/ui_base_types.mojom.h"
+#include "ui/views/widget/widget_observer.h"
+// Ass: keep layer-backed client_view transparent & synced over macOS Liquid Glass.
+namespace views {
+bool AssMacReduceTransparencyEnabled();
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color);
+}
+#endif""",
+            ),
+        ],
     )
     patch_once(
         bfv_cc,
-        "// Ass: sync macOS Liquid Glass backdrop on ALL BubbleFrameView bubbles & dialogs.",
-        """  // Lay out the client view.
+        "class BubbleFrameView::AssGlassWidgetObserver",
+        """// The height of the progress indicator shown at the top of the bubble frame
+// view.
+constexpr int kProgressIndicatorHeight = 4;
+
+}  // namespace""",
+        """// The height of the progress indicator shown at the top of the bubble frame
+// view.
+constexpr int kProgressIndicatorHeight = 4;
+
+}  // namespace
+
+#if BUILDFLAG(IS_MAC)
+// Ass: keep NSGlassEffectView sized to final dialog bounds across async
+// resizes (e.g. WebAuthn OnStepTransition, ModalDialogHost repositioning).
+class BubbleFrameView::AssGlassWidgetObserver : public WidgetObserver {
+ public:
+  AssGlassWidgetObserver(BubbleFrameView* owner, Widget* widget)
+      : owner_(owner) {
+    if (widget) {
+      observation_.Observe(widget);
+    }
+  }
+  AssGlassWidgetObserver(const AssGlassWidgetObserver&) = delete;
+  AssGlassWidgetObserver& operator=(const AssGlassWidgetObserver&) = delete;
+  ~AssGlassWidgetObserver() override = default;
+
+  void OnWidgetBoundsChanged(Widget* widget,
+                             const gfx::Rect& new_bounds) override {
+    owner_->AssSyncLiquidGlass();
+  }
+
+  void OnWidgetVisibilityChanged(Widget* widget, bool visible) override {
+    if (visible) {
+      owner_->AssSyncLiquidGlass();
+    }
+  }
+
+ private:
+  raw_ptr<BubbleFrameView> owner_;
+  base::ScopedObservation<Widget, WidgetObserver> observation_{this};
+};
+#endif""",
+    )
+    patch_variants(
+        bfv_cc,
+        "void BubbleFrameView::AssSyncLiquidGlass()",
+        [
+            (
+                """  // Lay out the client view.
   LayoutSuperclass<FrameView>(this);
 }""",
-        """  // Lay out the client view.
+                """  // Lay out the client view.
+  LayoutSuperclass<FrameView>(this);
+#if BUILDFLAG(IS_MAC)
+  AssSyncLiquidGlass();
+#endif
+}""",
+            ),
+            (
+                """  // Lay out the client view.
   LayoutSuperclass<FrameView>(this);
 #if BUILDFLAG(IS_MAC)
   // Ass: sync macOS Liquid Glass backdrop on ALL BubbleFrameView bubbles & dialogs.
@@ -9566,6 +11490,93 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
       const float radius = std::max(14.0f, bubble_border_->rounded_corners().upper_left());
       AssInstallBubbleLiquidGlassMac(GetWidget()->GetNativeWindow(), card, radius, dark);
     }
+  }
+#endif
+}""",
+                """  // Lay out the client view.
+  LayoutSuperclass<FrameView>(this);
+#if BUILDFLAG(IS_MAC)
+  AssSyncLiquidGlass();
+#endif
+}""",
+            ),
+        ],
+    )
+    patch_once(
+        bfv_cc,
+        "AssGlassWidgetObserver>(this, widget)",
+        """  UpdateMainImage();
+  UpdateClientViewBackground();
+  SchedulePaint();
+}""",
+        """  UpdateMainImage();
+  UpdateClientViewBackground();
+  SchedulePaint();
+#if BUILDFLAG(IS_MAC)
+  AssSyncLiquidGlass();
+#endif
+}
+
+#if BUILDFLAG(IS_MAC)
+void BubbleFrameView::AddedToWidget() {
+  FrameView::AddedToWidget();
+  Widget* widget = GetWidget();
+  ass_widget_observer_ =
+      widget ? std::make_unique<AssGlassWidgetObserver>(this, widget) : nullptr;
+  AssSyncLiquidGlass();
+}
+
+void BubbleFrameView::RemovedFromWidget() {
+  ass_widget_observer_.reset();
+  FrameView::RemovedFromWidget();
+}
+
+void BubbleFrameView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  FrameView::OnBoundsChanged(previous_bounds);
+  AssSyncLiquidGlass();
+}
+
+void BubbleFrameView::AssSyncLiquidGlass() {
+  if (!bubble_border_ || bubble_border_->shadow() != BubbleBorder::STANDARD_SHADOW ||
+      !GetWidget() || GetWidget()->IsClosed()) {
+    return;
+  }
+  if (WidgetDelegate* wd = GetWidget()->widget_delegate()) {
+    if (const DialogDelegate* dd = wd->AsDialogDelegate();
+        dd && dd->GetModalType() == ui::mojom::ModalType::kWindow) {
+      return;
+    }
+  }
+  const gfx::Rect card = GetContentsBounds();
+  if (card.IsEmpty()) {
+    return;
+  }
+  const ui::ColorProvider* cp = GetWidget()->GetColorProvider();
+  const SkColor bg = cp ? background_color().ResolveToSkColor(cp) : SK_ColorWHITE;
+  const bool dark =
+      (SkColorGetR(bg) * 299 + SkColorGetG(bg) * 587 + SkColorGetB(bg) * 114) <
+      128000;
+  const float radius =
+      std::max(14.0f, bubble_border_->rounded_corners().upper_left());
+  AssInstallBubbleLiquidGlassMac(GetWidget()->GetNativeWindow(), card, radius,
+                                 dark, static_cast<uint32_t>(bg));
+}
+#endif""",
+    )
+    patch_once(
+        bfv_cc,
+        "// Ass: re-sync macOS Liquid Glass when BubbleFrameView becomes visible.",
+        """void BubbleFrameView::VisibilityChanged(View* starting_from, bool is_visible) {
+  FrameView::VisibilityChanged(starting_from, is_visible);
+  input_protector_.VisibilityChanged(is_visible);
+}""",
+        """void BubbleFrameView::VisibilityChanged(View* starting_from, bool is_visible) {
+  FrameView::VisibilityChanged(starting_from, is_visible);
+  input_protector_.VisibilityChanged(is_visible);
+#if BUILDFLAG(IS_MAC)
+  // Ass: re-sync macOS Liquid Glass when BubbleFrameView becomes visible.
+  if (is_visible) {
+    AssSyncLiquidGlass();
   }
 #endif
 }""",
@@ -9596,8 +11607,19 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
     )
     patch_once(
         dialog_del_cc,
-        "// Ass: disable square native AppKit shadow so Liquid Glass + elevation-3 shadow render cleanly.",
-        """  if (!dialog || dialog->use_custom_frame()) {
+        '#include "ui/compositor/layer.h"',
+        '#include "ui/views/window/dialog_observer.h"',
+        """#include "ui/views/window/dialog_observer.h"
+#if BUILDFLAG(IS_MAC)
+#include "ui/compositor/layer.h"
+#endif""",
+    )
+    patch_variants(
+        dialog_del_cc,
+        "dialog->GetModalType() != ui::mojom::ModalType::kWindow",
+        [
+            (
+                """  if (!dialog || dialog->use_custom_frame()) {
     params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
     params.remove_standard_frame = true;
 #if !BUILDFLAG(IS_MAC)
@@ -9606,17 +11628,75 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
     params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
 #endif
   }""",
-        """  if (!dialog || dialog->use_custom_frame()) {
+                """  if (!dialog || dialog->use_custom_frame()) {
+    params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
+    params.remove_standard_frame = true;
+#if BUILDFLAG(IS_MAC)
+    // Ass: disable square native AppKit shadow on non-sheet dialogs so Liquid Glass + elevation-3 shadow render cleanly.
+    if (!dialog || dialog->GetModalType() != ui::mojom::ModalType::kWindow) {
+      params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+    }
+#else
+    // Except on Mac, the bubble frame includes its own shadow; remove any
+    // native shadowing. On Mac, the window server provides the shadow.
+    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+#endif
+  }""",
+            ),
+            (
+                """  if (!dialog || dialog->use_custom_frame()) {
     params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
     params.remove_standard_frame = true;
     // Ass: disable square native AppKit shadow so Liquid Glass + elevation-3 shadow render cleanly.
     params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
   }""",
+                """  if (!dialog || dialog->use_custom_frame()) {
+    params.opacity = Widget::InitParams::WindowOpacity::kTranslucent;
+    params.remove_standard_frame = true;
+#if BUILDFLAG(IS_MAC)
+    // Ass: disable square native AppKit shadow on non-sheet dialogs so Liquid Glass + elevation-3 shadow render cleanly.
+    if (!dialog || dialog->GetModalType() != ui::mojom::ModalType::kWindow) {
+      params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+    }
+#else
+    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+#endif
+  }""",
+            ),
+        ],
     )
     patch_once(
         dialog_del_cc,
-        "// Ass: real macOS Liquid Glass + elevation-3 shadow + 14px corners on all DialogDelegate sheets (JS alert/confirm/prompt, auth, etc.).",
-        """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+        "// Ass: transparent 14px-rounded client_view layer over macOS Liquid Glass.",
+        """ClientView* DialogDelegate::CreateClientView(Widget* widget) {
+  return new DialogClientView(widget, TransferOwnershipOfContentsView());
+}""",
+        """ClientView* DialogDelegate::CreateClientView(Widget* widget) {
+  auto* client_view =
+      new DialogClientView(widget, TransferOwnershipOfContentsView());
+#if BUILDFLAG(IS_MAC)
+  // Ass: transparent 14px-rounded client_view layer over macOS Liquid Glass.
+  if (use_custom_frame() && GetModalType() != ui::mojom::ModalType::kWindow &&
+      GetParams().round_corners) {
+    if (!corner_radius().has_value()) {
+      set_corner_radius(14);
+    }
+    client_view->SetPaintToLayer();
+    client_view->layer()->SetFillsBoundsOpaquely(false);
+    client_view->layer()->SetRoundedCornerRadius(
+        gfx::RoundedCornersF(GetCornerRadius()));
+    client_view->layer()->SetIsFastRoundedCorner(true);
+  }
+#endif
+  return client_view;
+}""",
+    )
+    patch_variants(
+        dialog_del_cc,
+        "const bool ass_is_sheet =",
+        [
+            (
+                """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
     Widget* widget) {
   const BubbleBorder::Shadow kShadow = BubbleBorder::DIALOG_SHADOW;
   std::unique_ptr<BubbleBorder> border =
@@ -9632,7 +11712,45 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
       border->set_rounded_corners(
           gfx::RoundedCornersF(delegate->GetCornerRadius()));
     }""",
-        """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+                """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+    Widget* widget) {
+  DialogDelegate* delegate = widget->widget_delegate()->AsDialogDelegate();
+#if BUILDFLAG(IS_MAC)
+  // Ass: keep AppKit window-modal sheets on DIALOG_SHADOW; give all non-sheet
+  // dialogs real Liquid Glass + elevation-3 shadow + 14px corners.
+  const bool ass_is_sheet =
+      delegate && delegate->GetModalType() == ui::mojom::ModalType::kWindow;
+  const BubbleBorder::Shadow kShadow =
+      ass_is_sheet ? BubbleBorder::DIALOG_SHADOW : BubbleBorder::STANDARD_SHADOW;
+#else
+  const BubbleBorder::Shadow kShadow = BubbleBorder::DIALOG_SHADOW;
+#endif
+  std::unique_ptr<BubbleBorder> border =
+      std::make_unique<BubbleBorder>(BubbleBorder::FLOAT, kShadow);
+#if BUILDFLAG(IS_MAC)
+  if (!ass_is_sheet) {
+    border->set_md_shadow_elevation(3);
+    border->set_draw_border_stroke(true);
+  }
+#endif
+
+  std::unique_ptr<views::BubbleFrameView> frame;
+
+  if (delegate) {
+    const FrameMargins& margins = delegate->frame_margins();
+    frame = std::make_unique<BubbleFrameView>(margins.title, gfx::Insets());
+    if (delegate->GetParams().round_corners) {
+#if BUILDFLAG(IS_MAC)
+      if (!ass_is_sheet && !delegate->corner_radius().has_value()) {
+        delegate->set_corner_radius(14);
+      }
+#endif
+      border->set_rounded_corners(
+          gfx::RoundedCornersF(delegate->GetCornerRadius()));
+    }""",
+            ),
+            (
+                """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
     Widget* widget) {
 #if BUILDFLAG(IS_MAC)
   // Ass: real macOS Liquid Glass + elevation-3 shadow + 14px corners on all DialogDelegate sheets (JS alert/confirm/prompt, auth, etc.).
@@ -9662,6 +11780,62 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
       border->set_rounded_corners(
           gfx::RoundedCornersF(delegate->GetCornerRadius()));
     }""",
+                """std::unique_ptr<FrameView> DialogDelegate::CreateDialogFrameView(
+    Widget* widget) {
+  DialogDelegate* delegate = widget->widget_delegate()->AsDialogDelegate();
+#if BUILDFLAG(IS_MAC)
+  // Ass: keep AppKit window-modal sheets on DIALOG_SHADOW; give all non-sheet
+  // dialogs real Liquid Glass + elevation-3 shadow + 14px corners.
+  const bool ass_is_sheet =
+      delegate && delegate->GetModalType() == ui::mojom::ModalType::kWindow;
+  const BubbleBorder::Shadow kShadow =
+      ass_is_sheet ? BubbleBorder::DIALOG_SHADOW : BubbleBorder::STANDARD_SHADOW;
+#else
+  const BubbleBorder::Shadow kShadow = BubbleBorder::DIALOG_SHADOW;
+#endif
+  std::unique_ptr<BubbleBorder> border =
+      std::make_unique<BubbleBorder>(BubbleBorder::FLOAT, kShadow);
+#if BUILDFLAG(IS_MAC)
+  if (!ass_is_sheet) {
+    border->set_md_shadow_elevation(3);
+    border->set_draw_border_stroke(true);
+  }
+#endif
+
+  std::unique_ptr<views::BubbleFrameView> frame;
+
+  if (delegate) {
+    const FrameMargins& margins = delegate->frame_margins();
+    frame = std::make_unique<BubbleFrameView>(margins.title, gfx::Insets());
+    if (delegate->GetParams().round_corners) {
+#if BUILDFLAG(IS_MAC)
+      if (!ass_is_sheet && !delegate->corner_radius().has_value()) {
+        delegate->set_corner_radius(14);
+      }
+#endif
+      border->set_rounded_corners(
+          gfx::RoundedCornersF(delegate->GetCornerRadius()));
+    }""",
+            ),
+        ],
+    )
+
+    ext_popup_cc = os.path.join(
+        src, "chrome", "browser", "ui", "views", "extensions", "extension_popup.cc"
+    )
+    patch_once(
+        ext_popup_cc,
+        "// Ass: concentric 14px Liquid Glass card on macOS extension popups.",
+        """  SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+  set_use_round_corners(false);""",
+        """  SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+#if BUILDFLAG(IS_MAC)
+  // Ass: concentric 14px Liquid Glass card on macOS extension popups.
+  set_use_round_corners(true);
+  set_corner_radius(14);
+#else
+  set_use_round_corners(false);
+#endif""",
     )
 
     chooser_cc = os.path.join(
@@ -9768,11 +11942,25 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
     bddv_cc = os.path.join(
         src, "ui", "views", "bubble", "bubble_dialog_delegate_view.cc"
     )
-    patch_once(
+    patch_variants(
         bddv_cc,
-        "void AssInstallBubbleLiquidGlassMac(",
-        "namespace views {",
-        """namespace views {
+        "uint32_t bg_color);",
+        [
+            (
+                "namespace views {",
+                """namespace views {
+#if BUILDFLAG(IS_MAC)
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color);
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right);
+void AssPrepareBubbleExitMac(gfx::NativeWindow window);
+#endif""",
+            ),
+            (
+                """namespace views {
 #if BUILDFLAG(IS_MAC)
 void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
                                     const gfx::Rect& dip_rect_in_window,
@@ -9781,6 +11969,18 @@ void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
 void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right);
 void AssPrepareBubbleExitMac(gfx::NativeWindow window);
 #endif""",
+                """namespace views {
+#if BUILDFLAG(IS_MAC)
+void AssInstallBubbleLiquidGlassMac(gfx::NativeWindow window,
+                                    const gfx::Rect& dip_rect_in_window,
+                                    float corner_radius,
+                                    bool dark,
+                                    uint32_t bg_color);
+void AssAnimateBubbleEnterMac(gfx::NativeWindow window, bool anchor_right);
+void AssPrepareBubbleExitMac(gfx::NativeWindow window);
+#endif""",
+            ),
+        ],
     )
     patch_once(
         bddv_cc,
@@ -9867,16 +12067,18 @@ void AssPrepareBubbleExitMac(gfx::NativeWindow window);
   return shadow_config_.shadow_type;
 }""",
     )
-    patch_once(
+    patch_variants(
         bddv_cc,
-        "void BubbleDialogDelegate::AssSyncBubbleLiquidGlass() {",
-        """  if (contents_layer_opaque) {
+        "static_cast<uint32_t>(bg));",
+        [
+            (
+                """  if (contents_layer_opaque) {
     CHECK(contents_view->background())
         << "If contents paint to an opaque layer, the bubble border background "
            "won't show through, so explicitly paint a background color";
   }
 }""",
-        """  if (contents_layer_opaque) {
+                """  if (contents_layer_opaque) {
     CHECK(contents_view->background())
         << "If contents paint to an opaque layer, the bubble border background "
            "won't show through, so explicitly paint a background color";
@@ -9908,9 +12110,23 @@ void BubbleDialogDelegate::AssSyncBubbleLiquidGlass() {
       (SkColorGetR(bg) * 299 + SkColorGetG(bg) * 587 + SkColorGetB(bg) * 114) <
       128000;
   AssInstallBubbleLiquidGlassMac(widget->GetNativeWindow(), card_bounds,
+                                 static_cast<float>(GetCornerRadius()), dark,
+                                 static_cast<uint32_t>(bg));
+#endif
+}""",
+            ),
+            (
+                """  AssInstallBubbleLiquidGlassMac(widget->GetNativeWindow(), card_bounds,
                                  static_cast<float>(GetCornerRadius()), dark);
 #endif
 }""",
+                """  AssInstallBubbleLiquidGlassMac(widget->GetNativeWindow(), card_bounds,
+                                 static_cast<float>(GetCornerRadius()), dark,
+                                 static_cast<uint32_t>(bg));
+#endif
+}""",
+            ),
+        ],
     )
     patch_once(
         bddv_cc,

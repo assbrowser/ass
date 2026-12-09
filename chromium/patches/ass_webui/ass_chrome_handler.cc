@@ -16,11 +16,14 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ass_agent/ass_agent_bridge.h"
 #include "chrome/browser/ass_agent/ass_agent_ffi.h"
@@ -97,6 +100,21 @@
 namespace ass_webui {
 
 namespace {
+
+const void *const kPopoverSiteMenuUserDataKey = &kPopoverSiteMenuUserDataKey;
+const void *const kPopoverDismissAllUserDataKey = &kPopoverDismissAllUserDataKey;
+
+struct PopoverSiteMenuUserData : public base::SupportsUserData::Data {
+  explicit PopoverSiteMenuUserData(PopoverSiteMenuCallback callback)
+      : cb(std::move(callback)) {}
+  PopoverSiteMenuCallback cb;
+};
+
+struct PopoverDismissAllUserData : public base::SupportsUserData::Data {
+  explicit PopoverDismissAllUserData(base::RepeatingClosure callback)
+      : cb(std::move(callback)) {}
+  base::RepeatingClosure cb;
+};
 
 const base::DictValue *FindPinTreeNodeById(const base::ListValue &nodes,
                                            std::string_view id) {
@@ -552,6 +570,8 @@ void AssChromeMessageHandler::RegisterMessages() {
       {"ass.chrome.openPopover", &AssChromeMessageHandler::HandleOpenPopover},
       {"ass.popover.close", &AssChromeMessageHandler::HandlePopoverClose},
       {"ass.popover.resize", &AssChromeMessageHandler::HandlePopoverResize},
+      {"ass.popover.openSiteMenu",
+       &AssChromeMessageHandler::HandlePopoverOpenSiteMenu},
       {"ass.bookmark.getState",
        &AssChromeMessageHandler::HandleBookmarkGetState},
       {"ass.bookmark.save", &AssChromeMessageHandler::HandleBookmarkSave},
@@ -602,6 +622,14 @@ void AssChromeMessageHandler::RegisterMessages() {
        &AssChromeMessageHandler::HandleDismissDownload},
       {"ass.chrome.startDownloadDrag",
        &AssChromeMessageHandler::HandleStartDownloadDrag},
+      {"ass.chrome.openDownloadSource",
+       &AssChromeMessageHandler::HandleOpenDownloadSource},
+      {"ass.chrome.copyDownloadLink",
+       &AssChromeMessageHandler::HandleCopyDownloadLink},
+      {"ass.chrome.deleteDownloadFile",
+       &AssChromeMessageHandler::HandleDeleteDownloadFile},
+      {"ass.chrome.removeDownloadFromHistory",
+       &AssChromeMessageHandler::HandleRemoveDownloadFromHistory},
       {"ass.chrome.toggleReader", &AssChromeMessageHandler::HandleToggleReader},
       {"ass.chrome.openCommandBar",
        &AssChromeMessageHandler::HandleOpenCommandBar},
@@ -750,6 +778,92 @@ void AssChromeMessageHandler::OnShieldBlockedChanged() {
   ScheduleCoalescedStatePush();
 }
 
+void AssChromeMessageHandler::OnManagerGoingDown(
+    content::DownloadManager *manager) {
+  download_notifier_.reset();
+}
+
+void AssChromeMessageHandler::OnDownloadCreated(content::DownloadManager *,
+                                                download::DownloadItem *) {
+  PushStateUpdate();
+}
+
+void AssChromeMessageHandler::OnDownloadUpdated(content::DownloadManager *,
+                                                download::DownloadItem *item) {
+  if (item && item->GetState() != download::DownloadItem::IN_PROGRESS) {
+    PushStateUpdate();
+  } else {
+    ScheduleCoalescedStatePush();
+  }
+}
+
+void AssChromeMessageHandler::OnDownloadOpened(content::DownloadManager *,
+                                               download::DownloadItem *) {
+  ScheduleCoalescedStatePush();
+}
+
+void AssChromeMessageHandler::OnDownloadRemoved(content::DownloadManager *,
+                                                download::DownloadItem *) {
+  PushStateUpdate();
+}
+
+void AssChromeMessageHandler::ScheduleRecentDownloadFileAudit(
+    Profile *profile) {
+  if (!profile) {
+    return;
+  }
+  content::DownloadManager *dm = profile->GetDownloadManager();
+  if (!dm) {
+    return;
+  }
+  PrefService *prefs = profile->GetPrefs();
+  const base::Time now = base::Time::Now();
+  const base::Time cutoff = std::max(now.LocalMidnight(), now - base::Hours(24));
+  content::DownloadManager::DownloadVector items;
+  dm->GetAllDownloads(&items);
+  for (download::DownloadItem *item : items) {
+    if (!item || item->IsTransient() || item->GetFileExternallyRemoved() ||
+        item->GetState() != download::DownloadItem::COMPLETE) {
+      continue;
+    }
+    const base::Time ts =
+        !item->GetEndTime().is_null() ? item->GetEndTime() : item->GetStartTime();
+    if (!ts.is_null() && ts < cutoff) {
+      continue;
+    }
+    if (IsDownloadDismissed(prefs, item)) {
+      continue;
+    }
+    const base::FilePath path = item->GetTargetFilePath();
+    if (path.empty()) {
+      continue;
+    }
+    const std::string key = DownloadDismissKey(item);
+    if (key.empty() || audited_download_keys_.contains(key)) {
+      continue;
+    }
+    audited_download_keys_.insert(key);
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+        base::BindOnce([](base::FilePath p) { return !base::PathExists(p); },
+                       path),
+        base::BindOnce(
+            [](base::WeakPtr<AssChromeMessageHandler> self,
+               base::WeakPtr<Profile> prof_weak, std::string dl_key,
+               bool missing) {
+              if (!self || !missing) {
+                return;
+              }
+              self->missing_download_keys_.insert(dl_key);
+              if (prof_weak && prof_weak->GetPrefs()) {
+                MarkDownloadDismissKey(prof_weak->GetPrefs(), dl_key);
+              }
+              self->PushStateUpdate();
+            },
+            weak_factory_.GetWeakPtr(), profile->GetWeakPtr(), key));
+  }
+}
+
 BrowserWindowInterface *AssChromeMessageHandler::ResolveBrowser() {
   if (browser_) {
     return browser_;
@@ -823,6 +937,11 @@ void AssChromeMessageHandler::AttachObservers() {
             AssShieldProfileStats::GetOrCreateForProfile(profile)) {
       shield_stats_observation_.Observe(shield_stats);
     }
+    if (content::DownloadManager *dm = profile->GetDownloadManager()) {
+      download_notifier_ =
+          std::make_unique<download::AllDownloadItemNotifier>(dm, this);
+      ScheduleRecentDownloadFileAudit(profile);
+    }
     if (!profile->IsOffTheRecord()) {
       SyncExtensionsForActiveProfile(profile);
       EnsureAutoArchiveScheduler(profile);
@@ -889,6 +1008,9 @@ void AssChromeMessageHandler::AttachObservers() {
       pref_registrar_.Add(kPrefPrivacyShieldLevel, push_state);
       pref_registrar_.Add(kPrefPrivacyStripTracking, push_state);
       pref_registrar_.Add(kPrefPrivacyShieldAllowlist, push_state);
+      if (prefs->FindPreference(kPrefThemeSpaceGlass)) {
+        pref_registrar_.Add(kPrefThemeSpaceGlass, push_state);
+      }
       pref_registrar_.Add(kPrefPerfRamInspector, push_state);
       pref_registrar_.Add(kPrefArchivedTabs, push_state);
       pref_registrar_.Add(kPrefAirTrafficRules, push_state);
@@ -896,6 +1018,8 @@ void AssChromeMessageHandler::AttachObservers() {
       pref_registrar_.Add(kPrefTabsCtrlTabMru, push_state);
       pref_registrar_.Add(kPrefBrowsingPipAuto, push_state);
       pref_registrar_.Add(kPrefGeneralDownloadDragAutoclear, push_state);
+      pref_registrar_.Add(kPrefDismissedDownloads, push_state);
+      pref_registrar_.Add(kPrefAirTrafficDefaultTarget, push_state);
       pref_registrar_.Add(kPrefExtensionsAllowMv2, push_state);
       if (prefs->FindPreference(extensions::pref_names::kPinnedExtensions)) {
         pref_registrar_.Add(extensions::pref_names::kPinnedExtensions,
@@ -931,6 +1055,9 @@ void AssChromeMessageHandler::DetachObservers() {
   agent_observation_.Reset();
   shield_stats_observation_.Reset();
   ext_registry_observation_.Reset();
+  download_notifier_.reset();
+  audited_download_keys_.clear();
+  missing_download_keys_.clear();
   did_become_active_sub_ = base::CallbackListSubscription();
   did_become_inactive_sub_ = base::CallbackListSubscription();
   pref_registrar_.RemoveAll();
@@ -1129,6 +1256,9 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
   state.Set("isFullscreen",
             b && b->GetWindow() && b->GetWindow()->IsFullscreen());
   state.Set("ramInspector", ram_inspector);
+  state.Set("spaceGlass",
+            prefs && prefs->FindPreference(kPrefThemeSpaceGlass) &&
+                prefs->GetBoolean(kPrefThemeSpaceGlass));
   state.Set("isCompactHover",
             prefs ? prefs->GetBoolean(kPrefTabsCompactHover) : false);
   std::string tab_layout =
@@ -1507,12 +1637,14 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
       }
 
       const bool is_agent = ass_agent::AssAgentService::IsAgentTab(wc);
-      if (is_agent) {
+      const bool is_shared = ass_agent::AssAgentService::IsSharedTab(wc);
+      if (is_agent || is_shared) {
         if (auto agent_tab_id = ass_agent::AssAgentService::GetTabId(wc)) {
           tab.Set("agentTabId", static_cast<int>(*agent_tab_id));
         }
       }
       tab.Set("isAgent", is_agent);
+      tab.Set("isShared", is_shared);
 
       if (!is_private && is_pinned && prefs) {
         std::string pin_id = GetTabPinId(wc);
@@ -1561,6 +1693,7 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
       dormant.Set("isDiscarded", true);
       dormant.Set("ramMb", 0);
       dormant.Set("isAgent", false);
+      dormant.Set("isShared", false);
       dormant.Set("spaceId",
                   NormalizeSpaceId(raw_space ? *raw_space : "personal"));
       dormant.Set("url", raw_url ? *raw_url : "");
@@ -1720,11 +1853,20 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
   base::Value dl_val;
   if (profile) {
     if (content::DownloadManager *dm = profile->GetDownloadManager()) {
+      const base::Time now = base::Time::Now();
+      const base::Time cutoff =
+          std::max(now.LocalMidnight(), now - base::Hours(24));
       content::DownloadManager::DownloadVector items;
       dm->GetAllDownloads(&items);
       download::DownloadItem *latest = nullptr;
       for (download::DownloadItem *item : items) {
-        if (!item || item->GetId() == dismissed_download_id_) {
+        if (!item || item->IsTransient() ||
+            item->GetFileExternallyRemoved()) {
+          continue;
+        }
+        if (item->GetId() == dismissed_download_id_ ||
+            IsDownloadDismissed(prefs, item) ||
+            missing_download_keys_.contains(DownloadDismissKey(item))) {
           continue;
         }
         const auto st = item->GetState();
@@ -1732,20 +1874,43 @@ base::DictValue AssChromeMessageHandler::BuildChromeState() {
             st != download::DownloadItem::IN_PROGRESS) {
           continue;
         }
+        if (st == download::DownloadItem::COMPLETE) {
+          const base::Time ts = !item->GetEndTime().is_null()
+                                    ? item->GetEndTime()
+                                    : item->GetStartTime();
+          if (!ts.is_null() && ts < cutoff) {
+            continue;
+          }
+        }
         if (!latest || item->GetStartTime() > latest->GetStartTime()) {
           latest = item;
         }
       }
       if (latest) {
+        const double recv = static_cast<double>(latest->GetReceivedBytes());
+        const double total = static_cast<double>(latest->GetTotalBytes());
         base::DictValue dl;
         dl.Set("id", static_cast<int>(latest->GetId()));
+        dl.Set("guid", latest->GetGuid());
         dl.Set("filename",
                SanitizeChromeText(
                    latest->GetFileNameToReportUser().BaseName().AsUTF8Unsafe(),
                    80));
-        dl.Set("bytes", static_cast<double>(latest->GetTotalBytes()));
+        dl.Set("bytes", total > 0 ? total : recv);
+        dl.Set("receivedBytes", recv);
+        dl.Set("totalBytes", total);
         dl.Set("inProgress",
                latest->GetState() == download::DownloadItem::IN_PROGRESS);
+        dl.Set("url", latest->GetURL().is_valid()
+                          ? SanitizeChromeText(latest->GetURL().spec(), 320)
+                          : std::string());
+        dl.Set("referrer",
+               latest->GetReferrerUrl().is_valid()
+                   ? SanitizeChromeText(latest->GetReferrerUrl().spec(), 320)
+                   : std::string());
+        dl.Set("canShowInFolder", latest->CanShowInFolder());
+        dl.Set("fileExternallyRemoved", latest->GetFileExternallyRemoved());
+        dl.Set("mimeType", SanitizeChromeText(latest->GetMimeType(), 64));
         dl_val = base::Value(std::move(dl));
       }
     }
@@ -1890,9 +2055,7 @@ void AssChromeMessageHandler::PushSpaceThemeAndState() {
 }
 
 void AssChromeMessageHandler::FireToast(const std::string &msg) {
-  if (IsJavascriptAllowed()) {
-    FireWebUIListener("ass-chrome-toast", base::Value(msg));
-  }
+  (void)msg;
 }
 
 void AssChromeMessageHandler::HandleGetTheme(const base::ListValue &args) {
@@ -2249,6 +2412,7 @@ void AssChromeMessageHandler::HandleSetLayout(const base::ListValue &args) {
     return;
   }
   PrefService *prefs = profile->GetPrefs();
+  prefs->SetBoolean(kPrefTabsCompactHover, false);
   prefs->SetString(kPrefTabsLayout, *layout);
   if (*layout == "sidebar") {
     prefs->SetBoolean(kPrefSidebarCollapsed, false);
@@ -2313,11 +2477,15 @@ void AssChromeMessageHandler::HandleShareTabWithAgent(
   TabStripModel *model = b->GetTabStripModel();
   content::WebContents *wc = nullptr;
   uint64_t target_agent_id = 0;
+  bool shared = true;
   if (!args.empty() && args[0].is_dict()) {
     const base::DictValue &d = args[0].GetDict();
     if (std::optional<int> idx = d.FindInt("index");
         idx && *idx >= 0 && *idx < model->count()) {
       wc = model->GetWebContentsAt(*idx);
+    }
+    if (std::optional<bool> sh = d.FindBool("shared")) {
+      shared = *sh;
     }
     if (const std::string *aid_str = d.FindString("agentId")) {
       uint64_t parsed = 0;
@@ -2335,9 +2503,14 @@ void AssChromeMessageHandler::HandleShareTabWithAgent(
   if (!wc) {
     return;
   }
+  if (!shared) {
+    service->UnshareTabWithAgent(wc);
+    PushStateUpdate();
+    return;
+  }
   if (target_agent_id == 0) {
-    // Only auto-select an agent when there is a single unambiguous approved
-    // connection; when multiple agents are active require explicit `agentId`.
+    // Prefer a sole active approved connection when present; otherwise allow
+    // sharing across approved transient CLI / future MCP connections (`0`).
     uint64_t sole_approved = 0;
     size_t approved_count = 0;
     for (const auto &conn : service->ListConnections()) {
@@ -2350,15 +2523,8 @@ void AssChromeMessageHandler::HandleShareTabWithAgent(
       target_agent_id = sole_approved;
     }
   }
-  if (target_agent_id == 0) {
-    FireToast("Connect and approve an agent first");
-    return;
-  }
-  uint32_t shared_id = service->ShareTabWithAgent(wc, target_agent_id);
-  if (shared_id != 0) {
-    FireToast("Tab shared with agent");
-  } else {
-    FireToast("Tab cannot be shared (out of scope or already taken)");
+  if (service->ShareTabWithAgent(wc, target_agent_id) != 0) {
+    PushStateUpdate();
   }
 }
 
@@ -2499,10 +2665,21 @@ void AssChromeMessageHandler::HandleOpenPopover(const base::ListValue &args) {
   }
 }
 
-void AssChromeMessageHandler::HandlePopoverClose(const base::ListValue &) {
+void AssChromeMessageHandler::HandlePopoverClose(const base::ListValue &args) {
   content::WebContents *wc = web_ui() ? web_ui()->GetWebContents() : nullptr;
   if (!wc) {
     return;
+  }
+  const bool dismiss_parent =
+      !args.empty() && args[0].is_dict() &&
+      args[0].GetDict().FindBool("dismissParent").value_or(false);
+  if (dismiss_parent) {
+    if (auto *dismiss_all = static_cast<PopoverDismissAllUserData *>(
+            wc->GetUserData(kPopoverDismissAllUserDataKey));
+        dismiss_all && dismiss_all->cb) {
+      dismiss_all->cb.Run();
+      return;
+    }
   }
   if (auto *binding = static_cast<ChromeBindingUserData *>(
           wc->GetUserData(kChromeBindingUserDataKey));
@@ -2528,6 +2705,38 @@ void AssChromeMessageHandler::HandlePopoverResize(const base::ListValue &args) {
       binding && binding->resize_popover_cb) {
     binding->resize_popover_cb.Run(w, h);
   }
+}
+
+void AssChromeMessageHandler::HandlePopoverOpenSiteMenu(
+    const base::ListValue &args) {
+  content::WebContents *wc = web_ui() ? web_ui()->GetWebContents() : nullptr;
+  if (!wc) {
+    return;
+  }
+  auto *site_menu = static_cast<PopoverSiteMenuUserData *>(
+      wc->GetUserData(kPopoverSiteMenuUserDataKey));
+  if (!site_menu || !site_menu->cb) {
+    return;
+  }
+  int rel_x = -1;
+  int rel_y = -1;
+  bool focus_first = false;
+  if (!args.empty() && args[0].is_dict()) {
+    const base::DictValue &d = args[0].GetDict();
+    rel_x = d.FindInt("x").value_or(-1);
+    rel_y = d.FindInt("y").value_or(-1);
+    focus_first = d.FindBool("focusFirst").value_or(false);
+  }
+  bool can_clear_data = false;
+  if (BrowserWindowInterface *b = ResolveBrowser();
+      b && b->GetTabStripModel()) {
+    if (content::WebContents *active =
+            b->GetTabStripModel()->GetActiveWebContents()) {
+      const GURL u = active->GetVisibleURL();
+      can_clear_data = u.is_valid() && u.SchemeIsHTTPOrHTTPS() && u.has_host();
+    }
+  }
+  site_menu->cb.Run(rel_x, rel_y, can_clear_data, focus_first);
 }
 
 void AssChromeMessageHandler::HandleCreateProfile(const base::ListValue &args) {
@@ -2957,7 +3166,6 @@ void AssChromeMessageHandler::HandleCopyForAi(const base::ListValue &args) {
         title.empty() ? clean : ("[" + title + "](" + clean + ")");
     ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
     writer.WriteText(base::UTF8ToUTF16(fallback));
-    FireToast("Copied page link for AI");
     return;
   }
   // Distill visible page content into clean Markdown inside Chrome's isolated
@@ -3023,10 +3231,7 @@ void AssChromeMessageHandler::HandleCopyForAi(const base::ListValue &args) {
             }
             ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
             writer.WriteText(base::UTF8ToUTF16(payload));
-            if (self) {
-              self->FireToast(body.empty() ? "Copied page link for AI"
-                                           : "Copied page Markdown for AI");
-            }
+            (void)self;
           },
           weak_factory_.GetWeakPtr(), header),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
@@ -3329,7 +3534,6 @@ void AssChromeMessageHandler::HandleClearSiteData(const base::ListValue &) {
             content::BrowsingDataRemover::DATA_TYPE_DOM_STORAGE |
             content::BrowsingDataRemover::DATA_TYPE_CACHE,
         chrome_browsing_data_remover::ALL_ORIGIN_TYPES, std::move(filter));
-    FireToast("Cleared site data for " + SanitizeChromeText(u.host(), 48));
   }
 }
 
@@ -3342,10 +3546,15 @@ void AssChromeMessageHandler::HandleOpenDownload(const base::ListValue &args) {
   if (!id || *id < 0) {
     return;
   }
+  const bool reveal = args[0].GetDict().FindBool("reveal").value_or(true);
   if (content::DownloadManager *dm = profile->GetDownloadManager()) {
     if (download::DownloadItem *item =
             dm->GetDownload(static_cast<uint32_t>(*id))) {
-      item->ShowDownloadInShell();
+      if (reveal) {
+        item->ShowDownloadInShell();
+      } else {
+        item->OpenDownload();
+      }
     }
   }
 }
@@ -3355,10 +3564,150 @@ void AssChromeMessageHandler::HandleDismissDownload(
   if (args.empty() || !args[0].is_dict()) {
     return;
   }
+  Profile *profile = Profile::FromWebUI(web_ui());
   if (std::optional<int> id = args[0].GetDict().FindInt("id"); id && *id >= 0) {
     dismissed_download_id_ = static_cast<uint32_t>(*id);
+    if (profile) {
+      if (content::DownloadManager *dm = profile->GetDownloadManager()) {
+        if (download::DownloadItem *item =
+                dm->GetDownload(dismissed_download_id_)) {
+          MarkDownloadDismissed(profile->GetPrefs(), item);
+        }
+      }
+    }
     PushStateUpdate();
   }
+}
+
+void AssChromeMessageHandler::HandleOpenDownloadSource(
+    const base::ListValue &args) {
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || args.empty() || !args[0].is_dict()) {
+    return;
+  }
+  std::optional<int> id = args[0].GetDict().FindInt("id");
+  if (!id || *id < 0) {
+    return;
+  }
+  content::DownloadManager *dm = profile->GetDownloadManager();
+  download::DownloadItem *item =
+      dm ? dm->GetDownload(static_cast<uint32_t>(*id)) : nullptr;
+  if (!item) {
+    return;
+  }
+  GURL target = item->GetReferrerUrl().is_valid() &&
+                        !item->GetReferrerUrl().is_empty()
+                    ? item->GetReferrerUrl()
+                    : item->GetURL();
+  if (!target.is_valid() || !target.SchemeIsHTTPOrHTTPS()) {
+    return;
+  }
+  BrowserWindowInterface *b = ResolveOwningBrowserForWebContents(
+      profile, web_ui() ? web_ui()->GetWebContents() : nullptr);
+  if (!b) {
+    return;
+  }
+  const std::string active_space =
+      (!profile->IsOffTheRecord() && profile->GetPrefs())
+          ? NormalizeSpaceId(profile->GetPrefs()->GetString(kPrefActiveSpace))
+          : "personal";
+  NavigateParams params(b, target, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  Navigate(&params);
+  if (!profile->IsOffTheRecord()) {
+    if (TabStripModel *model = b->GetTabStripModel()) {
+      if (content::WebContents *cur = model->GetActiveWebContents()) {
+        SetTabSpace(cur, active_space);
+      }
+    }
+  }
+}
+
+void AssChromeMessageHandler::HandleCopyDownloadLink(
+    const base::ListValue &args) {
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || args.empty() || !args[0].is_dict()) {
+    return;
+  }
+  std::optional<int> id = args[0].GetDict().FindInt("id");
+  if (!id || *id < 0) {
+    return;
+  }
+  content::DownloadManager *dm = profile->GetDownloadManager();
+  download::DownloadItem *item =
+      dm ? dm->GetDownload(static_cast<uint32_t>(*id)) : nullptr;
+  if (!item || !item->GetURL().is_valid() || item->GetURL().is_empty()) {
+    return;
+  }
+  ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+  writer.WriteText(base::UTF8ToUTF16(item->GetURL().spec()));
+}
+
+void AssChromeMessageHandler::HandleDeleteDownloadFile(
+    const base::ListValue &args) {
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || args.empty() || !args[0].is_dict()) {
+    return;
+  }
+  std::optional<int> id = args[0].GetDict().FindInt("id");
+  if (!id || *id < 0) {
+    return;
+  }
+  content::DownloadManager *dm = profile->GetDownloadManager();
+  download::DownloadItem *item =
+      dm ? dm->GetDownload(static_cast<uint32_t>(*id)) : nullptr;
+  if (!item) {
+    return;
+  }
+  const uint32_t dl_id = item->GetId();
+  dismissed_download_id_ = dl_id;
+  MarkDownloadDismissed(profile->GetPrefs(), item);
+  if (item->GetState() == download::DownloadItem::COMPLETE &&
+      !item->GetFileExternallyRemoved()) {
+    item->DeleteFile(base::BindOnce(
+        [](base::WeakPtr<Profile> prof_weak, uint32_t target_id, bool) {
+          if (!prof_weak) {
+            return;
+          }
+          if (content::DownloadManager *mgr = prof_weak->GetDownloadManager()) {
+            if (download::DownloadItem *dl = mgr->GetDownload(target_id)) {
+              dl->Remove();
+            }
+          }
+        },
+        profile->GetWeakPtr(), dl_id));
+  } else {
+    if (item->GetState() == download::DownloadItem::IN_PROGRESS) {
+      item->Cancel(/*user_cancel=*/true);
+    }
+    item->Remove();
+  }
+  PushStateUpdate();
+}
+
+void AssChromeMessageHandler::HandleRemoveDownloadFromHistory(
+    const base::ListValue &args) {
+  Profile *profile = Profile::FromWebUI(web_ui());
+  if (!profile || args.empty() || !args[0].is_dict()) {
+    return;
+  }
+  std::optional<int> id = args[0].GetDict().FindInt("id");
+  if (!id || *id < 0) {
+    return;
+  }
+  content::DownloadManager *dm = profile->GetDownloadManager();
+  download::DownloadItem *item =
+      dm ? dm->GetDownload(static_cast<uint32_t>(*id)) : nullptr;
+  if (!item) {
+    return;
+  }
+  dismissed_download_id_ = item->GetId();
+  MarkDownloadDismissed(profile->GetPrefs(), item);
+  if (item->GetState() == download::DownloadItem::IN_PROGRESS) {
+    item->Cancel(/*user_cancel=*/true);
+  }
+  item->Remove();
+  PushStateUpdate();
 }
 
 void AssChromeMessageHandler::HandleToggleReader(const base::ListValue &) {
@@ -3377,9 +3726,14 @@ void AssChromeMessageHandler::HandleOpenCommandBar(
   bool prefill = false;
   if (!args.empty() && args[0].is_dict()) {
     if (const std::string *m = args[0].GetDict().FindString("mode")) {
-      mode = *m;
+      if (*m == "new_tab" || *m == "navigate" || *m == "mru" ||
+          *m == "mru_next" || *m == "mru_prev") {
+        mode = *m;
+      }
     }
-    prefill = args[0].GetDict().FindBool("prefillUrl").value_or(false);
+    if (mode != "new_tab") {
+      prefill = args[0].GetDict().FindBool("prefillUrl").value_or(false);
+    }
   }
   if (content::WebContents *wc =
           web_ui() ? web_ui()->GetWebContents() : nullptr) {
@@ -3509,6 +3863,72 @@ void AssChromeMessageHandler::HandleMoveTabToSpace(
   PushStateUpdate();
 }
 
+namespace {
+
+bool UnpinPinToNormalTab(BrowserWindowInterface *b, Profile *profile,
+                         TabStripModel *model, std::string pin_id,
+                         std::optional<int> idx, std::optional<int> to_idx) {
+  if (!b || !model) {
+    return false;
+  }
+  content::WebContents *wc = nullptr;
+  if (!pin_id.empty()) {
+    wc = FindWebContentsForPinId(model, pin_id);
+  }
+  if (!wc && idx && *idx >= 0 && *idx < model->count()) {
+    wc = model->GetWebContentsAt(*idx);
+  }
+  const bool can_persist =
+      profile && !profile->IsOffTheRecord() && profile->GetPrefs();
+  if (!wc && !pin_id.empty() && can_persist) {
+    // Materialize dormant pin in its Space + StoragePartition BEFORE removing
+    // the pin record so dragging an unloaded/inactive pin never deletes it.
+    wc = ActivateOrOpenPinnedItem(b, pin_id);
+  }
+  if (!wc) {
+    return false;
+  }
+  if (pin_id.empty()) {
+    pin_id = GetTabPinId(wc);
+  }
+  if (can_persist && !pin_id.empty()) {
+    base::ListValue items = LoadPinnedItems(profile->GetPrefs());
+    for (const base::Value &v : items) {
+      const base::DictValue *d = v.GetIfDict();
+      const std::string *id = d ? d->FindString("id") : nullptr;
+      if (id && *id == pin_id) {
+        if (const std::string *sp = d->FindString("spaceId");
+            sp && !sp->empty()) {
+          SetTabSpace(wc, NormalizeSpaceId(*sp));
+        }
+        break;
+      }
+    }
+    RemovePinnedItem(profile->GetPrefs(), pin_id);
+  }
+  SetTabPinId(wc, "");
+  const int live_idx = model->GetIndexOfWebContents(wc);
+  if (live_idx != TabStripModel::kNoTab) {
+    if (model->IsTabPinned(live_idx)) {
+      model->SetTabPinned(live_idx, false);
+    }
+    if (to_idx) {
+      const int cur = model->GetIndexOfWebContents(wc);
+      const int first_unpinned = model->IndexOfFirstNonPinnedTab();
+      const int last_unpinned = std::max(first_unpinned, model->count() - 1);
+      if (cur != TabStripModel::kNoTab && cur >= first_unpinned) {
+        const int dest = std::clamp(*to_idx, first_unpinned, last_unpinned);
+        if (dest != cur) {
+          model->MoveWebContentsAt(cur, dest, /*select_after_move=*/false);
+        }
+      }
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 void AssChromeMessageHandler::HandleSetTabPinned(const base::ListValue &args) {
   BrowserWindowInterface *b = ResolveBrowser();
   if (!b || !b->GetTabStripModel() || args.empty() || !args[0].is_dict()) {
@@ -3523,47 +3943,33 @@ void AssChromeMessageHandler::HandleSetTabPinned(const base::ListValue &args) {
   if (!pinned) {
     return;
   }
-  if (!*pinned && pin_id && !pin_id->empty() && profile &&
-      !profile->IsOffTheRecord() && profile->GetPrefs()) {
-    RemovePinnedItem(profile->GetPrefs(), *pin_id);
-    if (content::WebContents *wc = FindWebContentsForPinId(model, *pin_id)) {
-      SetTabPinId(wc, "");
-      const int live_idx = model->GetIndexOfWebContents(wc);
-      if (live_idx != TabStripModel::kNoTab) {
-        model->SetTabPinned(live_idx, false);
-      }
+  if (!*pinned) {
+    if (UnpinPinToNormalTab(b, profile, model, pin_id ? *pin_id : "", idx,
+                            to_idx)) {
+      PushStateUpdate();
+      NotifySpacesChanged(profile);
     }
-    PushStateUpdate();
-    NotifySpacesChanged(profile);
     return;
   }
   if (idx && *idx >= 0 && *idx < model->count()) {
     content::WebContents *wc = model->GetWebContentsAt(*idx);
     if (profile && !profile->IsOffTheRecord() && profile->GetPrefs() && wc) {
-      if (*pinned) {
-        const std::string sp = GetOrAssignTabSpace(wc, "personal");
-        const std::string new_pid = UpsertPinnedItemForWebContents(
-            profile->GetPrefs(), wc, sp, EncodeFaviconDataUrl(wc));
-        const std::string *parent_id =
-            args[0].GetDict().FindString("parentId");
-        if (!new_pid.empty() && ((parent_id && !parent_id->empty()) ||
-                                 (to_idx && *to_idx >= 0))) {
-          if (parent_id && !parent_id->empty()) {
-            MovePinnedNode(profile->GetPrefs(), new_pid, *parent_id,
-                           to_idx ? *to_idx : -1, sp);
-          } else {
-            ReorderPinnedItem(profile->GetPrefs(), new_pid, *to_idx);
-          }
+      const std::string sp = GetOrAssignTabSpace(wc, "personal");
+      const std::string new_pid = UpsertPinnedItemForWebContents(
+          profile->GetPrefs(), wc, sp, EncodeFaviconDataUrl(wc));
+      const std::string *parent_id =
+          args[0].GetDict().FindString("parentId");
+      if (!new_pid.empty() && ((parent_id && !parent_id->empty()) ||
+                               (to_idx && *to_idx >= 0))) {
+        if (parent_id && !parent_id->empty()) {
+          MovePinnedNode(profile->GetPrefs(), new_pid, *parent_id,
+                         to_idx ? *to_idx : -1, sp);
+        } else {
+          ReorderPinnedItem(profile->GetPrefs(), new_pid, *to_idx);
         }
-      } else {
-        const std::string pid = GetTabPinId(wc);
-        if (!pid.empty()) {
-          RemovePinnedItem(profile->GetPrefs(), pid);
-        }
-        SetTabPinId(wc, "");
       }
     }
-    model->SetTabPinned(*idx, *pinned);
+    model->SetTabPinned(*idx, true);
     PushStateUpdate();
     NotifySpacesChanged(profile);
   }
@@ -3614,31 +4020,11 @@ void AssChromeMessageHandler::HandleUnpinPin(const base::ListValue &args) {
   }
   const std::string *id = args[0].GetDict().FindString("id");
   std::optional<int> idx = args[0].GetDict().FindInt("index");
-  TabStripModel *model = b->GetTabStripModel();
-  if (id && !id->empty() && profile && !profile->IsOffTheRecord() &&
-      profile->GetPrefs()) {
-    RemovePinnedItem(profile->GetPrefs(), *id);
-    if (content::WebContents *wc = FindWebContentsForPinId(model, *id)) {
-      SetTabPinId(wc, "");
-      const int live_idx = model->GetIndexOfWebContents(wc);
-      if (live_idx != TabStripModel::kNoTab) {
-        model->SetTabPinned(live_idx, false);
-      }
-    }
+  std::optional<int> to_idx = args[0].GetDict().FindInt("toIndex");
+  if (UnpinPinToNormalTab(b, profile, b->GetTabStripModel(),
+                          id ? *id : std::string(), idx, to_idx)) {
     PushStateUpdate();
-    return;
-  }
-  if (idx && *idx >= 0 && *idx < model->count()) {
-    content::WebContents *wc = model->GetWebContentsAt(*idx);
-    if (wc && profile && !profile->IsOffTheRecord() && profile->GetPrefs()) {
-      const std::string pid = GetTabPinId(wc);
-      if (!pid.empty()) {
-        RemovePinnedItem(profile->GetPrefs(), pid);
-      }
-      SetTabPinId(wc, "");
-    }
-    model->SetTabPinned(*idx, false);
-    PushStateUpdate();
+    NotifySpacesChanged(profile);
   }
 }
 
@@ -4048,8 +4434,10 @@ void AssChromeMessageHandler::HandleRunCommand(const base::ListValue &args) {
   } else if (*cmd == "reopen_closed_tab") {
     chrome::RestoreTab(b);
   } else if (*cmd == "layout_top" && prefs) {
+    prefs->SetBoolean(kPrefTabsCompactHover, false);
     prefs->SetString(kPrefTabsLayout, "top");
   } else if (*cmd == "layout_sidebar" && prefs) {
+    prefs->SetBoolean(kPrefTabsCompactHover, false);
     prefs->SetString(kPrefTabsLayout, "sidebar");
     prefs->SetBoolean(kPrefSidebarCollapsed, false);
   } else if (*cmd == "flip_sidebar_side" && prefs) {
@@ -4154,6 +4542,8 @@ void AssChromeMessageHandler::HandleCmdkNavigate(const base::ListValue &args) {
   }
   const std::string *raw = args[0].GetDict().FindString("input");
   const bool new_tab = args[0].GetDict().FindBool("newTab").value_or(false);
+  const bool force_new_tab =
+      args[0].GetDict().FindBool("forceNewTab").value_or(false);
   const bool has_explicit_input =
       raw && !base::TrimWhitespaceASCII(*raw, base::TRIM_ALL).empty();
   Profile *profile = b->GetProfile();
@@ -4165,11 +4555,6 @@ void AssChromeMessageHandler::HandleCmdkNavigate(const base::ListValue &args) {
     target = GURL("chrome://newtab/");
   }
   if (target.is_valid()) {
-    if (!is_private && new_tab && has_explicit_input &&
-        ActivateExistingSpaceTab(b, target)) {
-      HandleCmdkClose(base::ListValue());
-      return;
-    }
     TabStripModel *model = b->GetTabStripModel();
     const std::string active_space =
         (!is_private && profile && profile->GetPrefs())
@@ -4185,10 +4570,22 @@ void AssChromeMessageHandler::HandleCmdkNavigate(const base::ListValue &args) {
     }
     const bool switch_space = target_space != active_space;
     bool reuse_blank = false;
-    if (has_explicit_input && model) {
-      if (content::WebContents *active = model->GetActiveWebContents();
-          active && IsAssBlankStartUrl(active->GetVisibleURL())) {
-        reuse_blank = true;
+    if (has_explicit_input && !force_new_tab && model &&
+        model->active_index() >= 0 &&
+        !model->IsTabPinned(model->active_index())) {
+      if (content::WebContents *active = model->GetActiveWebContents()) {
+        auto is_blank_or_start = [](const GURL &u) {
+          return u.is_empty() || u.IsAboutBlank() || IsAssBlankStartUrl(u);
+        };
+        bool has_non_blank_pending = false;
+        if (content::NavigationEntry *pending =
+                active->GetController().GetPendingEntry()) {
+          has_non_blank_pending = !is_blank_or_start(pending->GetVirtualURL());
+        }
+        if (!active->GetController().CanGoBack() && !has_non_blank_pending &&
+            is_blank_or_start(active->GetVisibleURL())) {
+          reuse_blank = true;
+        }
       }
     }
     if (!is_private && model && (!new_tab || reuse_blank) &&
@@ -4259,10 +4656,12 @@ void AssChromeMessageHandler::HandleCmdkRunAction(const base::ListValue &args) {
     }
   } else if (action == "layout_top") {
     if (PrefService *prefs = profile->GetPrefs()) {
+      prefs->SetBoolean(kPrefTabsCompactHover, false);
       prefs->SetString(kPrefTabsLayout, "top");
     }
   } else if (action == "layout_sidebar") {
     if (PrefService *prefs = profile->GetPrefs()) {
+      prefs->SetBoolean(kPrefTabsCompactHover, false);
       prefs->SetString(kPrefTabsLayout, "sidebar");
       prefs->SetBoolean(kPrefSidebarCollapsed, false);
     }
@@ -4561,6 +4960,11 @@ void AssChromeMessageHandler::HandleStartDownloadDrag(
             if (p && p->GetPrefs() &&
                 p->GetPrefs()->GetBoolean(kPrefGeneralDownloadDragAutoclear)) {
               self->dismissed_download_id_ = dragged_id;
+              if (content::DownloadManager *mgr = p->GetDownloadManager()) {
+                if (download::DownloadItem *dl = mgr->GetDownload(dragged_id)) {
+                  MarkDownloadDismissed(p->GetPrefs(), dl);
+                }
+              }
               self->PushStateUpdate();
             }
           },
@@ -4832,6 +5236,34 @@ void AssChromeMessageHandler::HandleCmdkCommitMru(
     TouchTabSpaceActivity(wc);
   }
   model->ActivateTabAt(*idx);
+}
+
+void SetPopoverSiteMenuCallback(content::WebContents *web_contents,
+                                PopoverSiteMenuCallback cb) {
+  if (!web_contents) {
+    return;
+  }
+  if (!cb) {
+    web_contents->RemoveUserData(kPopoverSiteMenuUserDataKey);
+    return;
+  }
+  web_contents->SetUserData(
+      kPopoverSiteMenuUserDataKey,
+      std::make_unique<PopoverSiteMenuUserData>(std::move(cb)));
+}
+
+void SetPopoverDismissAllCallback(content::WebContents *web_contents,
+                                  base::RepeatingClosure cb) {
+  if (!web_contents) {
+    return;
+  }
+  if (!cb) {
+    web_contents->RemoveUserData(kPopoverDismissAllUserDataKey);
+    return;
+  }
+  web_contents->SetUserData(
+      kPopoverDismissAllUserDataKey,
+      std::make_unique<PopoverDismissAllUserData>(std::move(cb)));
 }
 
 } // namespace ass_webui

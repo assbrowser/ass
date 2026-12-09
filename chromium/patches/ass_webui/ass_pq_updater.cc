@@ -7,6 +7,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/xattr.h>
+#endif
 
 #include <array>
 #include <cstdint>
@@ -613,6 +616,21 @@ StageBundleResult VerifyAndUnpackStagedZip(const base::FilePath& zip_path,
     return res;
   }
 
+#if BUILDFLAG(IS_MAC)
+  // After Dual-PQ manifest, SHA-256, Info.plist, and strict codesign +
+  // TeamIdentifier verification all pass, clear browser-process-inherited
+  // LSFileQuarantineEnabled attributes on the verified staged bundle so
+  // offline/relaunch execution never triggers a spurious Gatekeeper block.
+  {
+    base::CommandLine xattr_cl(base::FilePath("/usr/bin/xattr"));
+    xattr_cl.AppendArg("-dr");
+    xattr_cl.AppendArg("com.apple.quarantine");
+    xattr_cl.AppendArgPath(staged_app);
+    std::string xattr_out;
+    base::GetAppOutputAndError(xattr_cl, &xattr_out);
+  }
+#endif
+
   base::DictValue pending;
   pending.Set("schema", "ass-pending-update-v1");
   pending.Set("state", "staged");
@@ -1151,6 +1169,13 @@ ApplyHelperPrep PrepareApplySwap(const base::FilePath& updates_dir,
     return prep;
   }
   chmod(helper_copy.value().c_str(), 0700);
+#if BUILDFLAG(IS_MAC)
+  // The browser sets LSFileQuarantineEnabled=YES for web downloads, so macOS
+  // stamps com.apple.quarantine on files created by the browser process — even
+  // an internal copy of our own signed Contents/Helpers/ass binary. Strip that
+  // inherited quarantine bit so macOS does not SIGKILL our own swap helper.
+  removexattr(helper_copy.value().c_str(), "com.apple.quarantine", 0);
+#endif
 
   state->Set("state", "applying");
   state->Set("launch_attempts", 0);

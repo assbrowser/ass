@@ -21,10 +21,15 @@
 
 class BrowserWindowInterface;
 class GURL;
+class PrefService;
 class Profile;
 
 namespace content {
 class WebContents;
+}
+
+namespace download {
+class DownloadItem;
 }
 
 namespace history {
@@ -38,6 +43,7 @@ class Extension;
 namespace ass_webui {
 
 inline constexpr char kPrefSidebarCollapsed[] = "ass.sidebar.collapsed";
+inline constexpr char kPrefThemeSpaceGlass[] = "ass.theme.space_glass";
 
 extern const void *const kChromeBindingUserDataKey;
 
@@ -229,6 +235,17 @@ void OpenLittleAssForProfile(Profile *profile, const GURL &url);
 // site-wide SOUND block on unmute so unmuting always sticks across navigations
 // and Spaces.
 void ToggleTabAudioMuted(content::WebContents *wc);
+
+// Persistent sidebar recent-download dismissal helpers (`ass.downloads.dismissed_ids`)
+// and validated Air Traffic Control fallback target normalization.
+std::string DownloadDismissKey(const download::DownloadItem *item);
+bool IsDownloadDismissed(const PrefService *prefs,
+                         const download::DownloadItem *item);
+void MarkDownloadDismissed(PrefService *prefs,
+                           const download::DownloadItem *item);
+void MarkDownloadDismissKey(PrefService *prefs, std::string_view key);
+std::string NormalizeAirTrafficDefaultTarget(const PrefService *prefs,
+                                             std::string_view raw);
 
 } // namespace ass_webui
 

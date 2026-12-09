@@ -35,6 +35,24 @@ class DownloadItem;
 
 namespace ass_webui {
 
+struct CsvPasswordEntry {
+  std::string origin;
+  std::string username;
+  std::string password;
+};
+
+struct CsvPasswordImportBatch {
+  CsvPasswordImportBatch();
+  CsvPasswordImportBatch(CsvPasswordImportBatch&&);
+  CsvPasswordImportBatch& operator=(CsvPasswordImportBatch&&);
+  ~CsvPasswordImportBatch();
+
+  bool ok = false;
+  std::string error;
+  std::vector<CsvPasswordEntry> entries;
+  int invalid_rows = 0;
+};
+
 // Handles bidirectional WebUI messaging for `ass://start`, `ass://theme`,
 // `ass://settings`, `ass://agents`, `ass://extensions`, `ass://history`,
 // `ass://downloads`, `ass://library`, and `ass://welcome`, enforcing
@@ -172,11 +190,21 @@ class AssWebUIMessageHandler
   void HandleImportBrowser(const base::ListValue& args);
   void OnImportBrowserDataReady(std::string callback_id,
                                 BrowserImportData data);
+  void OnRichImportDataReady(
+      std::string callback_id,
+      std::pair<BrowserImportData, base::DictValue> result);
   void HandleImportListProfiles(const base::ListValue& args);
   void OnImportListProfilesReady(
       std::string callback_id,
       std::string source,
       std::vector<SourceBrowserProfileInfo> profiles);
+  void HandleImportScan(const base::ListValue& args);
+  void OnImportScanReady(std::string callback_id, base::DictValue result);
+  void HandleImportOpenSafariPrivacy(const base::ListValue& args);
+  void HandleImportPickHtml(const base::ListValue& args);
+  void HandleImportPickPasswordsCsv(const base::ListValue& args);
+  void OnPasswordsCsvParsed(std::string callback_id,
+                            CsvPasswordImportBatch batch);
   void HandleGetInstalledBrowsers(const base::ListValue& args);
   void HandleOpenNewProfileWindow(const base::ListValue& args);
   void HandleGetAboutInfo(const base::ListValue& args);
@@ -232,6 +260,18 @@ class AssWebUIMessageHandler
   void HandleHistoryDeleteItem(const base::ListValue& args);
   void OnHistoryMutationDone(std::string callback_id);
   void HandleHistoryClearAll(const base::ListValue& args);
+  void HandleHistoryClosedTabs(const base::ListValue& args);
+  void HandleHistoryReopenClosedTab(const base::ListValue& args);
+
+  // Routing / Air Traffic Control autocomplete & save handlers
+  void HandleRoutingSuggest(const base::ListValue& args);
+  void OnRoutingSuggestHistoryDone(
+      std::string callback_id,
+      std::string raw_query,
+      int limit,
+      std::vector<AssSearchCandidate> browser_candidates,
+      history::QueryResults results);
+  void HandleRoutingSave(const base::ListValue& args);
 
   // Downloads handlers
   base::DictValue BuildDownloadsSnapshot(Profile* profile);
@@ -245,7 +285,10 @@ class AssWebUIMessageHandler
   void HandleDownloadsCancel(const base::ListValue& args);
   void HandleDownloadsRemove(const base::ListValue& args);
   void HandleDownloadsClearCompleted(const base::ListValue& args);
+  void HandleDownloadsDeleteFile(const base::ListValue& args);
+  void HandleDownloadsRemoveMissing(const base::ListValue& args);
   void HandleDownloadsStartDrag(const base::ListValue& args);
+  void HandleDownloadsContextMenu(const base::ListValue& args);
 
   // Library handlers (Spaces overview + Bookmarks)
   base::DictValue BuildLibrarySpacesSnapshot(Profile* profile);
@@ -296,6 +339,7 @@ class AssWebUIMessageHandler
   const bool allow_start_writes_;
 
   base::CancelableTaskTracker history_query_tracker_;
+  base::CancelableTaskTracker routing_query_tracker_;
   PrefChangeRegistrar pref_registrar_;
   base::ScopedObservation<ThemeService, ThemeServiceObserver>
       theme_observation_{this};
@@ -307,8 +351,27 @@ class AssWebUIMessageHandler
       history_observation_{this};
   std::unique_ptr<download::AllDownloadItemNotifier> download_notifier_;
   std::vector<std::unique_ptr<ClearDataObserver>> clear_data_observers_;
+  enum class SelectFileKind {
+    kNone,
+    kDownloadDir,
+    kImportHtml,
+    kImportPasswordsCsv,
+  };
   scoped_refptr<ui::SelectFileDialog> select_file_dialog_;
+  SelectFileKind select_file_kind_ = SelectFileKind::kNone;
   std::string pending_download_dir_callback_;
+  std::string pending_import_html_callback_;
+  std::string pending_import_csv_callback_;
+  struct PendingCsvPasswordImport {
+    PendingCsvPasswordImport();
+    PendingCsvPasswordImport(PendingCsvPasswordImport&&);
+    PendingCsvPasswordImport& operator=(PendingCsvPasswordImport&&);
+    ~PendingCsvPasswordImport();
+    std::string callback_id;
+    std::vector<CsvPasswordEntry> entries;
+    int invalid_rows = 0;
+  };
+  std::optional<PendingCsvPasswordImport> pending_csv_password_import_;
   std::vector<std::string> pending_password_callbacks_;
   struct PendingPasswordRemoval {
     std::string callback_id;
